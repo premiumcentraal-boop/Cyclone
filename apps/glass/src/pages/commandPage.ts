@@ -42,6 +42,7 @@ import { TASK_GROUPS, renderRows, taskRow } from "../workspace/views.js";
 import { createFleetView, type FleetView } from "./fleetView.js";
 import { createHealthView, type HealthView } from "./healthView.js";
 import { createIdentitiesView, type IdentitiesView } from "./identitiesView.js";
+import { createEmployeeBadgesView } from "./employeeBadgesView.js";
 
 const POLL_MS = 5_000;
 const TABS: Array<{ id: CommandTab; label: string }> = [
@@ -95,6 +96,7 @@ export function createCommandPage(ctx: GlassContext, tab: CommandTab, options: {
   let fleetView: FleetView | null = null;
 
   const tabs = segmented<CommandTab>(TABS, tab, (id) => ctx.navigate({ name: "command", tab: id }));
+  let newAccountButton: HTMLButtonElement | undefined;
   let taskLayout: "table" | "board" | "calendar" = "table";
   let month = new Date();
   if (workspace) {
@@ -102,6 +104,7 @@ export function createCommandPage(ctx: GlassContext, tab: CommandTab, options: {
     const actions: HTMLElement[] = [];
     if (newLabel) {
       const toggle = actionButton(newLabel, { variant: "primary" });
+      if (tab === "accounts") newAccountButton = toggle;
       form.hidden = true;
       toggle.addEventListener("click", () => {
         form.hidden = !form.hidden;
@@ -212,6 +215,38 @@ export function createCommandPage(ctx: GlassContext, tab: CommandTab, options: {
   let identitiesBox: IdentitiesView | null = null;
   let accountsBrowser: AccountsView | null = null;
   const accountsHost = el("div", "ac-all");
+  const accountsPanel = el("div", "cc-accounts-panel");
+  const badgesPanel = el("div", "cc-accounts-panel");
+  badgesPanel.hidden = true;
+  if (tab === "accounts") {
+    accountsPanel.id = "cc-accounts-records";
+    badgesPanel.id = "cc-accounts-badges";
+    accountsPanel.setAttribute("role", "tabpanel");
+    accountsPanel.setAttribute("aria-label", "Account records");
+    badgesPanel.setAttribute("role", "tabpanel");
+    badgesPanel.setAttribute("aria-label", "Employee ID");
+    const accountTabs = segmented([
+      { id: "records", label: "Account records" },
+      { id: "badges", label: "Employee ID" },
+    ], "records", (id) => {
+      const badges = id === "badges";
+      accountTabs.set(id);
+      if (badges && !badgesPanel.firstChild) badgesPanel.append(createEmployeeBadgesView());
+      accountsPanel.hidden = badges;
+      badgesPanel.hidden = !badges;
+      if (newAccountButton) {
+        newAccountButton.hidden = badges;
+        form.hidden = badges || !newAccountButton.classList.contains("active");
+      } else {
+        form.hidden = badges;
+      }
+    });
+    accountTabs.element.setAttribute("aria-label", "Accounts");
+    accountTabs.element.querySelector('[data-id="records"]')?.setAttribute("aria-controls", accountsPanel.id);
+    accountTabs.element.querySelector('[data-id="badges"]')?.setAttribute("aria-controls", badgesPanel.id);
+    element.insertBefore(accountTabs.element, body);
+    body.append(accountsPanel, badgesPanel);
+  }
 
   function renderBody(): void {
     // The vault manages itself (its own loading, locking and forms); polling never re-renders it.
@@ -244,7 +279,7 @@ export function createCommandPage(ctx: GlassContext, tab: CommandTab, options: {
     if (tab === "accounts") {
       accountsBrowser ??= createAccountsView(ctx, () => data.accounts, say);
       identitiesBox ??= createIdentitiesView(ctx, say);
-      if (body.firstChild !== identitiesBox.element) setChildren(body, identitiesBox.element, accountsBrowser.element, accountsHost);
+      if (accountsPanel.firstChild !== identitiesBox.element) setChildren(accountsPanel, identitiesBox.element, accountsBrowser.element, accountsHost);
       if (!loaded) setChildren(accountsHost, loadingState("Loading accounts…"));
       else if (error) setChildren(accountsHost, errorState("The Command Center is not reachable", error, () => void load()));
       else {

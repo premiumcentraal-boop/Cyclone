@@ -20,6 +20,17 @@ cyclone-device-gateway glass                      # starts the local gateway if 
 `cyclone-device-gateway glass` mints a one-time launch code and opens `http://127.0.0.1:<port>/glass/#code=â€¦`. The page exchanges
 the code for a session that lives only in that tab. A new tab needs the launcher again.
 
+## Employee ID in Accounts
+
+Start MRZ Studio Local 7.2.1 with `mrzstudio`. Set the panel URL in PowerShell before building Glass from `apps/glass`.
+
+```powershell
+$env:VITE_EMPLOYEE_BADGE_PANEL_URL = 'http://127.0.0.1:5173/plugins/id-generator?embed=1'
+npm run build
+```
+
+In the Windows build, open **Command Center → Accounts → Employee ID**. The tab loads the generator from the local Studio service.
+
 ## Connect a phone (Devices)
 
 Plug the phone in by USB and allow USB debugging. In Glass, **Devices** lists every phone this PC sees:
