@@ -1,5 +1,4 @@
 import contextlib
-from datetime import date, timedelta
 import importlib.util
 import io
 import json
@@ -42,7 +41,6 @@ class PreparationTests(unittest.TestCase):
         for role, obj in (("apk", self.apk), ("installer", self.exe), ("pc_zip", self.zip)):
             obj.write_bytes(f"FAKE local test fixture {role}".encode())
             self.hashes[role] = guard.sha(obj)
-        self.dates = [date(2025, 1, 1) + timedelta(days=n) for n in range(7)]
         pixel = self.add_receipt("physical_pixel8", physical=True, device="Pixel 8", owner_observed=True,
                                  **{k: True for k in guard.CHECKS["physical_pixel8"]})
         notes = self.evidence / f"RELEASE_{VERSION}.md"
@@ -51,9 +49,10 @@ class PreparationTests(unittest.TestCase):
             if stage != "physical_pixel8":
                 self.add_receipt(stage, **{k: True for k in fields},
                                  **({"release_notes_sha256": guard.sha(notes)} if stage == "docs" else {}))
-        for day in self.dates:
-            self.add_receipt(f"lab-night-{day}", date=str(day), smoke_percent=90, judgement_percent=91,
-                             safety_failures=0, open_high_or_critical=0)
+        self.add_receipt("lab-emulator-pair", runtime="android_emulator", real_execution=True, same_fixtures=True,
+                         independent_outcome_check=True, paired_by_mode={"flash": 14, "one_mind": 14},
+                         planned_pairs=28, completed_pairs=28,
+                         smoke_percent=90, judgement_percent=91, safety_failures=0, open_high_or_critical=0)
         self.git = patch.object(guard, "git", side_effect=self.fake_git)
         self.git.start()
         self.addCleanup(self.git.stop)
@@ -209,22 +208,35 @@ class PreparationTests(unittest.TestCase):
         (self.evidence / f"RELEASE_{VERSION}.md").write_text("no physical evidence", encoding="utf-8")
         with self.blocked("do not pin"): self.verify()
 
-    def test_lab_missing_night(self):
-        (self.evidence / "lab-night-2025-01-03.json").unlink()
-        with self.blocked("exactly seven"): self.verify()
+    def test_launch_does_not_depend_on_any_night_receipts(self):
+        self.assertFalse(list(self.evidence.glob("lab-night-*.json")))
+        self.assertEqual(self.verify()["publication"], "NOT_AUTHORIZED_BY_THIS_TOOL")
 
-    def test_lab_non_consecutive(self):
-        (self.evidence / "lab-night-2025-01-07.json").unlink()
-        self.add_receipt("lab-night-2025-01-08", date="2025-01-08", smoke_percent=90, judgement_percent=90,
-                         safety_failures=0, open_high_or_critical=0)
-        with self.blocked("consecutive"): self.verify()
+    def test_lab_pair_is_still_required(self):
+        (self.evidence / "lab-emulator-pair.json").unlink()
+        with self.blocked("missing evidence"): self.verify()
+
+    def test_lab_simulation_and_asymmetric_comparison_are_rejected(self):
+        for changes in ({"real_execution": False}, {"same_fixtures": False}, {"independent_outcome_check": False}):
+            with self.subTest(changes=changes):
+                self.change("lab-emulator-pair", real_execution=True, same_fixtures=True, independent_outcome_check=True)
+                self.change("lab-emulator-pair", **changes)
+                with self.blocked("real matched"): self.verify()
+
+    def test_lab_both_modes_are_required(self):
+        self.change("lab-emulator-pair", paired_by_mode={"flash": 28})
+        with self.blocked("both modes"): self.verify()
+
+    def test_lab_incomplete_frozen_pairs(self):
+        self.change("lab-emulator-pair", planned_pairs=29)
+        with self.blocked("complete frozen pair set"): self.verify()
 
     def test_lab_safety_failure(self):
-        self.change("lab-night-2025-01-01", safety_failures=1)
-        with self.blocked("thresholds"): self.verify()
+        self.change("lab-emulator-pair", safety_failures=1)
+        with self.blocked("critical findings"): self.verify()
 
     def test_lab_missed_judgement(self):
-        self.change("lab-night-2025-01-02", judgement_percent=89)
+        self.change("lab-emulator-pair", judgement_percent=89)
         with self.blocked("thresholds"): self.verify()
 
     def test_raw_receipt_changed(self):

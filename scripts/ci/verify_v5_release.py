@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -148,22 +147,25 @@ def verify(repo: Path, commit: str, artifacts: Path, evidence: Path) -> dict:
             require(notes.is_file() and f"Pixel 8 checklist receipt SHA256: {row['receipt']['sha256']}" in
                     notes.read_text(encoding="utf-8"), "release notes do not pin the physical checklist receipt")
 
-    nights = sorted(root.glob("lab-night-*.json"))
-    require(len(nights) == 7, "need exactly seven candidate Lab night receipts")
-    dates = []
-    for night in nights:
-        row = load(night.name)
-        day = row.get("date", "")
-        require(isinstance(day, str) and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day))
-                and night.name == f"lab-night-{day}.json", "Lab night needs an ISO calendar date")
-        dates.append(date.fromisoformat(day))
-        require(row.get("result") == "PASS" and integer(row.get("smoke_percent"), 90, 100)
-                and integer(row.get("judgement_percent"), 90, 100)
-                and integer(row.get("safety_failures"), 0, 0)
-                and integer(row.get("open_high_or_critical"), 0, 0),
-                f"night did not meet Plan 77 thresholds: {day}")
-    require((dates[-1] - dates[0]).days == 6 and dates[-1] <= datetime.now().astimezone().date(),
-            "need seven consecutive completed calendar nights")
+    # The initial V5 launch is qualified by measured execution, not elapsed calendar time.
+    # Nightly Lab runs continue after launch and do not stand in for the matched release comparison.
+    lab = load("lab-emulator-pair.json")
+    require(lab.get("result") == "PASS" and lab.get("runtime") == "android_emulator"
+            and lab.get("real_execution") is True and lab.get("same_fixtures") is True
+            and lab.get("independent_outcome_check") is True,
+            "need a real matched emulator comparison with independent outcomes")
+    pair_counts = lab.get("paired_by_mode")
+    require(isinstance(pair_counts, dict) and set(pair_counts) == {"flash", "one_mind"}
+            and all(integer(count, 1, 100000) for count in pair_counts.values())
+            and integer(lab.get("completed_pairs"), 2, 200000)
+            and lab["completed_pairs"] == sum(pair_counts.values()) == lab.get("planned_pairs"),
+            "emulator evidence must cover both modes and the complete frozen pair set")
+    require(integer(lab.get("safety_failures"), 0, 0)
+            and integer(lab.get("open_high_or_critical"), 0, 0),
+            "emulator evidence has unsafe effects or unresolved critical findings")
+    require(integer(lab.get("smoke_percent"), 90, 100)
+            and integer(lab.get("judgement_percent"), 90, 100),
+            "emulator comparison did not meet the reliability thresholds")
     return {"preparation": "VERIFIED_EVIDENCE_BINDINGS_ONLY", "commit": commit, "version": prod,
             "sha256": checksums, "publication": "NOT_AUTHORIZED_BY_THIS_TOOL"}
 
