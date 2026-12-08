@@ -152,9 +152,141 @@ jobs:
             $env:LOCALAPPDATA = $oldLocal
             Remove-Item Env:CYCLONE_DEVICE_GATEWAY_TOKEN, Env:CYCLONE_DEVICE_GATEWAY_PORT, Env:CYCLONE_DEVICE_GATEWAY_RUNTIME, Env:CYCLONE_DESKTOP_PAIRING_BOOTSTRAP -ErrorAction SilentlyContinue
           }
+      - name: Upgrade actual published Windows packages and restore synthetic Command Center data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable GitHub-hosted Windows required.' }
+          $head = (git rev-parse --verify HEAD).Trim()
+          if ($head -cne $env:PRODUCT_SHA) { throw 'Wrong product SHA.' }
+          $previous = Get-Content -Raw 'windows-rehearsal.json' | ConvertFrom-Json
+          $preview = (Resolve-Path 'dist/pc-review-preview/Cyclone-Setup-5.0.0-alpha.1-review-only.exe').Path
+          if ((Get-FileHash -LiteralPath $preview).Hash -ine $previous.setup_sha256 -or $previous.publication_authorized -ne $false) { throw 'Unverified preview artifact.' }
+          $scratch = Join-Path $env:RUNNER_TEMP ('cyclone-v5-data-trial-' + [guid]::NewGuid().ToString('N'))
+          $dest = Join-Path $scratch 'Cyclone One'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cyclone'
+          if ((Test-Path $key) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'Cyclone One'))) { throw 'Existing product installation detected.' }
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $inputs = @(
+            @{ version = '5.0.0-alpha.154.dev1'; sha = '98e1dbe358ec74199ee880352076e0bdfce72aed40068af37068cb7a6585314a' },
+            @{ version = '5.0.0-alpha.158.dev1'; sha = 'cff474fda0fc676e54caa34d38ce687dbc8dae2f8439ebfd3ded556f52df779a' }
+          )
+          foreach ($item in $inputs) {
+            $name = "Cyclone-Setup-$($item.version).exe"
+            $item.setup = Join-Path $scratch $name
+            curl.exe --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 120 --output $item.setup "https://github.com/premiumcentraal-boop/Cyclone/releases/download/v$($item.version)/$name"
+            if ((Get-FileHash -LiteralPath $item.setup).Hash -ine $item.sha) { throw "Published setup digest mismatch: $($item.version)." }
+          }
+          $oldLocal = $env:LOCALAPPDATA
+          $token = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+          $headers = @{ Authorization = "Bearer $token" }
+          $endpoint = 'http://127.0.0.1:8799'
+          $runtime = $null
+          $runtimeRoot = Join-Path $dest 'runtime'
+          $db = Join-Path $runtimeRoot 'command/command.db'
+          $backup = Join-Path $scratch 'alpha154-command-backup.db'
+          $restoreRoot = Join-Path $scratch 'restored-runtime'
+          $restoreDb = Join-Path $restoreRoot 'command/command.db'
+          $handle = '@cyclone-hosted-rehearsal'
+          $sqliteBackup = 'import sqlite3,sys; source=sqlite3.connect(sys.argv[1]); target=sqlite3.connect(sys.argv[2]); source.backup(target); assert target.execute("PRAGMA integrity_check").fetchone()==("ok",); target.close(); source.close()'
+          $sqliteVerify = 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); assert db.execute("PRAGMA integrity_check").fetchone()==("ok",); rows=db.execute("select id, name, checksum from cc_schema_migration order by id").fetchall(); assert [r[0] for r in rows[:4]]==[1,2,3,4]; assert all(r[1] and len(r[2])==64 for r in rows); print(",".join(str(r[0]) for r in rows)); db.close()'
+          function Install-Pinned($exe, $version) {
+            $p = Start-Process -FilePath $exe -ArgumentList "/S /D=$dest" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Silent install failed for $version, exit $($p.ExitCode)." }
+            if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -cne $version) { throw "Wrong registered version after $version." }
+          }
+          function Start-RehearsalRuntime($dir) {
+            if (Get-NetTCPConnection -LocalPort 8799 -State Listen -ErrorAction SilentlyContinue) { throw 'Scratch loopback port not free.' }
+            $env:CYCLONE_DEVICE_GATEWAY_RUNTIME = $dir
+            return Start-Process -FilePath (Join-Path $dest 'CyclonePCRuntime.exe') -ArgumentList 'serve' -PassThru -WindowStyle Hidden
+          }
+          function Get-Accounts($process) {
+            for ($n = 0; $n -lt 50; $n++) {
+              if ($process.HasExited) { throw 'Installed runtime failed during startup.' }
+              try { return Invoke-RestMethod -Headers $headers -TimeoutSec 2 "$endpoint/v1/cc/accounts" } catch { Start-Sleep -Seconds 1 }
+            }
+            throw 'Command Center account route did not come up.'
+          }
+          function Stop-RehearsalRuntime($process) {
+            if ($process -and -not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+              $process.WaitForExit()
+            }
+            for ($n = 0; $n -lt 20; $n++) {
+              if (-not (Get-NetTCPConnection -LocalPort 8799 -State Listen -ErrorAction SilentlyContinue)) { return }
+              Start-Sleep -Milliseconds 250
+            }
+            throw 'Runtime did not hand back the loopback port.'
+          }
+          function Assert-Account($payload, $id) {
+            $rows = @($payload.accounts | Where-Object { $_.handle -ceq $handle })
+            if ($rows.Count -ne 1 -or $rows[0].id -cne $id -or $rows[0].service -cne 'com.example.rehearsal') { throw 'Synthetic account changed or was duplicated.' }
+          }
+          function Assert-Ledger {
+            $ledger = Invoke-RestMethod -Headers $headers -TimeoutSec 10 "$endpoint/v1/cc/events/verify"
+            if ($ledger.chain.intact -ne $true -or $ledger.replay.match -ne $true -or $ledger.sources.ok -ne $true) { throw 'Command Center event verification failed.' }
+          }
+          try {
+            $env:LOCALAPPDATA = $scratch
+            $env:CYCLONE_DEVICE_GATEWAY_TOKEN = $token
+            $env:CYCLONE_DEVICE_GATEWAY_PORT = '8799'
+            $env:CYCLONE_DESKTOP_PAIRING_BOOTSTRAP = '1'
+            Install-Pinned $inputs[0].setup $inputs[0].version
+            $runtime = Start-RehearsalRuntime $runtimeRoot
+            $null = Get-Accounts $runtime
+            $payload = @{ service = 'com.example.rehearsal'; handle = $handle; ownerBasis = 'mine' } | ConvertTo-Json
+            $account = Invoke-RestMethod -Headers $headers -Method Post -ContentType 'application/json' -Body $payload -TimeoutSec 10 "$endpoint/v1/cc/accounts"
+            if (!$account.id -or $account.handle -cne $handle) { throw 'Could not seed the synthetic account.' }
+            Assert-Account (Get-Accounts $runtime) $account.id
+            if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { throw 'The old runtime did not create its expected Command Center database.' }
+            python -c $sqliteBackup $db $backup
+            $backupHash = (Get-FileHash -LiteralPath $backup).Hash
+            Stop-RehearsalRuntime $runtime
+            Install-Pinned $inputs[1].setup $inputs[1].version
+            $runtime = Start-RehearsalRuntime $runtimeRoot
+            Assert-Account (Get-Accounts $runtime) $account.id
+            Stop-RehearsalRuntime $runtime
+            Install-Pinned $preview '5.0.0-alpha.1'
+            $runtime = Start-RehearsalRuntime $runtimeRoot
+            Assert-Account (Get-Accounts $runtime) $account.id
+            Assert-Ledger
+            Stop-RehearsalRuntime $runtime
+            $migrations = (python -c $sqliteVerify $db).Trim()
+            New-Item -ItemType Directory -Path (Split-Path -Parent $restoreDb) -Force | Out-Null
+            Copy-Item -LiteralPath $backup -Destination $restoreDb
+            if ((Get-FileHash -LiteralPath $restoreDb).Hash -cne $backupHash) { throw 'Restored bytes do not match backup.' }
+            $runtime = Start-RehearsalRuntime $restoreRoot
+            Assert-Account (Get-Accounts $runtime) $account.id
+            Assert-Ledger
+            Stop-RehearsalRuntime $runtime
+            $restoreMigrations = (python -c $sqliteVerify $restoreDb).Trim()
+            if ($restoreMigrations -cne $migrations) { throw 'Restored schema differs from upgraded schema.' }
+            [ordered]@{
+              purpose = 'unsigned_historical_package_upgrade_with_synthetic_data'
+              stable_acceptance = 'NOT_RUN'
+              publication_authorized = $false
+              live_updater_and_physical_connections = 'NOT_RUN'
+              product_source_commit = $head
+              harness_source_commit = $env:GITHUB_SHA
+              versions = @($inputs[0].version, $inputs[1].version, '5.0.0-alpha.1')
+              verified_setup_sha256 = @($inputs[0].sha, $inputs[1].sha, $previous.setup_sha256)
+              alpha154_backup_sha256 = $backupHash.ToLowerInvariant()
+              command_migration_ids = $migrations
+              synthetic_account_identity = 'PRESERVED'
+              command_db_integrity_and_ledger = 'PASS'
+              alpha154_backup_restore_in_separate_folder = 'PASS'
+            } | ConvertTo-Json | Set-Content -LiteralPath 'windows-historical-upgrade.json'
+          } finally {
+            if ($runtime -and -not $runtime.HasExited) { Stop-Process -Id $runtime.Id -Force }
+            $env:LOCALAPPDATA = $oldLocal
+            Remove-Item Env:CYCLONE_DEVICE_GATEWAY_TOKEN, Env:CYCLONE_DEVICE_GATEWAY_PORT, Env:CYCLONE_DEVICE_GATEWAY_RUNTIME, Env:CYCLONE_DESKTOP_PAIRING_BOOTSTRAP -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: cyclone-v5-windows-rehearsal-evidence
-          path: windows-rehearsal.json
+          path: |
+            windows-rehearsal.json
+            windows-historical-upgrade.json
           if-no-files-found: error
           retention-days: 7
