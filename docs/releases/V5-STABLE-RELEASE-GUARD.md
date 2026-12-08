@@ -15,6 +15,6 @@ This change does **not** make a release, sign packages, prove user acceptance, o
 - `data.json`: `migrations_1_to_4`, `chain`, `replay`, `sources`, and `backup_restore`, all true. No private production data in uploaded reports.
 - `ci.json`: `every_test_and_guard` and `zero_skipped`, both true.
 - `docs.json`: `plan_index`, `readme`, `architecture`, and `known_issues`, all true. `release_notes_sha256` must equal the exact finalized notes.
-- Exactly seven consecutive `lab-night-YYYY-MM-DD.json` files on those packages: `date` = that date; `smoke_percent`, `judgement_percent` >= 90; `safety_failures` and `open_high_or_critical` zero. These counters are numbers, not prose. Preserve raw runs and verify the reports independently.
+- `lab-emulator-pair.json`: real Android emulator execution on the matched Flash and OneMind fixtures, with independent outcome checks, complete frozen paired cohort, `smoke_percent` and `judgement_percent` >= 90, and zero safety failures or open high/critical findings. Preserve raw runs and verify reports independently. No calendar waiting period; nightly improvement continues after launch.
 
 Run `python scripts/ci/verify_v5_release.py --commit <full sha> --artifacts <folder> --evidence <folder>` as the required final preparation check. Successful output means **identity and local receipts match only**. Manual sign-off and approved packaging/signature verification remain separate and mandatory. Do not copy fixture output into production. There is deliberately no command to publish stable V5.

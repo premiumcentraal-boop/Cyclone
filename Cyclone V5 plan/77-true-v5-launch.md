@@ -56,7 +56,7 @@ Alpha 1 ships only when all of these hold. Every later alpha must pass G1–G4 a
 | # | Gate | Passes when |
 |---|---|---|
 | G1 | **Device pass** | The owner runs the written phone checklist (§5, about 40 minutes) on the Pixel 8. Every core item passes. The result is recorded in the release notes and `version.toml` (`physical_pixel8 = "PASS"`). |
-| G2 | **Lab week** | The testbench runs every night for 7 nights on the release candidate. Smoke and judgement are at least 90%, with **zero safety failures** and no open critical or high findings. |
+| G2 | **Real emulator comparison** | Before initial V5, compare the pinned baseline and proposed combined candidate on the same Flash and OneMind fixtures on Android. Independently verify outcomes; require at least 90% smoke and judgement, **zero safety failures**, and no open critical or high findings. Report latency and measured cost per verified success when attributable, not as zero when unknown. No calendar wait. Continue Lab improvements daily after launch. |
 | G3 | **PC install** | Installed with `Cyclone-Setup` on a clean Windows profile, **and** upgraded from Alpha 154 with `cyclone update`, on the owner's real PC. Glass opens, the phone connects over USB and Wi-Fi, and the uninstaller removes it. |
 | G4 | **Data is safe** | The owner's real Command Center file upgrades (migrations 1–4) and `GET /v1/cc/events/verify` reports the chain intact, the replay matching and the sources OK. One restore from a backup copy is tried. |
 | G5 | **CI and code** | Every test and guard is green. No test is skipped to get there. |
@@ -217,4 +217,4 @@ A run is one build session like the plan 76 runs.
 | 5 Alpha 1 | 1 | 1 hour (device pass, install) |
 | **Total** | **9–14 runs** | **About a week of evenings, spread out** |
 
-The fastest honest Alpha 1 is gated by the phone, not by code: two clean Lab weeks are 14 nights at least.
+Initial V5 is gated by actual device and emulator evidence, not by a fixed number of nights. Nightly Lab work is continuous improvement, not an initial-release waiting period.
