@@ -20,9 +20,24 @@ jobs:
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
-          test -d "$ANDROID_HOME"
-          if [ ! -x "$ANDROID_HOME/emulator/emulator" ]; then sdkmanager --install emulator; fi
-          "$ANDROID_HOME/emulator/emulator" -accel-check
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          cli="$sdk/cmdline-tools/latest/bin"
+          if [ ! -x "$cli/sdkmanager" ]; then
+            sdk="$RUNNER_TEMP/cyclone-android-sdk"
+            mkdir -p "$sdk/cmdline-tools"
+            zip="$RUNNER_TEMP/android-cmdtools.zip"
+            curl -fsSL --retry 2 --max-time 180 --proto '=https' --proto-redir '=https' \
+              'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$zip"
+            echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $zip" | sha256sum -c
+            unzip -q "$zip" -d "$sdk/cmdline-tools"
+            mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+            cli="$sdk/cmdline-tools/latest/bin"
+            (set +o pipefail; yes | "$cli/sdkmanager" --sdk_root="$sdk" --licenses)
+          fi
+          "$cli/sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64'
+          "$sdk/emulator/emulator" -accel-check
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$cli" "$sdk/platform-tools" >> "$GITHUB_PATH"
       - name: Pin and verify the two existing APKs without republishing
         shell: bash
         env:
@@ -63,7 +78,6 @@ jobs:
           root="$RUNNER_TEMP/cyclone-v5-rehearsal"
           pkg=com.cyclone.mobile
           image='system-images;android-35;google_apis;x86_64'
-          sdkmanager --install "$image"
           export ANDROID_AVD_HOME="$root/avd"
           mkdir -m 700 "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n cyclone_v5_rehearsal -k "$image" --device pixel_6
