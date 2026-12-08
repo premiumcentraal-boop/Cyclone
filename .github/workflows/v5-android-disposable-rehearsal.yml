@@ -41,10 +41,8 @@ jobs:
           1bbff499e98a87dc031f87a7956898364f23b227f10891d20ac9979bd8b9f786  candidate.zip
           98a1f9c739b7dde50337166e2a0bb9c98773dbb5cc6bbb43304fbd565aeff6b5  alpha158.apk
           HASHES
-          unzip -p candidate.zip source-sha.txt | tr -d '\r
-' | grep -Fx f4d43a9fc4d5c4231049f68844232c6c55415a5b
-          unzip -p candidate.zip run-id.txt | tr -d '\r
-' | grep -Fx 48081882443
+          unzip -p candidate.zip source-sha.txt | tr -d '\r\n' | grep -Fx f4d43a9fc4d5c4231049f68844232c6c55415a5b
+          unzip -p candidate.zip run-id.txt | tr -d '\r\n' | grep -Fx 48081882443
           unzip -p candidate.zip Cyclone-5.0.0-alpha.1.apk > v5.apk
           echo 'c612d72212912dacf66d56c066d7bf7771e001fe2a131c7908dd66b7e9f41123  v5.apk' | sha256sum -c
           bt="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
