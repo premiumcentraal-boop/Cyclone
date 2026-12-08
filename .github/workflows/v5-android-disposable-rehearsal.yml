@@ -1,0 +1,140 @@
+name: Cyclone V5 Android disposable upgrade
+on:
+  push:
+    branches: ['test/cyclone-v5-android-rehearsal-f4d43a9']
+    paths: ['.github/workflows/v5-android-disposable-rehearsal.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  reproducible-android-upgrade:
+    if: github.repository == 'premiumcentraal-boop/Cyclone' && github.event_name == 'push' && github.ref == 'refs/heads/test/cyclone-v5-android-rehearsal-f4d43a9' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify disposable Android emulator is viable
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          emulator -accel-check
+      - name: Pin and verify the two existing APKs without republishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cyclone-v5-rehearsal"
+          mkdir -m 700 "$root"
+          curl -fsSL --retry 2 --max-time 120 --proto '=https' --proto-redir '=https' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            'https://api.github.com/repos/premiumcentraal-boop/Cyclone/actions/artifacts/16178313859/zip' -o "$root/candidate.zip"
+          curl -fsSL --retry 2 --max-time 120 --proto '=https' --proto-redir '=https' \
+            'https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.0.0-alpha.158.dev1/Cyclone-5.0.0-alpha.158.dev1.apk' -o "$root/alpha158.apk"
+          cd "$root"
+          sha256sum --check <<'HASHES'
+          1bbff499e98a87dc031f87a7956898364f23b227f10891d20ac9979bd8b9f786  candidate.zip
+          98a1f9c739b7dde50337166e2a0bb9c98773dbb5cc6bbb43304fbd565aeff6b5  alpha158.apk
+          HASHES
+          unzip -p candidate.zip source-sha.txt | tr -d '\r\n' | grep -Fx f4d43a9fc4d5c4231049f68844232c6c55415a5b
+          unzip -p candidate.zip run-id.txt | tr -d '\r\n' | grep -Fx 48081882443
+          unzip -p candidate.zip Cyclone-5.0.0-alpha.1.apk > v5.apk
+          echo 'c612d72212912dacf66d56c066d7bf7771e001fe2a131c7908dd66b7e9f41123  v5.apk' | sha256sum -c
+          bt="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$bt"
+          for apk in alpha158.apk v5.apk; do
+            signer="$("$bt" verify --min-sdk-version 33 --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+            test "$signer" = e78c6e0b32d66da05839243c65e9987ba54722d402543f00408b57b1585dbf60
+            "${bt%/*}/aapt2" dump badging "$apk" > "$apk.badging"
+            grep -q "^package: name='com.cyclone.mobile' versionCode=" "$apk.badging"
+            grep -q "^uses-permission: name='android.permission.POST_NOTIFICATIONS'" "$apk.badging"
+          done
+          grep -q "^package: name='com.cyclone.mobile' versionCode='500' versionName='5.0.0-alpha.1'" v5.apk.badging
+          grep -q "versionName='5.0.0-alpha.158.dev1'" alpha158.apk.badging
+      - name: Upgrade Alpha 158, match install state, and restore the snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cyclone-v5-rehearsal"
+          pkg=com.cyclone.mobile
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install "$image"
+          export ANDROID_AVD_HOME="$root/avd"
+          mkdir -m 700 "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n cyclone_v5_rehearsal -k "$image" --device pixel_6
+          emulator @cyclone_v5_rehearsal -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 3072 -port 5556 > "$root/emulator.log" 2>&1 &
+          emu_pid=$!
+          d() { adb -s emulator-5556 "$@"; }
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          for _ in {1..90}; do
+            test -d "/proc/$emu_pid" || { tail -30 "$root/emulator.log"; exit 1; }
+            if [ "$(d shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(d shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(d emu avd name | tr -d '\r' | head -1)" = cyclone_v5_rehearsal
+          test "$(d shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          ! d shell pm path "$pkg" | grep -q '^package:'
+          d shell input keyevent 82
+          installed() { d shell dumpsys package "$pkg" | tr -d '\r'; }
+          identity() { grep -E '^ *([[:space:]]*firstInstallTime|userId|appId)=' "$1" | head -6; }
+          launch() {
+            local activity
+            activity="$(sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" "$1" | head -1)"
+            [[ "$activity" == "$pkg".* ]]
+            d shell am force-stop "$pkg"
+            d shell am start -W -n "$pkg/$activity" | tr -d '\r' > "$root/start.txt"
+            grep -q '^Status: ok' "$root/start.txt"
+            sleep 4
+            d shell pidof "$pkg" | grep -Eq '^[0-9]+([[:space:]][0-9]+)*[[:space:]]*$'
+          }
+          granted() { grep -Eq 'android.permission.POST_NOTIFICATIONS: granted=true' "$1"; }
+          d install "$root/alpha158.apk" | grep -q Success
+          launch "$root/alpha158.apk.badging"
+          d shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          installed > "$root/pre.txt"
+          granted "$root/pre.txt"
+          grep -F 'versionName=5.0.0-alpha.158.dev1' "$root/pre.txt"
+          grep -q 'firstInstallTime=' "$root/pre.txt"
+          identity "$root/pre.txt" > "$root/pre-id.txt"
+          d emu avd snapshot save v5_before_upgrade | tr -d '\r' | grep -Fx OK
+          d install -r "$root/v5.apk" | grep -q Success
+          launch "$root/v5.apk.badging"
+          installed > "$root/post.txt"
+          grep -E 'versionCode=500([[:space:]]|$)' "$root/post.txt"
+          grep -E 'versionName=5\.0\.0-alpha\.1[[:space:]]*$' "$root/post.txt"
+          granted "$root/post.txt"
+          identity "$root/post.txt" > "$root/post-id.txt"
+          diff -u "$root/pre-id.txt" "$root/post-id.txt"
+          d emu avd snapshot load v5_before_upgrade | tr -d '\r' | grep -Fx OK
+          timeout 45 adb -s emulator-5556 wait-for-device
+          installed > "$root/restored.txt"
+          grep -F 'versionName=5.0.0-alpha.158.dev1' "$root/restored.txt"
+          granted "$root/restored.txt"
+          identity "$root/restored.txt" > "$root/restored-id.txt"
+          diff -u "$root/pre-id.txt" "$root/restored-id.txt"
+          launch "$root/alpha158.apk.badging"
+          cat > android-rehearsal.json <<'JSON'
+          {
+            "purpose": "disposable_api35_exact_signed_upgrade_rehearsal",
+            "publication_authorized": false,
+            "source_commit": "f4d43a9fc4d5c4231049f68844232c6c55415a5b",
+            "signed_source_run": "48081882443",
+            "candidate_apk_sha256": "c612d72212912dacf66d56c066d7bf7771e001fe2a131c7908dd66b7e9f41123",
+            "alpha158_apk_sha256": "98a1f9c739b7dde50337166e2a0bb9c98773dbb5cc6bbb43304fbd565aeff6b5",
+            "platform_in_place_upgrade_and_launch": "PASS",
+            "install_identity_and_notification_permission": "PRESERVED",
+            "disposable_vm_snapshot_restore": "PASS",
+            "in_app_profile_migration": "NOT_RUN",
+            "app_backup_restore_and_physical_acceptance": "NOT_RUN"
+          }
+          JSON
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cyclone-v5-android-rehearsal-evidence
+          path: android-rehearsal.json
+          if-no-files-found: error
+          retention-days: 7
