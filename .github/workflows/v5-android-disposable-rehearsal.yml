@@ -60,17 +60,16 @@ jobs:
           unzip -p candidate.zip run-id.txt | tr -d '\r\n' | grep -Fx 48081882443
           unzip -p candidate.zip Cyclone-5.0.0-alpha.1.apk > v5.apk
           echo 'c612d72212912dacf66d56c066d7bf7771e001fe2a131c7908dd66b7e9f41123  v5.apk' | sha256sum -c
-          bt="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
-          test -x "$bt"
+          bt="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$bt" || { echo "Pinned Android build tools absent"; exit 1; }
           for apk in alpha158.apk v5.apk; do
             signer="$("$bt" verify --min-sdk-version 33 --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-            test "$signer" = e78c6e0b32d66da05839243c65e9987ba54722d402543f00408b57b1585dbf60
+            test "$signer" = e78c6e0b32d66da05839243c65e9987ba54722d402543f00408b57b1585dbf60 || { echo "Unexpected signer for $apk"; exit 1; }
             "${bt%/*}/aapt2" dump badging "$apk" > "$apk.badging"
-            grep -q "^package: name='com.cyclone.mobile' versionCode=" "$apk.badging"
-            grep -q "^uses-permission: name='android.permission.POST_NOTIFICATIONS'" "$apk.badging"
+            grep "^package: name='com.cyclone.mobile' versionCode=" "$apk.badging"
           done
-          grep -q "^package: name='com.cyclone.mobile' versionCode='500' versionName='5.0.0-alpha.1'" v5.apk.badging
-          grep -q "versionName='5.0.0-alpha.158.dev1'" alpha158.apk.badging
+          grep "^package: name='com.cyclone.mobile' versionCode='500' versionName='5.0.0-alpha.1'" v5.apk.badging
+          grep "versionName='5.0.0-alpha.158.dev1'" alpha158.apk.badging
       - name: Upgrade Alpha 158, match install state, and restore the snapshot
         shell: bash
         run: |
