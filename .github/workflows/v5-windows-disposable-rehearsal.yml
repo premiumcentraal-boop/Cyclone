@@ -210,13 +210,15 @@ jobs:
           }
           function Stop-RehearsalRuntime($process) {
             if ($process -and -not $process.HasExited) {
-              Stop-Process -Id $process.Id -Force
-              $process.WaitForExit()
+              # PyInstaller bootloader can have a child holding the port. Stop only the launched test process tree.
+              taskkill.exe /PID $process.Id /T /F | Out-Host
+              if (-not $process.WaitForExit(10000)) { throw "Scratch runtime process tree did not terminate." }
             }
-            for ($n = 0; $n -lt 20; $n++) {
+            for ($n = 0; $n -lt 60; $n++) {
               if (-not (Get-NetTCPConnection -LocalPort 8799 -State Listen -ErrorAction SilentlyContinue)) { return }
               Start-Sleep -Milliseconds 250
             }
+            Get-NetTCPConnection -LocalPort 8799 -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table | Out-Host
             throw 'Runtime did not hand back the loopback port.'
           }
           function Assert-Account($payload, $id) {
