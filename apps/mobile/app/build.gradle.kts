@@ -18,8 +18,8 @@ android {
         applicationId = "com.cyclone.mobile"
         minSdk = 33
         targetSdk = 35
-        versionCode = 502
-        versionName = "5.0.0-alpha.3"
+        versionCode = 503
+        versionName = "5.0.0-alpha.4"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
         }

@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +91,7 @@ internal fun CycloneSettingsPage426(
     onSetup: (com.cyclone.mobile.setup.SetupCard?) -> Unit = {},
     onSection: (String) -> Unit,
 ) {
+    val activeSection = if (section == "Default intelligence") "Model & API" else section
     val prefs = context.getSharedPreferences(V39AiChatContract.PREFS, Context.MODE_PRIVATE)
     com.cyclone.mobile.brain.UserMdRuntime.initialize(context)
     var selectedModel by rememberSaveable(refreshTick) {
@@ -110,7 +114,6 @@ internal fun CycloneSettingsPage426(
     val resolvedQuality by com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.collectAsState()
 
     fun modelValue(): String = V39AiChatContract.modelForStored(selectedModel).label
-    fun effortValue(): String = reasoningEffort.takeIf { it.isNotBlank() }?.let(::reasoningEffortLabel) ?: "Model default"
     fun phoneValue(): String = when {
         phoneControl.ready -> "Ready"
         phoneControl.needsRepair -> "Repair"
@@ -132,13 +135,12 @@ internal fun CycloneSettingsPage426(
     }
     fun backgroundValue(): String = if (background.setupFailure == null) "Ready" else "Setup"
 
-    if (section.isEmpty()) {
+    if (activeSection.isEmpty()) {
         Settings426Root(
             phoneAttention = phoneControl.takeUnless { it.ready },
             groups = listOf(
                 "AI" to listOf(
                     Settings426Row("Model & API", "Model & API", CycloneIcons.Psychology, modelValue()),
-                    Settings426Row("Default intelligence", "Default intelligence", CycloneIcons.Tune, effortValue()),
                     Settings426Row("Phone autonomy", "Phone autonomy", CycloneIcons.PhoneAndroid, settingsAutonomyLabel(accessProfile)),
                     Settings426Row("User notes", "User notes", CycloneIcons.Person, if (com.cyclone.mobile.brain.UserMdRuntime.enabled) "On" else "Off"),
                 ),
@@ -192,18 +194,18 @@ internal fun CycloneSettingsPage426(
         contentPadding = cyclonePageInsets(top = 10.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (section !in setOf("App Maps", "Vault")) {
+        if (activeSection !in setOf("App Maps", "Vault")) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (section == "Profile engine") "Profiles" else section, style = MaterialTheme.typography.headlineSmall)
-                    Settings426DetailSubtitle(section)?.let { subtitle ->
+                    Text(if (activeSection == "Profile engine") "Profiles" else activeSection, style = MaterialTheme.typography.headlineSmall)
+                    Settings426DetailSubtitle(activeSection)?.let { subtitle ->
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
-        when (section) {
+        when (activeSection) {
             "Working indicator" -> item {
                 Settings426Surface {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -261,33 +263,39 @@ internal fun CycloneSettingsPage426(
                 )
             }
 
-            "Default intelligence" -> item {
-                Settings426Surface {
-                    CycloneModelIntelligencePanel(selectedModel, reasoningEffort, readableSettingsNames = true) { model, effort ->
-                        selectedModel = model
-                        reasoningEffort = effort
-                        prefs.edit()
-                            .putString(V39AiChatContract.MODEL_KEY, model)
-                            .putString("openrouter_reasoning_effort", effort)
-                            .apply()
-                        refresh()
-                    }
-                }
-            }
-
             "Phone autonomy" -> item {
                 Settings426Surface {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CycloneSettingsReadableChoices(
-                            options = settingsAutonomyProfiles.map(::settingsAutonomyLabel),
-                            selectedIndex = settingsAutonomyProfiles.indexOf(accessProfile).coerceAtLeast(0),
-                            onSelect = { index ->
-                                accessProfile = settingsAutonomyProfiles[index]
-                                CycloneAiAccessProfileStore.write(context, accessProfile)
-                                refresh()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        Column(Modifier.fillMaxWidth().selectableGroup()) {
+                            settingsAutonomyProfiles.forEach { profile ->
+                                val current = profile == accessProfile
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .selectable(current, role = Role.RadioButton, onClick = {
+                                            accessProfile = profile
+                                            CycloneAiAccessProfileStore.write(context, profile)
+                                            refresh()
+                                        }).padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    val icon = when (profile) {
+                                        CycloneAiAccessProfile.GUIDED -> CycloneIcons.Security
+                                        CycloneAiAccessProfile.BALANCED -> CycloneIcons.Tune
+                                        CycloneAiAccessProfile.FULL -> CycloneIcons.Bolt
+                                    }
+                                    Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(settingsAutonomyLabel(profile), style = MaterialTheme.typography.titleSmall)
+                                        if (profile == CycloneAiAccessProfile.FULL) {
+                                            Text("Recommended", style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    if (current) Icon(CycloneIcons.Check, null, Modifier.size(20.dp))
+                                }
+                            }
+                        }
                         Text(
                             accessProfile.summary,
                             style = MaterialTheme.typography.bodyMedium,
@@ -587,13 +595,22 @@ private fun ModelApi426Card(
     effort: String,
     onChanged: (String, String) -> Unit,
 ) {
-    Settings426Surface {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            CycloneOpenRouterCatalog(context) {
-                onChanged(com.cyclone.mobile.ai.OpenRouterCatalogStore.activeId(context), effort)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Settings426Surface {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Current model", style = MaterialTheme.typography.titleMedium)
+                CycloneModelIntelligencePanel(modelId, effort, readableSettingsNames = true, onChange = onChanged)
             }
-            Text("Model", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CycloneModelPill(modelId, effort, modifier = Modifier.align(Alignment.Start), onChange = onChanged)
+        }
+        Settings426Surface {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Find and add models", style = MaterialTheme.typography.titleMedium)
+                CycloneOpenRouterCatalog(context, apiControlsAfterModels = true) {
+                    val active = com.cyclone.mobile.ai.OpenRouterCatalogStore.activeId(context)
+                    val savedEffort = com.cyclone.mobile.ai.OpenRouterCatalogStore.reasoningSelection(context, active)
+                    onChanged(active, savedEffort.orEmpty())
+                }
+            }
         }
     }
 }
@@ -845,7 +862,6 @@ private fun Settings426DetailSubtitle(section: String): String? = when (section)
     VISUAL_QUALITY -> "How much glass work the app does: Full, Lite, or Auto for this phone."
     "Working indicator" -> "The Trace Field overlay shown while Cyclone works: mode, style and a live preview."
     "Model & API" -> "Choose the model Cyclone uses and secure your API access."
-    "Default intelligence" -> "Set the default reasoning level for new tasks."
     "Phone autonomy" -> "Choose how independently Cyclone may use phone tools."
     "User notes" -> "A short personal sheet Cyclone can use when you mention people or jobs without naming the app."
     "Phone control" -> "Core phone access and reliability."

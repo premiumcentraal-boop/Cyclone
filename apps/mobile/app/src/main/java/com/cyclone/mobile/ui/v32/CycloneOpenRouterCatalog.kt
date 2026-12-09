@@ -44,7 +44,11 @@ import kotlinx.coroutines.withContext
 
 /** Selection is local and free: catalog requests never run a model completion. */
 @Composable
-internal fun CycloneOpenRouterCatalog(context: Context, onSelectionChanged: () -> Unit = {}) {
+internal fun CycloneOpenRouterCatalog(
+    context: Context,
+    apiControlsAfterModels: Boolean = false,
+    onSelectionChanged: () -> Unit = {},
+) {
     val revision by OpenRouterCatalogStore.revision.collectAsState()
     val models = remember(revision) { OpenRouterCatalogStore.models(context) }
     val selected = remember(revision) { OpenRouterCatalogStore.selectedIds(context) }
@@ -90,13 +94,16 @@ internal fun CycloneOpenRouterCatalog(context: Context, onSelectionChanged: () -
     }
     val key = remember(revision, keyGeneration) { OpenRouterSecretStore.read(context) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val apiControls: @Composable () -> Unit = {
         CycloneApiKeyEditor(context) {
             OpenRouterCatalogStore.invalidateAvailability(context)
             hasKey = OpenRouterSecretStore.hasKey(context)
             keyGeneration++
         }
+    }
 
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!apiControlsAfterModels) apiControls()
         CycloneLiquidSearchField(
             value = query,
             onValueChange = { query = it },
@@ -200,6 +207,10 @@ internal fun CycloneOpenRouterCatalog(context: Context, onSelectionChanged: () -
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 }
             }
+        }
+        if (apiControlsAfterModels) {
+            Text("OpenRouter API", style = MaterialTheme.typography.titleMedium)
+            apiControls()
         }
     }
 }
