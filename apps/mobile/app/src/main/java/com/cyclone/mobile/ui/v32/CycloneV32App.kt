@@ -283,6 +283,7 @@ internal fun V32HomeContent(
     onOpenRoutine: (AutomationDefinition) -> Unit = {},
     onReadiness: () -> Unit = {},
 ) {
+    val pinned = dockSeatEligible(live)
     // R6 (docs/design/redesign/rounds/R6-calm.md): Home on the calm blue, like a banking app's home. The header with the
     // shared scaffold header sits above the profile slider, quick actions and activity.
     com.cyclone.mobile.ui.v32.ask.AskGlassPage(withScene = false, greetingShade = false) {
@@ -309,7 +310,11 @@ internal fun V32HomeContent(
 
                 item { HomeActions(onAi = onAi, onRoutines = onRoutines, onBrain = onBrain, onMore = onSettings) }
 
-                live?.let { current ->
+                // Keep the existing actionable plane selector in the page, not in the tiny folded capsule.
+                if (pinned && live!=null && live.taskId.startsWith(com.cyclone.mobile.task.TaskEngines.MIND_TASK_PREFIX)) {
+                    item(key="plane-${live.taskId}") { com.cyclone.mobile.ui.overlay.PlaneRow(live.taskId) }
+                }
+                live?.takeUnless { pinned }?.let { current ->
                     item { com.cyclone.mobile.ui.v32.ask.AskSectionHeader("Current task") }
                     item(key = "home-task-${current.taskId}") {
                         HomeCurrentTaskCard(current)
@@ -359,6 +364,7 @@ internal fun V32HomeContent(
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 4.dp, bottom = 6.dp)) {
                 CycloneHomeComposer(seed = 0 to "", presentationOnly = presentationOnly, onSubmit = onSubmit)
             }
+            if (pinned && live != null) LedgerDockSeat(live, home = true)
         }
     }
 }

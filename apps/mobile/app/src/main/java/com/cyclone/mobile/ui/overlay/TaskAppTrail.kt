@@ -9,11 +9,13 @@ object TaskAppTrail {
     const val LIMIT = 12
     private val trails = LinkedHashMap<String, List<String>>()
 
+    internal fun recent(old:List<String>,pkg:String,limit:Int)=(old.filter{it!=pkg}+pkg).takeLast(limit)
+
     @Synchronized
     fun record(taskId: String, packageName: String?): List<String> {
         val current = trails[taskId].orEmpty()
         if (packageName.isNullOrBlank() || packageName == "com.cyclone.mobile") return current
-        val next = (current.filter { it != packageName } + packageName).takeLast(LIMIT)
+        val next = recent(current,packageName,LIMIT)
         trails[taskId] = next
         while (trails.size > 8) trails.remove(trails.keys.first())
         return next

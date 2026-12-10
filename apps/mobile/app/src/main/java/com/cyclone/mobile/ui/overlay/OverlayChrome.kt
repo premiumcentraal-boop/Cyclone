@@ -178,6 +178,8 @@ fun OverlayChrome(
     onIdleTap: () -> Unit = {},
     onIdleSemanticActivate: () -> Unit = { onAction(OverlayUserAction.ASK_CYCLONE) },
     modifier: Modifier = Modifier,
+    // A snapshot-fed preview is its own inert owner. The service supplies its current authoritative snapshot.
+    compactSnapshot:()->OverlayChromeSnapshot={snapshot},
 ) {
     com.cyclone.mobile.ui.v32.CycloneSignatureTheme {
         val presentation = when {
@@ -232,6 +234,9 @@ fun OverlayChrome(
                 else -> { com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight(); ComposerPanel(
                     snapshot = snapshot,
                     minimized = snapshot.minimized,
+                    compactSnapshot = compactSnapshot,
+                    controlBoundary = presentation=="composer" && ownerMoment==null && secretCardState?.visible!=true,
+                    pocketBoundary = presentation=="composer" && ownerMoment==null && secretCardState?.visible!=true && snapshot.state==OverlayChromeState.WORKING,
                     onAction = onAction,
                     onComposerChanged = onComposerChanged,
                     onRequestSubmitted = onRequestSubmitted,
@@ -335,6 +340,9 @@ internal fun OverlayIdleHalo(
 @Composable
 private fun ComposerPanel(
     snapshot: OverlayChromeSnapshot,
+    pocketBoundary:Boolean,
+    controlBoundary:Boolean,
+    compactSnapshot:()->OverlayChromeSnapshot,
     minimized: Boolean,
     onAction: (OverlayUserAction) -> Unit,
     onComposerChanged: (String) -> Unit,
@@ -517,6 +525,11 @@ private fun ComposerPanel(
                 val done = finishedIsland
                 if (shown == BarFace.WHISPER) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                        com.cyclone.mobile.ui.overlay.cy.PocketSurface(task,ordinary=pocketBoundary&&
+                            com.cyclone.mobile.ui.overlay.cy.PocketRead.ownsCompact(task,mindTask ?: task?.taskId ?: snapshot.sessionId,snapshot.sessionId)&&compactWorking&&ending==null&&
+                            !snapshot.userPaused&&!mindPaused&&!needsYou&&!upperVisible&&!attached&&keyboardHeightDp==0&&
+                            !snapshot.voiceListening&&snapshot.composerText.isBlank()&&face==BarFace.WHISPER&&
+                            !instantRun&&!minimized&&!explicitComposer&&sharing.phase==ScreenSharePhase.OFF) {
                         WhisperCapsule(
                             appPackage = task?.let { WorkingApp.forTask(it.taskId, it.packageName) } ?: foregroundApp,
                             ending = ending,
@@ -525,6 +538,16 @@ private fun ComposerPanel(
                             // An Instant call's explicit cancel window must still show its short warning.
                             notice = snapshot.statusMessage?.takeIf { compactWorking && instantRun && !snapshot.whisper },
                             onOpenAsk = ::openComposer,
+                            controlScope = listOf(snapshot.sessionId,snapshot.state,snapshot.minimized,mindTask,compactTaskScope(workspace)),
+                            controlEnabled = controlBoundary && face==shown && compactWorking && ending==null,
+                            controlCurrent = {
+                                compactSnapshotSame(snapshot,compactSnapshot()) &&
+                                    compactTaskScope(workspace)==compactTaskScope(WorkspaceTasks.state.value) &&
+                                    mindLive?.id==com.cyclone.mobile.mind.mission.MindMissions.live.value?.id &&
+                                    com.cyclone.mobile.owner.OwnerMomentsRuntime.current()==null &&
+                                    com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible!=true &&
+                                    OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING
+                            },
                             onPause = pause@{
                                 if (OverlayGesturePassthrough.injectedRecently()) return@pause
                                 if (mindTask != null) com.cyclone.mobile.task.TaskCommands.send(context, mindTask,
@@ -533,6 +556,7 @@ private fun ComposerPanel(
                             },
                             onStop = { if (!OverlayGesturePassthrough.injectedRecently()) onAction(OverlayUserAction.STOP_TASK) },
                         )
+                        }
                     }
                 } else if (showIsland && done != null) {
                     WorkIsland(

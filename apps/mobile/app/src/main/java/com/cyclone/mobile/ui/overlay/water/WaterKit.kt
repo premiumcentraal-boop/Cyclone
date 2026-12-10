@@ -1,0 +1,177 @@
+package com.cyclone.mobile.ui.overlay.water
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import com.cyclone.mobile.ui.overlay.glass.GlassLight
+import android.app.UiModeManager
+import android.content.Context
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.*
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.effect
+import kotlinx.coroutines.flow.*
+import kotlin.math.*
+
+internal enum class WaterChoice(val label:String) { GRAPHITE("Classic"), WATER("Glass (Premium)");
+    companion object{fun from(value:String?)=entries.firstOrNull{it.name==value}?:GRAPHITE}
+}
+/** Limited to the appearance preference. The codec also preserves the existing optional WATER value. */
+internal class MaterialMemory {
+    private val current=MutableStateFlow(WaterChoice.GRAPHITE);val choice=current.asStateFlow()
+    private var loaded=false
+    @Synchronized fun load(read:()->String?){if(!loaded){current.value=WaterChoice.from(read());loaded=true}}
+    @Synchronized fun set(value:WaterChoice,write:(String)->Unit){write(value.name);current.value=value;loaded=true}
+}
+internal object WaterLook{
+    private const val FILE="cyclone_ui";private const val KEY="working_material_v1"
+    private val memory=MaterialMemory();val choice=memory.choice
+    private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(FILE,Context.MODE_PRIVATE)
+    fun stored(c:Context)=WaterChoice.from(prefs(c).getString(KEY,null))
+    fun load(c:Context)=memory.load{prefs(c).getString(KEY,null)}
+    fun set(c:Context,v:WaterChoice)=memory.set(v){prefs(c).edit().putString(KEY,it).apply()}
+}
+internal data class WaterCut(val band:Float=40f,val depth:Float=16.2f,val trim:Float=36f,val finish:Boolean=true, val power:Float=3.45f,val pearl:Boolean=true,val inlaid:Boolean=true,val program:String=WATER_CELL,val dockRevision:Float=2f,val probeLayer:Float=0f,val prefilterDp:Float=2.5f,val edgeProbe:Float=0f)
+internal data class WaterDecor(val backdrop:Backdrop,val lightInkSurface:Boolean)
+internal val LocalWaterDecor=staticCompositionLocalOf<WaterDecor?>{null}
+internal val LocalWaterPreview=staticCompositionLocalOf<WaterChoice?>{null}
+internal val LocalWaterCut=staticCompositionLocalOf{WaterCut()}
+internal val LocalWaterHigh=staticCompositionLocalOf<Boolean?>{null}
+@Composable internal fun waterSelected():Boolean{
+    val c=LocalContext.current;val local=LocalWaterPreview.current
+    if(local!=null)return local==WaterChoice.WATER
+    remember(c){WaterLook.load(c)};val v by WaterLook.choice.collectAsState();return v==WaterChoice.WATER
+}
+internal enum class WaterRoute { ORIGINAL, OWNED, SMOKED, OPAQUE }
+internal object WaterPolicy{
+    fun choose(on:Boolean,ordinary:Boolean,source:Boolean,largeQuality:Boolean,reduced:Boolean,high:Boolean)=when{
+        !on||!ordinary->WaterRoute.ORIGINAL
+        high||reduced||!largeQuality->WaterRoute.OPAQUE
+        source->WaterRoute.OWNED
+        else->WaterRoute.SMOKED
+    }
+}
+internal data class WaterAccess(val extendedContrast:Boolean=false,val noMotion:Boolean=false)
+internal val LocalWaterReduced=staticCompositionLocalOf<Boolean?>{null}
+@Composable internal fun waterAccess():WaterAccess{
+    val hp=LocalWaterHigh.current;val rp=LocalWaterReduced.current
+    if(hp!=null||rp!=null)return WaterAccess(hp?:false,rp?:false)
+    val context=LocalContext.current
+    fun current():WaterAccess{
+        val highText=runCatching{if(Build.VERSION.SDK_INT>=36)
+            context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isHighContrastTextEnabled==true
+            else android.provider.Settings.Secure.getInt(context.contentResolver,"high_text_contrast_enabled",0)!=0}.getOrDefault(true)
+        val contrast=if(Build.VERSION.SDK_INT>=34)runCatching{(context.getSystemService(UiModeManager::class.java)?.contrast?:0f)>=.5f}.getOrDefault(true) else false
+        val stop=runCatching{android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f}.getOrDefault(true)
+        return WaterAccess(highText||contrast,stop)
+    }
+    return produceState(remember(context){current()},context){
+        val resolver=context.contentResolver
+        val o=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())){override fun onChange(selfChange:Boolean){value=current()}}
+        val animatorKey=android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
+        runCatching{resolver.registerContentObserver(animatorKey,false,o)}
+        val legacy=Build.VERSION.SDK_INT<36
+        if(legacy)runCatching{resolver.registerContentObserver(android.provider.Settings.Secure.getUriFor("high_text_contrast_enabled"),false,o)}
+        var unregisterContrast:(()->Unit)?=null;var unregisterText:(()->Unit)?=null
+        if(Build.VERSION.SDK_INT>=34){val manager=context.getSystemService(UiModeManager::class.java);val cb=UiModeManager.ContrastChangeListener{value=current()}
+            runCatching{manager?.addContrastChangeListener(context.mainExecutor,cb);unregisterContrast={manager?.removeContrastChangeListener(cb);Unit}}}
+        if(Build.VERSION.SDK_INT>=36){val manager=context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            val cb=android.view.accessibility.AccessibilityManager.HighContrastTextStateChangeListener{value=current()}
+            runCatching{manager?.addHighContrastTextStateChangeListener(context.mainExecutor,cb);unregisterText={manager?.removeHighContrastTextStateChangeListener(cb);Unit}}}
+        value=current();awaitDispose{runCatching{resolver.unregisterContentObserver(o)};runCatching{unregisterContrast?.invoke()};runCatching{unregisterText?.invoke()}}
+    }.value
+}
+/** Immutable 3.2-power corner patches with straight sides. Matches the shader's signed edge field. */
+internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{
+    override fun createOutline(size:Size,layoutDirection:LayoutDirection,density:Density):Outline{
+        val w=size.width;val h=size.height;val r=with(density){radius.toPx()}.coerceAtMost(min(w,h)*.46f)
+        if(r<=0f)return Outline.Rectangle(Rect(Offset.Zero,size))
+        val p=Path();val e=2.0/power
+        fun arc(cx:Float,cy:Float,start:Double){
+            for(i in 0..22){val a=(start+i*90.0/22)*PI/180;val x=cos(a);val y=sin(a)
+                p.lineTo(cx+r*(sign(x)*abs(x).pow(e)).toFloat(),cy+r*(sign(y)*abs(y).pow(e)).toFloat())}}
+        p.moveTo(r,0f);p.lineTo(w-r,0f);arc(w-r,r,-90.0);p.lineTo(w,h-r);arc(w-r,h-r,0.0);p.lineTo(r,h);arc(r,h-r,90.0);p.lineTo(0f,r);arc(r,r,180.0);p.close()
+        return Outline.Generic(p)
+    }
+}
+internal val Paper=Color(0xff101b31);internal val MutedPaper=Color(0xff263a52)
+internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
+
+@Composable internal fun waterShell(modifier:Modifier,decor:WaterDecor?,cut:WaterCut,night:Boolean=false,compact:Boolean=false,
+    opaque:Boolean=false,lift:()->Float={0f},readEnd:Float=217f,paused:Boolean=false,dockPop:Boolean=false,meter:DockInkMeter?=null):Modifier{
+    val rad=if(compact)34.dp else cut.trim.dp
+    val shape=remember(rad,compact,cut.power){if(compact)RoundedCornerShape(percent=50)else ShoreShape(rad,cut.power)}
+    val hw=LocalView.current.isHardwareAccelerated;val preview=LocalInspectionMode.current
+    val shader=remember(decor!=null,cut.program,compact,hw,preview){if(decor==null||compact||(!hw&&!preview))null else runCatching{RuntimeShader(cut.program)}.getOrNull()}
+    var failed by remember(shader){mutableStateOf(false)}
+    if(opaque)return modifier.clip(shape).background(Color(0xff171c24),shape).border(.9.dp,Color(0xff8193a6),shape)
+    if(shader==null||decor==null||failed||compact){
+        // No texture or simulated cross-window refraction. Explicit graphite/luminous fallback controls have single filled ink.
+        val base=if(compact)modifier.background(Brush.verticalGradient(listOf(Color(0xf035393d),Color(0xed171a1d))),shape)
+            else if(decor==null)modifier.background(Color(0xed151b22),shape)
+            else modifier.background(Color(0xff171c24),shape)
+        if(dockPop && !compact)return base.clip(shape)
+        return base.clip(shape).drawWithCache{
+            val outline=shape.createOutline(size,layoutDirection,this)
+            val brush=Brush.linearGradient(listOf(Color.White.copy(alpha=.78f),Color.Transparent,Color.Black.copy(alpha=.22f)),
+                Offset.Zero,Offset(size.width,size.height))
+            onDrawWithContent{drawContent();drawOutline(outline,brush,style=Stroke(1.35.dp.toPx()))}
+        }
+    }
+    return modifier.drawBackdrop(backdrop=decor.backdrop,shape={shape},effects={
+        try{
+            // Same order as Cyclone's existing smoked-glass pipeline: prefilter the owned child, then refract it.
+            // Neutral QA disables both prefilter and finish to isolate geometric displacement.
+            if(cut.finish&&cut.prefilterDp>0f)blur(cut.prefilterDp.dp.toPx())
+            if(cut.program==WATER_CELL){
+                shader.setFloatUniform("dockPop",if(dockPop)cut.dockRevision else 0f)
+                shader.setFloatUniform("probeLayer",cut.probeLayer);shader.setFloatUniform("edgeProbe",cut.edgeProbe)
+                meter?.bind(shader,density)?:shader.setFloatUniform("meterValid",0f)
+            }
+            shader.setFloatUniform("readEnd",readEnd);shader.setFloatUniform("paused",if(paused)1f else 0f);shader.setFloatUniform("rtl",if(layoutDirection==LayoutDirection.Rtl)1f else 0f)
+            shader.setFloatUniform("extent",size.width,size.height);shader.setFloatUniform("dp",density)
+            shader.setFloatUniform("exponent",cut.power);shader.setFloatUniform("corner",cut.trim);shader.setFloatUniform("band",cut.band);shader.setFloatUniform("depth",cut.depth)
+            shader.setFloatUniform("finish",if(cut.finish)1f else 0f)
+            // Draw-phase read of Cyclone's already-filtered light; no sensor or clock is started by this material.
+            var x=GlassLight.x;var y=GlassLight.y
+            if(x*x+y*y<.02f){x=com.cyclone.mobile.ui.overlay.glass.GlassOptics.REST_X;y=com.cyclone.mobile.ui.overlay.glass.GlassOptics.REST_Y}
+            shader.setFloatUniform("light",x,y)
+            effect(android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"content"))
+        }catch(_:RuntimeException){failed=true}
+    },highlight={null},shadow={null},innerShadow={null}).clip(shape)
+}
+
+// A surface-local recess, not two decorative buttons. No new reception or hit-testing is introduced.
+@Composable internal fun waterRecess(m:Modifier,field:WaterDecor?,round:Boolean=false):Modifier{
+    val shape=RoundedCornerShape(percent=50)
+    val sh=remember(field!=null,round){if(field==null)null else runCatching{RuntimeShader(if(round)WATER_DOCK_WELL else WATER_RECESS)}.getOrNull()}
+    if(field==null||sh==null){
+        if(!round)return m.clip(shape).background(Color.White.copy(alpha=.055f),shape)
+        // No owned pixels. A single fixed directional finish, explicitly not refraction.
+        return m.clip(shape).background(Brush.linearGradient(listOf(Color.White.copy(alpha=.22f),
+            Color.White.copy(alpha=.07f),Color.Black.copy(alpha=.08f))),shape)
+    }
+    var failed by remember(sh){mutableStateOf(false)}
+    if(failed)return m
+    return m.drawBackdrop(backdrop=field.backdrop,shape={shape},effects={
+        try{sh.setFloatUniform("sizePx",size.width,size.height);sh.setFloatUniform("dp",density)
+            sh.setFloatUniform("light",GlassLight.x,GlassLight.y)
+            effect(android.graphics.RenderEffect.createRuntimeShaderEffect(sh,"content"))}catch(_:RuntimeException){failed=true}
+    },highlight={null},shadow={null},innerShadow={null}).clip(shape)
+}

@@ -219,6 +219,10 @@ internal fun CycloneSettingsPage426(
             }
 
             VISUAL_QUALITY -> item {
+                Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    Settings426Heading("Working card material")
+                    com.cyclone.mobile.ui.overlay.WorkingCardMaterialChoice(context)
+                    Settings426Heading("Rendering quality")
                 Settings426Surface {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val modes = com.cyclone.mobile.ui.v32.ask.QualityMode.entries
@@ -243,6 +247,8 @@ internal fun CycloneSettingsPage426(
                         )
                     }
                 }
+            }
+
             }
 
             "Live voice" -> item { DriverModeSettings(context, refresh, openVoice = { onSection("Voice") }) }

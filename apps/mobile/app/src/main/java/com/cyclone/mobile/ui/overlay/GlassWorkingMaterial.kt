@@ -1,0 +1,99 @@
+package com.cyclone.mobile.ui.overlay
+
+import android.content.Context
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cyclone.mobile.capture.*
+import com.cyclone.mobile.runtime.background.WorkspaceTaskUi
+import com.cyclone.mobile.secrets.SecretsCardRuntime
+import com.cyclone.mobile.ui.CycloneIcons
+import com.cyclone.mobile.ui.overlay.cy.*
+import com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate
+import com.cyclone.mobile.ui.overlay.water.*
+import com.cyclone.mobile.ui.v32.ask.*
+import com.kyant.backdrop.backdrops.*
+
+/** Never read cross-app pixels. An eligible first-party host supplies the exact *same* local
+ * source, shader and density cut as the expanded card. Only the size/silhouette changes. */
+@Composable internal fun GlassTaskMini(decor:WaterDecor?,route:WaterRoute,cut:WaterCut,
+    cy:Boolean,paused:Boolean,quiet:Boolean,enabled:Boolean,onExpand:()->Unit,
+    idle:Boolean=false,openLabel:String=if(idle)"Expand Ask Cyclone" else "Open the task",control:@Composable (WaterDecor?)->Unit){
+    val source=decor.takeIf{route==WaterRoute.OWNED}
+    val rear=if(source!=null)rememberLayerBackdrop()else null
+    val inlay=rear?.let{ remember(it){WaterDecor(it,false)} }
+    val shape=remember(cut){ShoreShape(cut.trim.dp,cut.power)}
+    Box(Modifier.clip(shape)){
+        Spacer(waterShell(Modifier.matchParentSize().then(if(rear!=null)Modifier.layerBackdrop(rear)else Modifier),
+            source,cut,night=true,opaque=route==WaterRoute.OPAQUE,readEnd=118f,paused=true,dockPop=true))
+        Row(Modifier.padding(horizontal=7.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(3.dp)){
+            Box(Modifier.size(48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onExpand)
+                .semantics{contentDescription=openLabel},contentAlignment=Alignment.Center){
+                if(cy)Cy(if(idle)CyMood.IDLE else if(paused)CyMood.PAUSE else CyMood.WORK,26.dp,
+                    hands=false,still=quiet||route==WaterRoute.OPAQUE,coolAccent=Color.White,fused=true)
+                else Icon(androidx.compose.ui.res.painterResource(com.cyclone.mobile.R.drawable.ic_cyclone_status),null,
+                    Modifier.size(24.dp),tint=Color.White)
+            }
+            control(inlay)
+        }
+    }
+}
+internal fun glassIdleEligible(t:WorkspaceTaskUi?,mind:Boolean,foreground:OverlayChromeState,busy:Boolean,
+    owner:Boolean,ime:Boolean,attachment:Boolean,draft:String,listening:Boolean)= t==null && !mind &&
+    foreground==OverlayChromeState.IDLE && !busy&&!owner&&!ime&&!attachment&&draft.isBlank()&&!listening
+internal fun glassIdleCanAct(context:Context):Boolean{
+    val locked=context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked ?:true
+    return !locked&&!OverlayGesturePassthrough.injectedRecently() && !OverlayExternalInteraction.active.value &&
+        !TraceFieldCaptureGate.exclusion.value.held && SecretsCardRuntime.state.value?.visible!=true &&
+        LiveCaptureSessionManager.state.value.phase==ScreenSharePhase.OFF && OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING
+}
+@Composable internal fun glassIdleSurfaceClear():Boolean{
+    val s by SecretsCardRuntime.state.collectAsState();val pick by OverlayExternalInteraction.active.collectAsState()
+    val cap by TraceFieldCaptureGate.exclusion.collectAsState();val share by LiveCaptureSessionManager.state.collectAsState()
+    val life by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    return LocalWindowInfo.current.isWindowFocused && life.isAtLeast(Lifecycle.State.RESUMED)&& !pick&&
+        !cap.held&&s?.visible!=true&&share.phase==ScreenSharePhase.OFF&&WindowInsets.ime.getBottom(LocalDensity.current)==0
+}
+@Composable internal fun GlassIdleMini(onExpand:()->Unit,onVoice:()->Unit){
+    val decor=LocalWaterDecor.current;val access=waterAccess();val cy by CyLook.enabled.collectAsState()
+    val route=WaterPolicy.choose(true,true,decor!=null,!OverlayLite.active&&LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
+    Box(Modifier.fillMaxWidth().padding(bottom=8.dp).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).only(WindowInsetsSides.Bottom)),contentAlignment=Alignment.Center){
+        GlassTaskMini(decor,route,LocalWaterCut.current,cy,false,true,true,onExpand,idle=true){inlay->
+            Box(Modifier.size(48.dp).clickable(role=Role.Button,onClick=onVoice).semantics{contentDescription="Dictate a request"},contentAlignment=Alignment.Center){
+                Spacer(waterRecess(Modifier.size(36.dp),inlay,round=true));Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=Color.White)
+            }
+        }
+    }
+}
+
+/** A labelled static material preview: no listener, task, sensor, screenshot, account or permissions. */
+@Composable internal fun WorkingMaterialSample(choice:WaterChoice){
+    val owned=rememberLayerBackdrop();val shape=RoundedCornerShape(22.dp)
+    val access=waterAccess();val route=WaterPolicy.choose(choice==WaterChoice.WATER,true,true,
+        !OverlayLite.active&&LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
+    Box(Modifier.fillMaxWidth().height(100.dp).clip(shape).clearAndSetSemantics{contentDescription=choice.label+" material sample. No task is running."}){
+        Canvas(Modifier.matchParentSize().layerBackdrop(owned)){
+            drawRect(Brush.linearGradient(listOf(Color(0xff172332),Color(0xff426f89),Color(0xffc9d8de)),Offset.Zero,Offset(size.width,size.height)))
+            drawLine(Color(0xff9ecbea),Offset(-.04f*size.width,.92f*size.height),Offset(1.05f*size.width,.19f*size.height),size.height*.21f)
+        }
+        val cut=LocalWaterCut.current;val skin=if(route==WaterRoute.ORIGINAL)Modifier.background(Color(0xeb252d34),shape)
+            else waterShell(Modifier,if(route==WaterRoute.OWNED)WaterDecor(owned,false)else null,cut,night=true,
+                opaque=route==WaterRoute.OPAQUE,readEnd=260f,paused=true,dockPop=true)
+        Box(Modifier.align(Alignment.Center).fillMaxWidth(.82f).height(66.dp).then(skin),contentAlignment=Alignment.Center){
+            Text("Material preview",color=Color.White,style=MaterialTheme.typography.titleMedium)
+        }
+    }
+}

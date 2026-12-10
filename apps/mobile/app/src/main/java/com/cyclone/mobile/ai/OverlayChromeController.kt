@@ -368,6 +368,7 @@ class OverlayChromeController(
                         CompositionLocalProvider(LocalOverlayImeBottomPx provides imeBottomPx) {
                             OverlayChrome(
                                 snapshot = latest,
+                                compactSnapshot = com.cyclone.mobile.ui.overlay.OverlayChromeRuntime::snapshot,
                                 onAction = onAction,
                                 onComposerChanged = onComposerChanged,
                                 onRequestSubmitted = onRequestSubmitted,

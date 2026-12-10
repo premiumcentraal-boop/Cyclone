@@ -121,6 +121,9 @@ internal fun AskGlassWorldSurface(
     CompositionLocalProvider(
         LocalAskWorld provides true,
         LocalAskBackdrop provides backdrop,
+        // The only eligible pixels are the built-in decorative field. Never the page's foreground or the owner's video.
+        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides if(!aiStage||video==null)
+            com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false) else null,
         LocalAskShine provides shine,
         LocalGlassQuality provides quality,
         LocalGlassPalette provides GlassPalette.SMOKE,

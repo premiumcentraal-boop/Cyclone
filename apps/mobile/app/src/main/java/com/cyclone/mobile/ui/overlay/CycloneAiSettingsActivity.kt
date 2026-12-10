@@ -888,6 +888,9 @@ internal fun ColumnScope.WorkingIndicatorSettings(context: Context, showBackgrou
         }
     }
 
+    Settings426Heading("Working card material")
+    WorkingCardMaterialChoice(context)
+
     if (showBackgroundCheck) {
         Settings426Heading("Check")
         Settings426Surface {
@@ -896,6 +899,17 @@ internal fun ColumnScope.WorkingIndicatorSettings(context: Context, showBackgrou
             }
         }
     }
+}
+
+@Composable internal fun WorkingCardMaterialChoice(context:Context){
+    val store=com.cyclone.mobile.ui.overlay.water.WaterLook
+    remember(context){store.load(context)}
+    val current by store.choice.collectAsState()
+    CycloneSettingsReadableChoices(options=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.map{it.label},
+        selectedIndex=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.indexOf(current),
+        onSelect={index->com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.getOrNull(index)?.let{store.set(context,it)}})
+    com.cyclone.mobile.ui.overlay.WorkingMaterialSample(current)
+    Settings426Footer("Classic keeps the previous overlay. Glass uses Cyclone’s own background. Other apps stay private.")
 }
 
 @Composable

@@ -77,6 +77,8 @@ fun AskGlassPage(
     )
     CompositionLocalProvider(
         LocalAskBackdrop provides backdrop,
+        // This stand-alone branch draws only AskRainField into this registered layer, ahead of any content.
+        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false),
         LocalAskShine provides shine,
         LocalGlassPalette provides GlassPalette.SMOKE,
     ) {

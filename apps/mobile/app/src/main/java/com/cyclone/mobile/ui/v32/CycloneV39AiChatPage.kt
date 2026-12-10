@@ -436,6 +436,12 @@ internal fun V39AiChatPage(
         modelMenuOpen = false
     }
     val homeCanvas = emptyCanvas && composer.isBlank()
+    val dockTask = task?.takeIf { current ->
+        !homeCanvas && !menuOpen && !toolsOpen && !modelMenuOpen && !logoOpen &&
+        !voiceOpen && !keyboardOpen && openRun==null &&
+        (liveMission==null || current.taskId=="mission-${liveMission?.id}")
+    }
+    val pinned = dockSeatEligible(dockTask)
     val backgroundVideo by AskBackground.video.collectAsState()
     LaunchedEffect(Unit) { AskBackground.load(context) }
 
@@ -444,6 +450,8 @@ internal fun V39AiChatPage(
     val world = LocalAskWorld.current
     CompositionLocalProvider(
         LocalAskBackdrop provides if (world) LocalAskBackdrop.current else backdrop,
+        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides if(world)com.cyclone.mobile.ui.overlay.water.LocalWaterDecor.current
+            else if(backgroundVideo==null)com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false) else null,
         LocalAskShine provides if (world) LocalAskShine.current else shine,
         LocalGlassPalette provides GlassPalette.SMOKE,
     ) {
@@ -516,12 +524,15 @@ internal fun V39AiChatPage(
                         }
 
                         // Plan 27: the task on the same glass as the overlay (pill above, card, island, moments).
+                        if (pinned && dockTask!=null && dockTask.taskId.startsWith(com.cyclone.mobile.task.TaskEngines.MIND_TASK_PREFIX)) {
+                            item(key="plane-${dockTask.taskId}") { com.cyclone.mobile.ui.overlay.PlaneRow(dockTask.taskId) }
+                        }
                         val mission = liveMission
                         val missionTask = mission?.let { m -> task?.takeIf { it.taskId == "mission-${m.id}" } }
                         if (mission != null && missionTask == null) {
                             item(key = "mission-${mission.id}") { CycloneLiveMissionCard(mission) }
                             item(key = "behind-missions") { CycloneBehindMissions() }
-                        } else (missionTask ?: task)?.let { current ->
+                        } else (missionTask ?: task)?.takeUnless { pinned }?.let { current ->
                             item(key = "current-${current.taskId}") {
                                 InAppTaskStack(current)
                             }
@@ -588,7 +599,24 @@ internal fun V39AiChatPage(
                     RequestIntent.PHONE_TASK -> true
                     RequestIntent.CHAT -> hasKey && !session.busy
                 }
-                CycloneMinimizedComposerBar(
+                val ownerNow = com.cyclone.mobile.owner.rememberOwnerMoment()
+                val idleGlass = com.cyclone.mobile.ui.overlay.water.waterSelected() &&
+                    com.cyclone.mobile.ui.overlay.glassIdleEligible(task, liveMission!=null,foregroundActivity,session.busy,
+                        ownerNow!=null,keyboardOpen,attached,composer,voiceOpen) && com.cyclone.mobile.ui.overlay.glassIdleSurfaceClear()
+                if(pinned && dockTask!=null) {
+                    val run=com.cyclone.mobile.ui.overlay.SideRoutes.from(dockTask,ownerNow)
+                    if(run!=null)Box(Modifier.fillMaxWidth().padding(bottom=8.dp),contentAlignment=Alignment.Center){
+                        com.cyclone.mobile.ui.overlay.ActiveSideCard(dockTask,run,true,{drawerCollapsed=false})
+                    }
+                } else if(idleGlass){
+                    com.cyclone.mobile.ui.overlay.GlassIdleMini(onExpand={drawerCollapsed=false},onVoice={
+                        if(com.cyclone.mobile.ui.overlay.glassIdleCanAct(context)&&
+                            com.cyclone.mobile.ui.overlay.glassIdleEligible(WorkspaceTasks.state.value,
+                                com.cyclone.mobile.mind.mission.MindMissions.live.value!=null,OverlayChromeRuntime.snapshot().state,
+                                session.busy,com.cyclone.mobile.owner.OwnerMomentsRuntime.current()!=null,keyboardOpen,
+                                PendingTaskAttachment.present.value,composer,voiceOpen))startVoice()
+                    })
+                } else CycloneMinimizedComposerBar(
                     text = composer,
                     onTextChanged = { composer = it },
                     onExpand = { drawerCollapsed = false },
@@ -683,6 +711,7 @@ internal fun V39AiChatPage(
         }
                 }
             }
+            if (pinned && !drawerCollapsed && dockTask!=null) LedgerDockSeat(dockTask, home=false)
             }
 
         AnimatedVisibility(

@@ -1,0 +1,110 @@
+name: Build and publish Android Alpha 6 Glass
+on:
+  push:
+    branches: [release/android-v5.0.0-alpha.6]
+    paths: ['.github/workflows/android-alpha6.yml']
+permissions: {}
+concurrency:
+  group: v5-publish
+  cancel-in-progress: false
+jobs:
+  mobile:
+    if: github.repository == 'premiumcentraal-boop/Cyclone'
+    uses: ./.github/workflows/_mobile-build.yml
+    permissions:
+      contents: read
+  signed:
+    needs: mobile
+    uses: ./.github/workflows/_sign-owner-test.yml
+    permissions:
+      contents: read
+      actions: read
+    secrets: inherit
+  publish:
+    needs: [mobile, signed]
+    runs-on: ubuntu-latest
+    environment: mobile-release-approval
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v5.0.0-alpha.6
+      BRANCH: release/android-v5.0.0-alpha.6
+      APK: Cyclone-5.0.0-alpha.6.apk
+      CERT: e78c6e0b32d66da05839243c65e9987ba54722d402543f00408b57b1585dbf60
+    steps:
+      - name: Fetch and verify exact signed candidate from this run
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[]' |
+            jq -s -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" 'map(select(.name=="Cyclone-Signed-Owner-Test-5.0.0-alpha.6")) | if length==1 and .[0].expired==false and .[0].workflow_run.id==$run and .[0].workflow_run.head_sha==$sha and (.[0].digest | test("^sha256:[a-f0-9]{64}$")) then .[0] else error("Expected one current signed artifact") end' > artifact.json
+          aid="$(jq -er .id artifact.json)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$aid/zip" > signed.zip
+          printf '%s  signed.zip\n' "$(jq -er .digest artifact.json | cut -d: -f2)" | sha256sum --check
+          mkdir -p candidate
+          python3 - "$APK" <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import sys
+          expected = [sys.argv[1], sys.argv[1] + '.sha256', 'source-sha.txt', 'run-id.txt',
+                      'signing-state.txt', 'signing-info.txt', 'badging.txt']
+          with ZipFile('signed.zip') as archive:
+              for name in expected:
+                  matches = [info for info in archive.infolist() if not info.is_dir() and info.filename == name]
+                  assert len(matches) == 1, name
+                  Path('candidate', name).write_bytes(archive.read(matches[0]))
+          PY
+          cd candidate
+          test "$(tr -d '\r\n' < source-sha.txt)" = "$GITHUB_SHA"
+          test "$(tr -d '\r\n' < run-id.txt)" = "$GITHUB_RUN_ID"
+          test "$(tr -d '\r\n' < signing-state.txt)" = SIGNED_OWNER_TEST_ARTIFACT_NOT_PUBLISHED
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" signing-info.txt
+          grep -F "package: name='com.cyclone.mobile' versionCode='505' versionName='5.0.0-alpha.6'" badging.txt
+          sha256sum -- "$APK" | cmp - "$APK.sha256"
+
+      - name: Verify draft assets, pin the tag, and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          cd "$RUNNER_TEMP/candidate"
+          test "$(gh api "repos/$repo/git/ref/heads/$BRANCH" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name==\"$TAG\")" | jq -s . > existing.json
+          if [ "$(jq -r length existing.json)" = 0 ]; then
+            body="$(printf '%s\n\n%s\n%s\n\n%s' 'Android developer prerelease. PC web and Glass are unchanged.' '- Settings > Look > Visual quality: choose Glass (Premium) or the original Classic overlay. Classic remains the default.' '- Glass centers the real task step. Fold to Cy and Pause/Resume; the idle in-app Ask capsule opens existing dictation. No new permissions or cross-app capture.' "Source: $GITHUB_SHA")"
+            gh api -X POST "repos/$repo/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+              -F draft=true -F prerelease=true -f make_latest=false \
+              -f name='Cyclone V5 Alpha 6 Glass (Android developer alpha)' -f body="$body" > draft.json
+          else
+            jq -e --arg sha "$GITHUB_SHA" 'if length==1 and .[0].draft and .[0].prerelease and .[0].target_commitish==$sha and .[0].name=="Cyclone V5 Alpha 6 Glass (Android developer alpha)" and (.[0].body | contains($sha)) then .[0] else error("Existing release does not match the unpublished candidate") end' existing.json > draft.json
+          fi
+          id="$(jq -er .id draft.json)"
+          gh api --paginate "repos/$repo/releases/$id/assets" --jq '.[]' | jq -s . > assets.json
+          jq -e --arg apk "$APK" 'length<=2 and (map(.name) | unique | length)==length and all(.[]; .state=="uploaded" and (.name==$apk or .name==($apk+".sha256")))' assets.json >/dev/null
+          for name in "$APK" "$APK.sha256"; do
+            aid="$(jq -r --arg name "$name" '.[] | select(.name==$name) | .id' assets.json)"
+            if [ -z "$aid" ]; then
+              gh api -X POST -H 'Content-Type: application/octet-stream' --input "$name" \
+                "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$name" --jq .state | grep -Fx uploaded
+            fi
+          done
+          gh api --paginate "repos/$repo/releases/$id/assets" --jq '.[]' | jq -s . > assets.json
+          jq -e --arg apk "$APK" 'length==2 and all(.[]; .state=="uploaded") and any(.[]; .name==$apk) and any(.[]; .name==($apk+".sha256"))' assets.json >/dev/null
+          for name in "$APK" "$APK.sha256"; do
+            aid="$(jq -er --arg name "$name" '.[] | select(.name==$name) | .id' assets.json)"
+            gh api -H 'Accept: application/octet-stream' "repos/$repo/releases/assets/$aid" > downloaded
+            cmp -- "$name" downloaded
+          done
+          if gh api "repos/$repo/git/ref/tags/$TAG" > tag.json 2>/dev/null; then
+            jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' tag.json >/dev/null
+          else
+            gh api -X POST "repos/$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          gh api -X PATCH "repos/$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false \
+            --jq .html_url
+          test "$(gh api "repos/$repo/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$repo/releases/tags/$TAG" | jq -e '.draft==false and .prerelease==true and (.assets | length==2)' >/dev/null
