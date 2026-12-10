@@ -37,6 +37,11 @@ internal class MaterialMemory {
     private val current=MutableStateFlow(WaterChoice.GRAPHITE);val choice=current.asStateFlow()
     private var loaded=false
     @Synchronized fun load(read:()->String?){if(!loaded){current.value=WaterChoice.from(read());loaded=true}}
+    /** Hydrate before emitting, not after collecting the default value. A newer explicit selection wins. */
+    fun observe(initial:WaterChoice):Flow<WaterChoice> = flow {
+        load { initial.name }
+        emitAll(choice)
+    }
     @Synchronized fun set(value:WaterChoice,write:(String)->Unit){write(value.name);current.value=value;loaded=true}
 }
 internal object WaterLook{
@@ -44,7 +49,7 @@ internal object WaterLook{
     private val memory=MaterialMemory();val choice=memory.choice
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(FILE,Context.MODE_PRIVATE)
     fun stored(c:Context)=WaterChoice.from(prefs(c).getString(KEY,null))
-    fun load(c:Context)=memory.load{prefs(c).getString(KEY,null)}
+    fun observe(initial:WaterChoice)=memory.observe(initial)
     fun set(c:Context,v:WaterChoice)=memory.set(v){prefs(c).edit().putString(KEY,it).apply()}
 }
 internal data class WaterCut(val band:Float=40f,val depth:Float=16.2f,val trim:Float=36f,val finish:Boolean=true, val power:Float=3.45f,val pearl:Boolean=true,val inlaid:Boolean=true,val program:String=WATER_CELL,val dockRevision:Float=2f,val probeLayer:Float=0f,val prefilterDp:Float=2.5f,val edgeProbe:Float=0f)
@@ -53,10 +58,17 @@ internal val LocalWaterDecor=staticCompositionLocalOf<WaterDecor?>{null}
 internal val LocalWaterPreview=staticCompositionLocalOf<WaterChoice?>{null}
 internal val LocalWaterCut=staticCompositionLocalOf{WaterCut()}
 internal val LocalWaterHigh=staticCompositionLocalOf<Boolean?>{null}
+/** The first composition uses the stored value. The flow starts after composition and never
+ * briefly emits Classic on a cold launch with Glass saved. The setter is still the sole writer. */
+@Composable internal fun rememberWaterChoice(context:Context):WaterChoice {
+    val initial = remember(context) { WaterLook.stored(context) }
+    val updates = remember(context,initial) { WaterLook.observe(initial) }
+    return updates.collectAsState(initial=initial).value
+}
 @Composable internal fun waterSelected():Boolean{
     val c=LocalContext.current;val local=LocalWaterPreview.current
     if(local!=null)return local==WaterChoice.WATER
-    remember(c){WaterLook.load(c)};val v by WaterLook.choice.collectAsState();return v==WaterChoice.WATER
+    return rememberWaterChoice(c)==WaterChoice.WATER
 }
 internal enum class WaterRoute { ORIGINAL, OWNED, SMOKED, OPAQUE }
 internal object WaterPolicy{
@@ -68,6 +80,17 @@ internal object WaterPolicy{
     }
 }
 internal data class WaterAccess(val extendedContrast:Boolean=false,val noMotion:Boolean=false)
+/** Android delivers these accessibility and animator callbacks on the main thread. An already
+ * queued callback must neither read a detached Context nor publish after its host is disposed. */
+internal class WaterAccessUpdates(private val read:()->WaterAccess,private val publish:(WaterAccess)->Unit) {
+    private var attached = true
+    fun refresh() { if (attached) publish(read()) }
+    fun detach(unregister:()->Unit) {
+        if (!attached) return
+        attached = false
+        unregister()
+    }
+}
 internal val LocalWaterReduced=staticCompositionLocalOf<Boolean?>{null}
 @Composable internal fun waterAccess():WaterAccess{
     val hp=LocalWaterHigh.current;val rp=LocalWaterReduced.current
@@ -81,21 +104,32 @@ internal val LocalWaterReduced=staticCompositionLocalOf<Boolean?>{null}
         val stop=runCatching{android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f}.getOrDefault(true)
         return WaterAccess(highText||contrast,stop)
     }
-    return produceState(remember(context){current()},context){
+    val access = remember(context) { mutableStateOf(current()) }
+    DisposableEffect(context) {
+        val updates = WaterAccessUpdates(::current) { access.value = it }
         val resolver=context.contentResolver
-        val o=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())){override fun onChange(selfChange:Boolean){value=current()}}
+        val o=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())){override fun onChange(selfChange:Boolean){updates.refresh()}}
         val animatorKey=android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
         runCatching{resolver.registerContentObserver(animatorKey,false,o)}
         val legacy=Build.VERSION.SDK_INT<36
         if(legacy)runCatching{resolver.registerContentObserver(android.provider.Settings.Secure.getUriFor("high_text_contrast_enabled"),false,o)}
         var unregisterContrast:(()->Unit)?=null;var unregisterText:(()->Unit)?=null
-        if(Build.VERSION.SDK_INT>=34){val manager=context.getSystemService(UiModeManager::class.java);val cb=UiModeManager.ContrastChangeListener{value=current()}
+        if(Build.VERSION.SDK_INT>=34){val manager=context.getSystemService(UiModeManager::class.java);val cb=UiModeManager.ContrastChangeListener{updates.refresh()}
             runCatching{manager?.addContrastChangeListener(context.mainExecutor,cb);unregisterContrast={manager?.removeContrastChangeListener(cb);Unit}}}
         if(Build.VERSION.SDK_INT>=36){val manager=context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
-            val cb=android.view.accessibility.AccessibilityManager.HighContrastTextStateChangeListener{value=current()}
+            val cb=android.view.accessibility.AccessibilityManager.HighContrastTextStateChangeListener{updates.refresh()}
             runCatching{manager?.addHighContrastTextStateChangeListener(context.mainExecutor,cb);unregisterText={manager?.removeHighContrastTextStateChangeListener(cb);Unit}}}
-        value=current();awaitDispose{runCatching{resolver.unregisterContentObserver(o)};runCatching{unregisterContrast?.invoke()};runCatching{unregisterText?.invoke()}}
-    }.value
+        // Observe first, then reconcile, so no change is lost during registration.
+        updates.refresh()
+        onDispose {
+            updates.detach {
+                runCatching { resolver.unregisterContentObserver(o) }
+                runCatching { unregisterContrast?.invoke() }
+                runCatching { unregisterText?.invoke() }
+            }
+        }
+    }
+    return access.value
 }
 /** Immutable 3.2-power corner patches with straight sides. Matches the shader's signed edge field. */
 internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{

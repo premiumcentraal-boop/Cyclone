@@ -903,8 +903,7 @@ internal fun ColumnScope.WorkingIndicatorSettings(context: Context, showBackgrou
 
 @Composable internal fun WorkingCardMaterialChoice(context:Context){
     val store=com.cyclone.mobile.ui.overlay.water.WaterLook
-    remember(context){store.load(context)}
-    val current by store.choice.collectAsState()
+    val current=com.cyclone.mobile.ui.overlay.water.rememberWaterChoice(context)
     CycloneSettingsReadableChoices(options=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.map{it.label},
         selectedIndex=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.indexOf(current),
         onSelect={index->com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.getOrNull(index)?.let{store.set(context,it)}})

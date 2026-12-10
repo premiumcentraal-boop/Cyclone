@@ -1,5 +1,5 @@
 name: Build and publish Android Alpha 6 Glass
-# Rebuild the lifecycle-aware working card through the original protected pipeline.
+# Rebuild the lifecycle- and settings-aware working card through the original protected pipeline.
 on:
   push:
     branches: [release/android-v5.0.0-alpha.6]
