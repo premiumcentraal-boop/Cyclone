@@ -21,6 +21,7 @@ import type { GlassPage } from "../pages/page.js";
 import { workspaceBus } from "./directory.js";
 import { createEditor, type Editor } from "./editor.js";
 import { follow } from "../services/live.js";
+import { createNotebookPane } from "./notebookPane.js";
 
 const SAVE_AFTER_MS = 600;
 const ICONS = ["📄", "🗓️", "✅", "🎬", "📱", "🛍️", "💡", "📌", "🚀", "📈", "🔁", "✨", "🧭", "📝", "💬", "🔥", "⭐", "🏠", "🎯", "🧪"];
@@ -29,6 +30,7 @@ export function createPageView(ctx: GlassContext, pageId: string): GlassPage {
   const element = el("div", "page ws-page-screen");
   const bar = el("div", "ws-topbar");
   const doc = el("div", "ws-doc");
+  const notebook = createNotebookPane(ctx, pageId, () => { void check(); });
   element.append(bar, doc);
   setChildren(doc, loadingState("Opening the page…"));
   let page: Page | null = null;
@@ -182,11 +184,11 @@ export function createPageView(ctx: GlassContext, pageId: string): GlassPage {
     }
     crumbs.append(el("span", "ws-crumb-sep", "/"), pageCrumb(p.icon, p.title));
     const actions = el("div", "ws-top-actions");
-    const ask = el("button", "ws-top-btn ws-ask", "Ask AI");
-    setChildren(ask, iconSlot("span", "pack-leading", "chat"), el("span", undefined, "Ask AI"));
+    const ask = el("button", "ws-top-btn ws-ask", "Page agents");
+    setChildren(ask, iconSlot("span", "pack-leading", "chat"), el("span", undefined, "Page agents"));
     ask.type = "button";
-    ask.title = "Ask the AI about this page (Ctrl J)";
-    ask.addEventListener("click", () => void flush().then(() => workspaceBus.askAi(p.id)));
+    ask.title = "Open the agent notebook scoped to this page";
+    ask.addEventListener("click", () => void flush().then(() => notebook.focus()));
     const sub = el("button", "ws-top-btn", "Page inside");
     setChildren(sub, iconSlot("span", "pack-leading", "plus"), el("span", undefined, "Page inside"));
     sub.type = "button";
@@ -257,7 +259,7 @@ export function createPageView(ctx: GlassContext, pageId: string): GlassPage {
       if (page) page = { ...page, blocks };
       // A table still being made (no id yet) is saved once the gateway has made it.
       schedule({ blocks: blocks.filter((b) => b.type !== "table" || b.tableId !== "") });
-    }, { askAi: () => void flush().then(() => workspaceBus.askAi(p.id)) });
+    }, { askAi: () => void flush().then(() => notebook.focus()) });
     const extras = el("div", "ws-extras");
     if (p.children.length) {
       const box = el("section", "ws-related");
@@ -284,7 +286,7 @@ export function createPageView(ctx: GlassContext, pageId: string): GlassPage {
     const editorStage = el("section", "v3-doc-editing");
     editorStage.setAttribute("aria-label", "Page editor");
     editorStage.append(editor.element);
-    setChildren(doc, head, editorStage, extras);
+    setChildren(doc, head, editorStage, notebook.element, extras);
     if (!p.blocks.length) queueMicrotask(() => (title.value ? editor?.focusStart() : title.focus?.()));
   }
 
@@ -300,7 +302,7 @@ export function createPageView(ctx: GlassContext, pageId: string): GlassPage {
       }
       drawBar(page);
       drawDoc(page);
-      if (first) say("");
+      if (first) { say(""); void notebook.refresh(); }
     } catch (err) {
       if (destroyed) return;
       setChildren(doc, emptyState({ icon: "alert", tone: "danger", title: "This page could not open", body: (err as Error).message }));
@@ -318,6 +320,7 @@ export function createPageView(ctx: GlassContext, pageId: string): GlassPage {
     element,
     destroy() {
       destroyed = true;
+      notebook.destroy();
       unfollow();
       unlisten();
       if (Object.keys(pending).length) void flush();

@@ -218,6 +218,8 @@ class CommandCenter:
         self.store = Database(self._db, self._lock)
         self.schema = Migrator(self.store, MIGRATIONS, clock=clock, backups=path.parent / "backups",
                                connection=self._db).apply()
+        from .notebook import Notebook
+        self.notebook = Notebook(self)
         # Plan 76 (stage 1): the event ledger. The first start after migration 2 turns today's rows into events.
         from .store import Ledger
         self.ledger = Ledger(self.store, clock)

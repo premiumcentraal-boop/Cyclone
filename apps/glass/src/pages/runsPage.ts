@@ -8,6 +8,7 @@ import { actionButton, chip, emptyState, errorState, loadingState, pageHeader, s
 import { icon } from "../ui/icons.js";
 import { relativeTime } from "../ui/format.js";
 import { deviceGate } from "./deviceGate.js";
+import { createProjectDesk } from "./projectDesk.js";
 import type { GlassPage } from "./page.js";
 
 const FILTERS: Array<{ id: RunFilter; label: string }> = [
@@ -58,6 +59,8 @@ export function createRunsPage(ctx: GlassContext, deps: RunsPageDeps = {}): Glas
   const refresh = actionButton("Refresh", { icon: "refresh" });
   const exportCsv = actionButton("Export CSV", { icon: "download" });
   element.append(pageHeader("Runs", ctx.device?.name, [refresh]));
+  const desk = createProjectDesk(ctx);
+  element.append(desk.element);
   let inView: RunSummary[] = [];
   exportCsv.disabled = true;
   exportCsv.addEventListener("click", () => {
@@ -67,7 +70,7 @@ export function createRunsPage(ctx: GlassContext, deps: RunsPageDeps = {}): Glas
   const gate = deviceGate(ctx);
   if (gate || !ctx.device) {
     element.append(gate ?? el("div"));
-    return { element, destroy() {} };
+    return { element, destroy: desk.destroy };
   }
   const deviceId = ctx.device.id;
   const previous = pendingReturn?.deviceId === deviceId ? pendingReturn : null;
@@ -268,6 +271,7 @@ export function createRunsPage(ctx: GlassContext, deps: RunsPageDeps = {}): Glas
   return {
     element,
     destroy: () => {
+      desk.destroy();
       controller?.abort();
       if (timer !== null) clearTimer(timer);
     },

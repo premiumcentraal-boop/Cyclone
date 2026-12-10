@@ -407,7 +407,7 @@ test("a page saves by itself with its version, and merges when the page changed 
     assert.match(view.element.textContent, /Shop/);
     assert.match(view.element.textContent, /Pages inside/);
     assert.match(view.element.textContent, /Mentioned in 1 page/);
-    assert.match(view.element.textContent, /Ask AI/);
+    assert.match(view.element.textContent, /Page agents/);
     const title = view.element.querySelector(".ws-title");
     title.value = "Week 40";
     title.dispatchEvent({ type: "input" });

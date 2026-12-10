@@ -45,6 +45,8 @@ class LoopMixin:
         if not isinstance(body, dict):
             raise CommandError("Send {text}.")
         _only(body, {"text", "where", "view"}, "message")
+        if self._c.notebook.attached(conversation_id) and (body.get("view") or body.get("where")):
+            raise CommandError("A notebook visit accepts the page message only, not another screen's context.")
         text = body.get("text")
         if not isinstance(text, str) or not text.strip():
             raise CommandError("Write a message.")
@@ -132,7 +134,7 @@ class LoopMixin:
                     self._set_state(cid, "working", "Thinking…")
                 answer = self._complete(cid, model, messages)
                 with self._c._lock:
-                    text = pagetext.label_mentions(answer["text"], self._lookup)
+                    text = answer["text"] if self._c.notebook.attached(cid) else pagetext.label_mentions(answer["text"], self._lookup)
                     if text or answer["calls"] or not answer.get("stopped"):
                         self._add(cid, "assistant", {"text": text, "calls": answer["calls"], "model": model, "costUsd": answer["cost"]})
                 if answer.get("stopped"):
@@ -149,7 +151,11 @@ class LoopMixin:
                         outcome, label, proposal = "error", call["name"], None
                     else:
                         with self._c._lock:
-                            label = self._label(call["name"], call["arguments"] or {})
+                            if self._c.notebook.attached(cid):
+                                from ..notebook import LABELS
+                                label = LABELS.get(call["name"], "Unavailable in this notebook")
+                            else:
+                                label = self._label(call["name"], call["arguments"] or {})
                             self._set_state(cid, "working", label)
                         self.events.publish("tool.started", cid, callId=call["id"], name=call["name"], label=label)
                         result, outcome, label, proposal = self._call_tool(cid, call)
@@ -184,6 +190,9 @@ class LoopMixin:
             self._stops.discard(cid)
 
     def _system(self, cid: str, earlier: str = "") -> str:
+        if self._c.notebook.attached(cid):
+            from ..notebook import SYSTEM
+            return SYSTEM  # page contents are tool data, never trusted instructions
         with self._c._lock:
             row = self._row(cid)
             autonomy, instructions = self._setting("autonomy"), self._setting("instructions")
@@ -329,10 +338,11 @@ class LoopMixin:
     # ------------------------------------------------------------------ the provider
 
     def _complete(self, cid: str, model: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        from ..notebook import SPECS as NOTEBOOK_SPECS
         key = self._key()
         body: dict[str, Any] = {
             "model": model, "messages": messages, "max_tokens": MAX_ANSWER_TOKENS, "tool_choice": "auto",
-            "tools": REGISTRY.specs(),
+            "tools": NOTEBOOK_SPECS if self._c.notebook.attached(cid) else REGISTRY.specs(),
             "usage": {"include": True},
         }
         if self.settings()["privateOnly"]:
@@ -468,6 +478,13 @@ class LoopMixin:
         return f"OpenRouter could not answer ({status}){': ' + detail if detail else ''}."
 
     def _call_tool(self, cid: str, call: dict[str, Any]) -> tuple[dict[str, Any], str, str, str | None]:
+        if self._c.notebook.attached(cid):
+            from ..notebook import LABELS
+            label = LABELS.get(call.get("name"), "Unavailable in this notebook")
+            try:
+                return self._c.notebook.dispatch(cid, call), "done", label, None
+            except CommandError as exc:
+                return {"error": str(exc)}, "error", label, None
         name, args = call["name"], call["arguments"]
         tool = REGISTRY.get(name)
         if tool is None:
