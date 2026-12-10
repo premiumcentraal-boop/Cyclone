@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.cyclone.mobile.mind.mission.MindMissions
 import com.cyclone.mobile.owner.*
 import com.cyclone.mobile.runtime.background.*
@@ -85,6 +86,7 @@ private val smoke=GlassPalette.VEIL
     val quiet=rememberReducedMotion()||OverlayLite.active
     val focus=LocalWindowInfo.current.isWindowFocused
     val owner=LocalLifecycleOwner.current
+    val lifecycleState by owner.lifecycle.currentStateAsState()
     var incarnation by remember(r,folded,focus){mutableIntStateOf(0)}
     DisposableEffect(owner){val ob=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_PAUSE||e==Lifecycle.Event.ON_STOP)incarnation++}
         owner.lifecycle.addObserver(ob);onDispose{owner.lifecycle.removeObserver(ob)}}
@@ -103,7 +105,7 @@ private val smoke=GlassPalette.VEIL
         !OverlayGesturePassthrough.injectedRecently() && !OverlayExternalInteraction.active.value &&
         com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible!=true &&
         OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING}
-    val enabled=disclose&&focus&&owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    val enabled=disclose&&focus&&lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val config=androidx.compose.ui.platform.LocalConfiguration.current
     val id=listOf(r,folded,focus,incarnation,disclose,config.orientation,config.screenWidthDp,config.screenHeightDp)
     val radius=OverlayStackGeometry.CARD_RADIUS_DP.dp
