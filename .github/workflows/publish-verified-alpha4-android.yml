@@ -1,0 +1,68 @@
+name: Publish verified Android Alpha 4
+on:
+  push:
+    branches: [release/alpha4-android-publisher]
+    paths: ['.github/workflows/publish-verified-alpha4-android.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: v5-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'premiumcentraal-boop/Cyclone'
+    runs-on: ubuntu-latest
+    environment: mobile-release-approval
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: 84b309b02a4fc7f1de331d5fe30d8aa428412b17
+      APK_SHA: 0fa052b197e978a2552de3a95148ac47974563e9c1fda92205da9d27117a6332
+      ZIP_SHA: caa866c3424ef082e086ad26f9587fb81adb461a3d5ae49eb5318d6926f42d7d
+    steps:
+      - name: Verify the signed build and publish the existing Android-only draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag=v5.0.0-alpha.4
+          branch=release/cyclone-mobile-v5.0.0-alpha.4-android
+          apk=Cyclone-5.0.0-alpha.4.apk
+          sha="$apk.sha256"
+          cd "$RUNNER_TEMP"
+          gh api "repos/$repo/actions/artifacts/16338665990" | jq -e --arg sha "$SHA" --arg zip "sha256:$ZIP_SHA" '.expired == false and .workflow_run.id == 48408568259 and .workflow_run.head_sha == $sha and .digest == $zip' >/dev/null
+          gh api "repos/$repo/actions/artifacts/16338665990/zip" > alpha4.zip
+          printf '%s  alpha4.zip\n' "$ZIP_SHA" | sha256sum --check
+          python3 -c 'from zipfile import ZipFile; from pathlib import Path; import sys; z=ZipFile("alpha4.zip"); entries=[i for i in z.infolist() if not i.is_dir() and i.filename.endswith(".apk")]; assert len(entries)==1 and entries[0].file_size==68486251; Path(sys.argv[1]).write_bytes(z.read(entries[0]))' "$apk"
+          printf '%s  %s\n' "$APK_SHA" "$apk" > "$sha"
+          sha256sum --check "$sha"
+          test "$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" = "$SHA"
+          gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name == "v5.0.0-alpha.4")' | jq -s -e --arg branch "$branch" --arg sha "$SHA" 'if length==1 and .[0].draft and .[0].prerelease and (.[0].target_commitish==$branch or .[0].target_commitish==$sha) and .[0].name=="Cyclone V5 Alpha 4 (Android developer alpha)" and (.[0].body | contains($sha)) then .[0] else error("Expected exactly one matching unpublished Android draft") end' > draft.json
+          id="$(jq -er .id draft.json)"
+          gh api --paginate "repos/$repo/releases/$id/assets" --jq '.[]' | jq -s . > assets.json
+          jq -e --arg apk "$apk" --arg sha "$sha" 'all(.[]; .name==$apk or .name==$sha)' assets.json >/dev/null
+          for name in "$apk" "$sha"; do
+            aid="$(jq -r --arg name "$name" '.[] | select(.name==$name and .state!="uploaded") | .id' assets.json)"
+            if [ -n "$aid" ]; then
+              [[ "$aid" =~ ^[0-9]+$ ]]
+              gh api -X DELETE "repos/$repo/releases/assets/$aid"
+            fi
+            aid="$(jq -r --arg name "$name" '.[] | select(.name==$name and .state=="uploaded") | .id' assets.json)"
+            if [ -n "$aid" ]; then
+              [[ "$aid" =~ ^[0-9]+$ ]]
+              gh api -H 'Accept: application/octet-stream' "repos/$repo/releases/assets/$aid" > downloaded
+              cmp "$name" downloaded
+            else
+              gh api -X POST -H 'Content-Type: application/octet-stream' --input "$name" "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$name" --jq .state | grep -Fx uploaded
+            fi
+          done
+          gh api "repos/$repo/releases/$id/assets" | jq -e --arg apk "$apk" --arg sha "$sha" --arg dg "sha256:$APK_SHA" 'length==2 and all(.[]; .state=="uploaded") and any(.[]; .name==$apk and .size==68486251 and .digest==$dg) and any(.[]; .name==$sha)' >/dev/null
+          if gh api "repos/$repo/git/ref/tags/$tag" > created-tag.json 2>/dev/null; then
+            jq -e --arg sha "$SHA" '.object.type=="commit" and .object.sha==$sha' created-tag.json >/dev/null
+          else
+            gh api -X POST "repos/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+          fi
+          gh api -X PATCH "repos/$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false -f target_commitish="$SHA" --jq .html_url
+          test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$SHA"
+          gh api "repos/$repo/releases/tags/$tag" | jq -e '.draft==false and .prerelease==true and (.assets | length==2)' >/dev/null
