@@ -102,18 +102,14 @@ fun CycloneMobileV32App() {
         // The rain runs once for the whole app; the AI page in front adds the official scene (or the owner's video).
         com.cyclone.mobile.ui.v32.ask.AskGlassWorld(aiStage = destination == V32Destination.AI && !settingsOpen && !marketOpen) {
         CycloneSignatureTheme(enabled = destination == V32Destination.AI && !settingsOpen) {
-            Box(Modifier.fillMaxSize().then(if (settingsOpen || marketOpen || (destination != V32Destination.HOME && destination != V32Destination.AI)) Modifier.background(androidx.compose.ui.graphics.Color(0xF2111720)) else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if (!settingsOpen && (marketOpen || (destination != V32Destination.HOME && destination != V32Destination.AI))) Modifier.background(androidx.compose.ui.graphics.Color(0xF2111720)) else Modifier)) {
                 Scaffold(
                     containerColor = androidx.compose.ui.graphics.Color.Transparent,
                     topBar = {
                         if (settingsOpen) {
-                            CycloneV32TopBar(
-                                title = destination.label,
-                                settingsOpen = true,
-                                ready = phoneReady,
-                                onSettings = {},
-                                onBack = { backFromSettings() },
-                                onSearch = { searchOpen = true },
+                            CycloneSettingsChrome(
+                                onBack = ::backFromSettings,
+                                onSearch = if (settingsSection.isEmpty()) ({ searchOpen = true }) else null,
                             )
                         } else if (!marketOpen && destination != V32Destination.AI) {
                             CycloneMainTopBar(
@@ -212,6 +208,7 @@ fun CycloneMobileV32App() {
                             destination = V32Destination.AI
                         },
                         onDismiss = { searchOpen = false },
+                        initialCategory = if (settingsOpen) com.cyclone.mobile.ui.v32.search.SearchCategory.SETTINGS else null,
                     )
                 }
                 if (setupOpen) {

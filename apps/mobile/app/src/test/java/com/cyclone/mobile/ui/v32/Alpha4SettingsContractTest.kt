@@ -27,7 +27,7 @@ class Alpha4SettingsContractTest {
         assertTrue(autonomy.contains("selectable(current, role = Role.RadioButton"))
         assertTrue(autonomy.contains("CycloneAiAccessProfileStore.write(context, profile)"))
         assertTrue(autonomy.contains("if (profile == CycloneAiAccessProfile.FULL)"))
-        assertTrue(autonomy.contains("final send actions still require confirmation"))
+        assertTrue(autonomy.contains("final sends still require confirmation"))
         val toggle = source("CycloneLiquidSelectors.kt").substringAfter("internal fun CycloneLiquidToggle(")
             .substringBefore("/**")
         assertTrue(toggle.contains("Switch("))

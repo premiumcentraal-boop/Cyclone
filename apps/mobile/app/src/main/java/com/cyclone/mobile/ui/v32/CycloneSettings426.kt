@@ -1,8 +1,16 @@
 package com.cyclone.mobile.ui.v32
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.heading
+import com.cyclone.mobile.ui.v32.ask.AskRoundChip
+import com.kyant.capsule.ContinuousCapsule
 import com.cyclone.mobile.ui.v32.ask.AskGlass
-import com.cyclone.mobile.ui.overlay.glass.GlassPalette
 import com.cyclone.mobile.ui.CycloneIcons
 import com.kyant.capsule.ContinuousRoundedRectangle
 import android.Manifest
@@ -17,15 +25,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -138,36 +145,34 @@ internal fun CycloneSettingsPage426(
     if (activeSection.isEmpty()) {
         Settings426Root(
             phoneAttention = phoneControl.takeUnless { it.ready },
+            setupProgress = (setupDone to setupCards.size).takeIf { setupDone < setupCards.size },
             groups = listOf(
-                "AI" to listOf(
+                "Intelligence" to listOf(
                     Settings426Row("Model & API", "Model & API", CycloneIcons.Psychology, modelValue()),
                     Settings426Row("Phone autonomy", "Phone autonomy", CycloneIcons.PhoneAndroid, settingsAutonomyLabel(accessProfile)),
                     Settings426Row("User notes", "User notes", CycloneIcons.Person, if (com.cyclone.mobile.brain.UserMdRuntime.enabled) "On" else "Off"),
                 ),
-                "Live voice" to listOf(
+                "Voice" to listOf(
                     Settings426Row("Live voice", "Live voice", CycloneIcons.GraphicEq,
                         if (com.cyclone.mobile.voice.DriverMode.enabled(context)) "On" else "Off", com.cyclone.mobile.setup.SetupCard.DRIVER),
                     Settings426Row("Voice", "Voice", CycloneIcons.RecordVoiceOver, "OpenRouter"),
                 ),
-                "Appearance" to listOf(
-                    Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, visualQualityValue()),
-                    Settings426Row("Working indicator", "Working indicator", CycloneIcons.Tune, workingIndicatorValue()),
-                ),
                 "Phone" to listOf(
-                    Settings426Row(SET_UP_CYCLONE, SET_UP_CYCLONE, CycloneIcons.CheckCircle, "$setupDone/${setupCards.size}"),
                     Settings426Row("Quick setup", "Quick setup", CycloneIcons.Bolt, "With root"),
                     Settings426Row("Phone control", "Phone control", CycloneIcons.Smartphone, phoneValue(), com.cyclone.mobile.setup.SetupCard.PHONE_CONTROL),
                     Settings426Row("Notifications", "Notifications", CycloneIcons.Notifications, if (resultNotifications) "On" else "Off", com.cyclone.mobile.setup.SetupCard.RESULTS),
                     Settings426Row("Background work", "Background work", CycloneIcons.CloudQueue, backgroundValue(),
                         com.cyclone.mobile.setup.SetupCard.BACKGROUND.takeIf { it in setupCards }),
-                    Settings426Row("Permissions", "Permissions", CycloneIcons.Security, "$essentialsReady/4"),
+                    Settings426Row("Permissions", "Permissions", CycloneIcons.Security, "$essentialsReady of 4"),
                 ),
-                "Profiles" to listOf(
+                "Look" to listOf(
+                    Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, visualQualityValue()),
+                    Settings426Row("Working indicator", "Working indicator", CycloneIcons.Tune, workingIndicatorValue()),
+                ),
+                "Your data" to listOf(
                     Settings426Row("Profile engine", "Profiles", CycloneIcons.Layers, "Manage"),
                     // Plan 59: every account this phone keeps, with the profile it belongs to.
                     Settings426Row("Accounts", "Accounts", CycloneIcons.Person, "Saved"),
-                ),
-                "Knowledge" to listOf(
                     Settings426Row("App Maps", "App Maps", CycloneIcons.Layers, "On device"),
                     Settings426Row("Vault", "Vault", CycloneIcons.Key, "Slots only"),
                     Settings426Row("Storage", "Storage", CycloneIcons.Storage, "On device"),
@@ -181,7 +186,7 @@ internal fun CycloneSettingsPage426(
                     Settings426Row("Privacy & safety", "Privacy & safety", CycloneIcons.Security),
                 ),
                 "About" to listOf(
-                    Settings426Row("About", "Cyclone", CycloneIcons.Info, CycloneRelease.label),
+                    Settings426Row("About", "About", CycloneIcons.Info, CycloneRelease.label),
                 ),
             ),
             onOpen = { id -> if (id == SET_UP_CYCLONE) onSetup(null) else onSection(id) },
@@ -191,13 +196,14 @@ internal fun CycloneSettingsPage426(
     }
 
     LazyColumn(
+        state = remember(activeSection) { LazyListState() },
         contentPadding = cyclonePageInsets(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         if (activeSection !in setOf("App Maps", "Vault")) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (activeSection == "Profile engine") "Profiles" else activeSection, style = MaterialTheme.typography.headlineSmall)
+                    Settings426Title(if (activeSection == "Profile engine") "Profiles" else activeSection)
                     Settings426DetailSubtitle(activeSection)?.let { subtitle ->
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -207,10 +213,8 @@ internal fun CycloneSettingsPage426(
 
         when (activeSection) {
             "Working indicator" -> item {
-                Settings426Surface {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        WorkingIndicatorSettings(context)
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    WorkingIndicatorSettings(context, showBackgroundCheck = true)
                 }
             }
 
@@ -233,9 +237,7 @@ internal fun CycloneSettingsPage426(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            "Full blurs and bends the rain under every panel. Lite keeps the same look with less work: " +
-                                "one shared blur, no cast shadows on cards and a calmer rain. Auto picks for this phone " +
-                                "and moves to Lite if frames start to slow.",
+                            "Full uses more effects. Lite reduces blur and motion. Auto can switch to Lite if frames slow down.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -243,7 +245,7 @@ internal fun CycloneSettingsPage426(
                 }
             }
 
-            "Live voice" -> item { Settings426Surface { DriverModeSettings(context, refresh) } }
+            "Live voice" -> item { DriverModeSettings(context, refresh, openVoice = { onSection("Voice") }) }
             "Voice" -> item { Settings426Surface { VoiceSettings(context) } }
             "Quick setup" -> item { CycloneQuickSetup(context, refresh) { onSection("Permissions") } }
             "Model & API" -> item {
@@ -264,18 +266,18 @@ internal fun CycloneSettingsPage426(
             }
 
             "Phone autonomy" -> item {
-                Settings426Surface {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    V5SettingsGroup {
                         Column(Modifier.fillMaxWidth().selectableGroup()) {
-                            settingsAutonomyProfiles.forEach { profile ->
+                            settingsAutonomyProfiles.forEachIndexed { index, profile ->
                                 val current = profile == accessProfile
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
                                         .selectable(current, role = Role.RadioButton, onClick = {
                                             accessProfile = profile
                                             CycloneAiAccessProfileStore.write(context, profile)
                                             refresh()
-                                        }).padding(horizontal = 8.dp, vertical = 7.dp),
+                                        }).padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
@@ -284,27 +286,40 @@ internal fun CycloneSettingsPage426(
                                         CycloneAiAccessProfile.BALANCED -> CycloneIcons.Tune
                                         CycloneAiAccessProfile.FULL -> CycloneIcons.Bolt
                                     }
-                                    Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Column(Modifier.weight(1f)) {
+                                    CycloneMatrixIconTile(size = 36.dp) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(icon, null, Modifier.size(20.dp), tint = AskGlass.Ink)
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(settingsAutonomyLabel(profile), style = MaterialTheme.typography.titleSmall)
                                         if (profile == CycloneAiAccessProfile.FULL) {
                                             Text("Recommended", style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                        Text(
+                                            when (profile) {
+                                                CycloneAiAccessProfile.GUIDED -> "Looks and reads. Asks before tapping or typing."
+                                                CycloneAiAccessProfile.BALANCED -> "Taps and types. Asks before sharing."
+                                                CycloneAiAccessProfile.FULL -> "Handles routine taps, typing and sharing."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                     if (current) Icon(CycloneIcons.Check, null, Modifier.size(20.dp))
                                 }
+                                if (index != settingsAutonomyProfiles.lastIndex) {
+                                    CycloneHairline(Modifier.padding(start = 64.dp, end = 16.dp))
+                                }
                             }
                         }
-                        Text(
-                            accessProfile.summary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "Payments, credentials, destructive changes and final send actions still require confirmation.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    }
+                    Settings426Surface {
+                        Settings426InfoRow(
+                            CycloneIcons.Security,
+                            "Always asks first",
+                            "Payments, passwords, permissions, deleting and final sends still require confirmation.",
                         )
                     }
                 }
@@ -373,10 +388,10 @@ internal fun CycloneSettingsPage426(
             }
 
             "Background work" -> item {
-                Settings426Surface {
+                Settings426Surface(focus = true) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Settings426Readiness(
-                            title = if (background.setupFailure == null) "Background work is ready" else "Background work needs setup",
+                            title = if (background.setupFailure == null) "Ready" else "Needs setup",
                             body = if (background.setupFailure == null) "Cyclone can keep a task running while you use your phone." else "Open setup to check the secure workspace requirements.",
                             ready = background.setupFailure == null,
                         )
@@ -396,25 +411,25 @@ internal fun CycloneSettingsPage426(
                 }
             }
             "Profile engine" -> item { Settings426Surface { RootFeaturesCard() } }
-            "App Maps" -> item { AppMapsSettingsSection(context, refreshTick) }
-            "Vault" -> item { VaultSettingsPanel() }
-            "Accounts" -> item { AccountsSettingsPanel() }
+            "App Maps" -> item { Settings426Surface { AppMapsSettingsSection(context, refreshTick) } }
+            "Vault" -> item { Settings426Surface { VaultSettingsPanel() } }
+            "Accounts" -> item { Settings426Surface { AccountsSettingsPanel() } }
             "Storage" -> item {
                 Settings426Surface {
                     Settings426InfoRow(
                         CycloneIcons.Memory,
                         "Stored on this phone",
-                        "Routines and learned app knowledge stay in Cyclone's local app storage. Manage routines in Skills → Routines and learned knowledge in Brain.",
+                        "Routines live in Skills. Learned app knowledge lives in Brain. Both stay on this phone.",
                     )
                 }
             }
             "PC Gateway" -> item {
-                Settings426Surface {
+                Settings426Surface(focus = true) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Settings426InfoRow(
                             CycloneIcons.Smartphone,
-                            "Optional PC companion",
-                            "Cyclone's phone experience works without PC pairing. Connect a PC only when you want desktop control or agent integration.",
+                            "Use Cyclone from your PC",
+                            "Optional. Cyclone works on your phone without it.",
                         )
                         CycloneLiquidTextAction(
                             label = "Open PC Gateway",
@@ -427,42 +442,51 @@ internal fun CycloneSettingsPage426(
             "Connectors" -> item { Connectors426Card(context) }
             "Privacy & safety" -> {
                 item {
-                    Settings426Surface {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Settings426InfoRow(CycloneIcons.Security, "Cyclone Safe", "Open your protected space and its recovery options.")
-                            CycloneLiquidTextAction("Open Cyclone Safe",
-                                onClick = { context.startActivity(Intent(context, com.cyclone.mobile.runtime.safe.SafeActivity::class.java)) },
-                                modifier = Modifier.fillMaxWidth())
+                    V5SettingsGroup {
+                        Settings426ActionRow(CycloneIcons.Lock, "Cyclone Safe", "Your protected space and recovery") {
+                            context.startActivity(Intent(context, com.cyclone.mobile.runtime.safe.SafeActivity::class.java))
                         }
                     }
                 }
                 item {
-                    Settings426Surface {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Settings426InfoRow(CycloneIcons.Security, "One action authority", "AI, routines and PC requests use the same Cyclone policy and phone executor.")
-                            Settings426InfoRow(CycloneIcons.Visibility, "Verified changes", "Cyclone checks the phone state before reporting task success.")
-                            Settings426InfoRow(CycloneIcons.Key, "Sensitive text stays private", "Passwords, OTPs, tokens and typed values are excluded from learning reports.")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Settings426Heading("Always on")
+                        V5SettingsGroup {
+                            Column {
+                                Settings426ActionRow(CycloneIcons.Security, "One set of rules", "AI, routines and PC follow the same rules.")
+                                CycloneHairline(Modifier.padding(start = 62.dp))
+                                Settings426ActionRow(CycloneIcons.Visibility, "Checked results", "Cyclone checks what changed before calling a task done.")
+                                CycloneHairline(Modifier.padding(start = 62.dp))
+                                Settings426ActionRow(CycloneIcons.Key, "Secrets stay out", "Learning reports exclude passwords, one-time codes, tokens and typed values.")
+                            }
                         }
                     }
                 }
                 item {
-                    Settings426Surface {
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Text("DELETE DATA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                            Text("Review what will be removed before you confirm.", style = MaterialTheme.typography.bodyMedium)
-                            CycloneLiquidTextAction("Review deletion",
-                                onClick = { context.startActivity(Intent(context, com.cyclone.mobile.ui.settings.DeleteAllDataScreen::class.java)) },
-                                modifier = Modifier.fillMaxWidth())
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        V5SettingsGroup {
+                            Settings426ActionRow(CycloneIcons.DeleteOutline, "Delete data", danger = true) {
+                                context.startActivity(Intent(context, com.cyclone.mobile.ui.settings.DeleteAllDataScreen::class.java))
+                            }
                         }
+                        Settings426Footer("You see what will be removed before you confirm.")
                     }
                 }
             }
             "About" -> item {
                 Settings426Surface {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Cyclone", style = MaterialTheme.typography.titleLarge)
-                        Text(CycloneRelease.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("com.cyclone.mobile", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CycloneOrbitMark(Modifier.size(42.dp))
+                            Text("Cyclone", style = MaterialTheme.typography.titleLarge)
+                        }
+                        CycloneHairline()
+                        Settings426InfoRow(CycloneIcons.Info, "Version", CycloneRelease.version)
+                        Settings426InfoRow(CycloneIcons.Smartphone, "Package", context.packageName)
                     }
                 }
             }
@@ -475,12 +499,11 @@ private const val VISUAL_QUALITY = "Visual quality"
 
 /** R5: each Settings group has its own tile colour on the rain, so a group is found by colour before words. */
 internal fun settingsGroupTile(group: String): Color = when (group) {
-    "AI" -> Color(0xFF7B61FF)
-    "Live voice" -> Color(0xFF30B85A)
-    "Appearance" -> Color(0xFF3E7BFA)
+    "Intelligence" -> Color(0xFF7B61FF)
+    "Voice" -> Color(0xFF30B85A)
+    "Look" -> Color(0xFF3E7BFA)
     "Phone" -> Color(0xFFFF9F0A)
-    "Profiles" -> Color(0xFF32ADE6)
-    "Knowledge" -> Color(0xFF5E5CE6)
+    "Your data" -> Color(0xFF5E5CE6)
     "Connections" -> Color(0xFF64D2FF)
     "Privacy & safety" -> Color(0xFF0A84FF)
     else -> Color(0xFF8E8E93)
@@ -489,14 +512,16 @@ internal fun settingsGroupTile(group: String): Color = when (group) {
 @Composable
 private fun Settings426Root(
     phoneAttention: PhoneControlSnapshot?,
+    setupProgress: Pair<Int, Int>?,
     groups: List<Pair<String, List<Settings426Row>>>,
     onOpen: (String) -> Unit,
     onInfo: (com.cyclone.mobile.setup.SetupCard) -> Unit,
 ) {
     LazyColumn(
         contentPadding = cyclonePageInsets(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
+        item(key = "settings-title") { Settings426Title("Settings") }
         phoneAttention?.let { attention ->
             item(key = "phone-control-attention") {
                 V5PhoneControlCard(
@@ -506,20 +531,35 @@ private fun Settings426Root(
                 )
             }
         }
+        if (phoneAttention == null) {
+            setupProgress?.let { (completed, total) ->
+                item(key = "setup-progress") {
+                    V5SettingsGroup(focus = true) {
+                        Settings426ListRow(
+                            Settings426Row(SET_UP_CYCLONE, "Set up Cyclone", CycloneIcons.CheckCircle, "$completed of $total"),
+                            settingsGroupTile("Phone"),
+                            onClick = { onOpen(SET_UP_CYCLONE) },
+                            onInfo = onInfo,
+                        )
+                    }
+                }
+            }
+        }
         groups.forEach { (groupTitle, rows) ->
-            item {
+            item(key = groupTitle) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        groupTitle,
-                        modifier = Modifier.padding(start = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (groupTitle !in setOf("About", "Privacy & safety")) Settings426Heading(groupTitle)
                     V5SettingsGroup {
                         Column {
-                            val visibleRows = rows.filterNot { phoneAttention != null && it.id == "Phone control" }
+                            val visibleRows = buildList {
+                                addAll(rows.filterNot { phoneAttention != null && it.id == "Phone control" })
+                                if (groupTitle == "Phone" && phoneAttention != null && setupProgress != null) {
+                                    val (completed, total) = setupProgress
+                                    add(Settings426Row(SET_UP_CYCLONE, SET_UP_CYCLONE, CycloneIcons.CheckCircle, "$completed of $total"))
+                                }
+                            }
                             visibleRows.forEachIndexed { index, row ->
-                                Settings426ListRow(row, GlassPalette.ASK_COBALT.body.first, onClick = { onOpen(row.id) }, onInfo = onInfo)
+                                Settings426ListRow(row, settingsGroupTile(groupTitle), onClick = { onOpen(row.id) }, onInfo = onInfo)
                                 if (index != visibleRows.lastIndex) {
                                     CycloneHairline(Modifier.padding(start = 58.dp, end = 14.dp))
                                 }
@@ -534,25 +574,19 @@ private fun Settings426Root(
 
 @Composable
 private fun V5PhoneControlCard(snapshot: PhoneControlSnapshot, onOpen: () -> Unit, action: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = ContinuousRoundedRectangle(22.dp),
-        color = GlassPalette.ASK_COBALT.body.second,
-        contentColor = AskGlass.Ink,
-        border = BorderStroke(1.dp, GlassPalette.ASK_COBALT.hairline.copy(alpha = 0.30f)),
-    ) {
+    V5SettingsGroup(focus = true) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text(
-                if (snapshot.ready) "PHONE CONTROL" else "NEEDS ATTENTION",
+                if (snapshot.ready) "Phone control" else "Needs attention",
                 style = MaterialTheme.typography.labelMedium,
-                color = GlassPalette.ASK_COBALT.sheen,
+                color = AskGlass.Muted,
             )
             Text(
-                if (snapshot.ready) "Phone control is ready" else "Phone control is unavailable",
+                if (snapshot.ready) "Ready" else "Phone control is unavailable",
                 style = MaterialTheme.typography.titleLarge,
             )
             Text(HomePhoneControlCopy.explanation(snapshot), style = MaterialTheme.typography.bodyMedium, color = AskGlass.Muted)
-            Button(onClick = onOpen, modifier = Modifier.fillMaxWidth()) { Text(action) }
+            CycloneLiquidTextAction(action, onClick = onOpen, prominent = true, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -560,24 +594,29 @@ private fun V5PhoneControlCard(snapshot: PhoneControlSnapshot, onOpen: () -> Uni
 @Composable
 private fun Settings426ListRow(row: Settings426Row, tile: Color, onClick: () -> Unit, onInfo: (com.cyclone.mobile.setup.SetupCard) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CycloneMatrixIconTile(size = 38.dp, fill = tile) {
+        CycloneMatrixIconTile(size = 36.dp, fill = tile.copy(alpha = .37f)) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(row.icon, null, Modifier.size(19.dp), tint = matrixAccent())
+                Icon(row.icon, null, Modifier.size(19.dp), tint = AskGlass.Ink)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(row.title, style = MaterialTheme.typography.titleSmall)
-            row.value?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        Text(row.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        row.value?.let {
+            Text(
+                it,
+                modifier = Modifier.widthIn(max = 112.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = AskGlass.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         row.info?.let { card ->
             Box(
-                Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button) { onInfo(card) }
+                Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { onInfo(card) }
                     .semantics { contentDescription = "What is ${row.title}?" },
                 contentAlignment = Alignment.Center,
             ) {
@@ -596,21 +635,16 @@ private fun ModelApi426Card(
     onChanged: (String, String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Settings426Surface {
+        Settings426Surface(focus = true) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Current model", style = MaterialTheme.typography.titleMedium)
+                Settings426Heading("Cyclone uses")
                 CycloneModelIntelligencePanel(modelId, effort, readableSettingsNames = true, onChange = onChanged)
             }
         }
-        Settings426Surface {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Find and add models", style = MaterialTheme.typography.titleMedium)
-                CycloneOpenRouterCatalog(context, apiControlsAfterModels = true) {
-                    val active = com.cyclone.mobile.ai.OpenRouterCatalogStore.activeId(context)
-                    val savedEffort = com.cyclone.mobile.ai.OpenRouterCatalogStore.reasoningSelection(context, active)
-                    onChanged(active, savedEffort.orEmpty())
-                }
-            }
+        CycloneOpenRouterCatalog(context, apiControlsAfterModels = true) {
+            val active = com.cyclone.mobile.ai.OpenRouterCatalogStore.activeId(context)
+            val savedEffort = com.cyclone.mobile.ai.OpenRouterCatalogStore.reasoningSelection(context, active)
+            onChanged(active, savedEffort.orEmpty())
         }
     }
 }
@@ -626,22 +660,27 @@ private fun Permissions426Card(context: Context) {
     val microphone = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     Settings426Surface {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            CyclonePermissionRow(CycloneIcons.Keyboard, "Cyclone Agent Keyboard", "Optional reliable text entry for stubborn fields.", agentKeyboard, if (agentKeyboard) "Manage" else "Enable") {
+            Settings426Heading("Typing and screen")
+            CyclonePermissionRow(CycloneIcons.Keyboard, "Agent Keyboard", "Type reliably in more apps.", agentKeyboard, if (agentKeyboard) "Manage" else "Enable") {
                 open426(context, CyclonePermissionSetup.keyboardSettings())
             }
-            CyclonePermissionRow(CycloneIcons.Layers, "Display over apps", "Show takeover and task controls above the current app.", overlay, if (overlay) "Manage" else "Allow") {
+            CyclonePermissionRow(CycloneIcons.Layers, "Display over apps", "Show task controls over other apps.", overlay, if (overlay) "Manage" else "Allow") {
                 open426(context, CyclonePermissionSetup.overlaySettings(context))
             }
-            CyclonePermissionRow(CycloneIcons.Schedule, "Precise timing", "Optional exact scheduling for strict routine times.", exactTiming, if (exactTiming) "Manage" else "Allow") {
-                open426(context, CyclonePermissionSetup.exactTimingSettings(context))
-            }
-            CyclonePermissionRow(CycloneIcons.CalendarMonth, "Calendar", "Read your events and add the ones you ask for, without opening an app.", calendar && calendarWrite, if (calendar && calendarWrite) "Manage" else "Allow") {
+            CycloneHairline()
+            Settings426Heading("Your info")
+            CyclonePermissionRow(CycloneIcons.CalendarMonth, "Calendar", "Read events and add the ones you request.", calendar && calendarWrite, if (calendar && calendarWrite) "Manage" else "Allow") {
                 if (!calendar || !calendarWrite) (context as? Activity)?.let { ActivityCompat.requestPermissions(it, arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), 321) }
                 else open426(context, CyclonePermissionSetup.appDetails(context))
             }
-            CyclonePermissionRow(CycloneIcons.Contacts, "Contacts", "Look up a number or address when a task asks for someone. Cyclone never changes your contacts.", contacts, if (contacts) "Manage" else "Allow") {
+            CyclonePermissionRow(CycloneIcons.Contacts, "Contacts", "Look up a number or address. Cyclone never changes contacts.", contacts, if (contacts) "Manage" else "Allow") {
                 if (!contacts) (context as? Activity)?.let { ActivityCompat.requestPermissions(it, arrayOf(Manifest.permission.READ_CONTACTS), 323) }
                 else open426(context, CyclonePermissionSetup.appDetails(context))
+            }
+            CycloneHairline()
+            Settings426Heading("Timing and voice")
+            CyclonePermissionRow(CycloneIcons.Schedule, "Precise timing", "Run time-sensitive routines on schedule.", exactTiming, if (exactTiming) "Manage" else "Allow") {
+                open426(context, CyclonePermissionSetup.exactTimingSettings(context))
             }
             CyclonePermissionRow(CycloneIcons.Mic, "Voice requests", "Speak directly into Ask Cyclone.", microphone, if (microphone) "Manage" else "Allow") {
                 if (!microphone) (context as? Activity)?.let { ActivityCompat.requestPermissions(it, arrayOf(Manifest.permission.RECORD_AUDIO), 322) }
@@ -675,10 +714,9 @@ private fun Codes426Card(context: Context) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Codes from this phone's texts", style = MaterialTheme.typography.titleSmall)
+                    Text("Fill codes from texts", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "When a sign-up or task uses this phone's number, Cyclone reads the code from the text and fills it. " +
-                            "Never for banking or payments. Texts are read only for that moment and never saved.",
+                        "Only for tasks using this phone’s number.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -686,8 +724,10 @@ private fun Codes426Card(context: Context) {
                 CycloneLiquidToggle(on, { next ->
                     on = next
                     com.cyclone.mobile.codes.AndroidCodes.setEnabled(context, next)
-                })
+                }, modifier = Modifier.semantics { contentDescription = "Fill codes from texts" })
             }
+            Text("Never for banking or payments. Texts are read only for that moment and never saved.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             CyclonePermissionRow(CycloneIcons.Key, "Read texts", "Needed to read the code. If Android says \"Restricted setting\": App info → ⋮ → Allow restricted settings, then try again.",
                 canRead, if (canRead) "Manage" else "Allow") {
                 if (!canRead) (context as? Activity)?.let {
@@ -838,40 +878,130 @@ private fun Settings426InfoRow(icon: ImageVector, title: String, body: String) {
 }
 
 @Composable
-private fun V5SettingsGroup(content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = ContinuousRoundedRectangle(20.dp),
-        color = GlassPalette.ASK_COBALT.body.third,
-        contentColor = AskGlass.Ink,
-        border = BorderStroke(1.dp, GlassPalette.ASK_COBALT.hairline.copy(alpha = 0.20f)),
-        content = content,
+internal fun CycloneSettingsChrome(onBack: () -> Unit, onSearch: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AskRoundChip("Back", onBack, size = 48.dp) {
+            Icon(CycloneIcons.ArrowLeftRTL, null, Modifier.size(20.dp), tint = AskGlass.Ink)
+        }
+        if (onSearch != null) Surface(
+            onClick = onSearch,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            color = Color(0x99050928),
+            contentColor = AskGlass.Ink,
+            shape = ContinuousCapsule,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = .24f)),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(CycloneIcons.Search, null, Modifier.size(19.dp))
+                Text("Search settings", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Settings426Title(text: String) {
+    Text(
+        text,
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold),
     )
 }
 
 @Composable
-internal fun Settings426Surface(content: @Composable () -> Unit) {
-    CycloneSurface(Modifier.fillMaxWidth()) {
+internal fun Settings426Heading(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(start = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall,
+        color = AskGlass.Muted,
+    )
+}
+
+/** A quiet static indigo material: no live per-row blur, in either Full or Lite. */
+@Composable
+internal fun V5SettingsGroup(focus: Boolean = false, content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ContinuousRoundedRectangle(if (focus) 26.dp else 24.dp),
+        color = if (focus) Color(0x35252B76) else Color(0x34404489),
+        contentColor = AskGlass.Ink,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (focus) .33f else .17f)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = if (focus) .22f else .12f),
+                    .44f to Color.White.copy(alpha = if (focus) .16f else .09f),
+                    1f to Color.White.copy(alpha = if (focus) .11f else .065f),
+                )),
+        ) { content() }
+    }
+}
+
+/** Inset settings row. Plain information rows deliberately have no action or arrow. */
+@Composable
+internal fun Settings426ActionRow(
+    icon: ImageVector,
+    title: String,
+    detail: String? = null,
+    value: String? = null,
+    danger: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(36.dp).background(Color.White.copy(alpha = .13f), ContinuousRoundedRectangle(11.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, Modifier.size(19.dp), tint = AskGlass.Ink)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (danger) Color(0xFFFFC2C0) else AskGlass.Ink)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .84f)) }
+        }
+        value?.let { Text(it, modifier = Modifier.widthIn(max = 102.dp), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .84f)) }
+        if (onClick != null) Icon(CycloneIcons.ChevronRight, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = .70f))
+    }
+}
+
+@Composable
+internal fun Settings426Footer(text: String) {
+    Text(text, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
+        color = Color.White.copy(alpha = .84f))
+}
+
+@Composable
+internal fun Settings426Surface(focus: Boolean = false, content: @Composable () -> Unit) {
+    V5SettingsGroup(focus) {
         Box(Modifier.padding(16.dp)) { content() }
     }
 }
 
 private fun Settings426DetailSubtitle(section: String): String? = when (section) {
-    "Live voice" -> "Talk with Cyclone from the empty Ask bar, or keep a large voice button on screen for the car."
-    "Voice" -> "The voice, the models and how fast Cyclone answers on this phone."
-    VISUAL_QUALITY -> "How much glass work the app does: Full, Lite, or Auto for this phone."
-    "Working indicator" -> "The Trace Field overlay shown while Cyclone works: mode, style and a live preview."
-    "Model & API" -> "Choose the model Cyclone uses and secure your API access."
-    "Phone autonomy" -> "Choose how independently Cyclone may use phone tools."
-    "User notes" -> "A short personal sheet Cyclone can use when you mention people or jobs without naming the app."
-    "Phone control" -> "Core phone access and reliability."
-    "Notifications" -> "Triggers and task-result alerts."
-    "Background work" -> "Work while you keep using your main screen."
-    "Permissions" -> "Optional capabilities for harder workflows."
-    "Profile engine" -> "Create and manage separate app profiles."
-    "Storage" -> "Where Cyclone keeps local knowledge."
-    "PC Gateway" -> "Connect Cyclone to desktop agents when needed."
-    "Connectors" -> "Apps on this phone that work with Cyclone, only as far as you approve."
+    "Live voice" -> "Voice controls on your phone and in the car."
+    "Voice" -> "Choose how Cyclone listens and sounds."
+    VISUAL_QUALITY -> "Choose the best balance for your phone."
+    "Working indicator" -> "Choose what shows while Cyclone works."
+    "Phone autonomy" -> "Choose when Cyclone should ask."
+    "User notes" -> "Give Cyclone context for your tasks."
+    "Permissions" -> "Turn on only what you need."
+    "Profile engine" -> "Separate spaces for accounts and app data."
     else -> null
 }
 
@@ -881,51 +1011,80 @@ private fun open426(context: Context, intent: Intent) {
 
 @Composable
 private fun UserNotes426Card(context: Context, refresh: () -> Unit) {
-    var enabled by rememberSaveable { mutableStateOf(com.cyclone.mobile.brain.UserMdRuntime.enabled) }
-    var draft by rememberSaveable { mutableStateOf(com.cyclone.mobile.brain.UserMdRuntime.markdown()) }
-    Settings426Surface {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val notes = com.cyclone.mobile.brain.UserMdRuntime
+    val current = notes.document
+    var enabled by rememberSaveable { mutableStateOf(notes.enabled) }
+    var me by rememberSaveable { mutableStateOf(current.me) }
+    var people by rememberSaveable { mutableStateOf(current.people.joinToString("\n") { "- ${it.name}: ${it.apps.joinToString(", ")}" }) }
+    var apps by rememberSaveable { mutableStateOf(current.apps.joinToString("\n") { (job, app) -> "- $job: $app" }) }
+    var cues by rememberSaveable { mutableStateOf(current.cues.joinToString("\n") { "- $it" }) }
+    var showCues by rememberSaveable { mutableStateOf(false) }
+    fun saveNotes() {
+        notes.save(context, "# Me\n$me\n# People\n$people\n# Apps\n$apps\n# Cues\n$cues")
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Settings426Surface {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Attach to tasks", style = MaterialTheme.typography.titleSmall)
+                    Text("Use in tasks", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Only matching lines are sent — never the whole page.",
+                        "Only matching lines are sent, never the whole sheet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 CycloneLiquidToggle(enabled, { on ->
                     enabled = on
-                    com.cyclone.mobile.brain.UserMdRuntime.save(context, draft)
-                    com.cyclone.mobile.brain.UserMdRuntime.setEnabled(context, on)
+                    saveNotes()
+                    notes.setEnabled(context, on)
                     refresh()
-                })
+                }, modifier = Modifier.semantics { contentDescription = "Use notes in tasks" })
             }
-            Text(
-                "Edit freely. Cyclone fills People and Apps after finished runs. It never changes # Me.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                modifier = Modifier.fillMaxWidth().height(280.dp),
-                textStyle = MaterialTheme.typography.bodySmall,
-            )
-            CycloneLiquidTextAction(
-                label = "Save notes",
-                prominent = true,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    com.cyclone.mobile.brain.UserMdRuntime.save(context, draft)
-                    draft = com.cyclone.mobile.brain.UserMdRuntime.markdown()
-                    refresh()
-                },
-            )
+        }
+        Settings426Surface {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Settings426Heading("Your sheet")
+                Notes426Field("Me", "Name, city, preferences", me) { me = it }
+                Notes426Field("People", "One per line: Name: Apps", people) { people = it }
+                Notes426Field("Apps", "One per line: Task: App", apps) { apps = it }
+                CycloneLiquidTextAction(
+                    label = if (showCues) "Hide cues" else "Edit cues",
+                    onClick = { showCues = !showCues },
+                )
+                if (showCues) Notes426Field("Cues", "How you want Cyclone to choose", cues) { cues = it }
+                CycloneLiquidTextAction(
+                    label = "Save notes",
+                    prominent = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        saveNotes()
+                        refresh()
+                    },
+                )
+                Text(
+                    "Cyclone learns People and Apps after runs. It never changes Me.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun Notes426Field(label: String, hint: String, text: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = text,
+        onValueChange = onChange,
+        label = { Text(label) },
+        placeholder = { Text(hint) },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 2,
+        maxLines = 6,
+        textStyle = MaterialTheme.typography.bodySmall,
+    )
 }
