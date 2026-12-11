@@ -1,4 +1,5 @@
 name: Build and publish Alpha 8 (Liquid Glass)
+# Runs when this file changes on the Alpha 8 release branch; the signed APK publishes after release approval.
 on:
   push:
     branches: [release/android-v5.0.0-alpha.8]
