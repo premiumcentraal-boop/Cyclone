@@ -1,13 +1,13 @@
 # The Android 506 hotfix preserves the existing desktop companion coordinates.
-# Cyclone V5 Alpha 6.1 Glass Android incident hotfix; physical acceptance pending.
+# Cyclone V5 Alpha 7 (Alpha 6 Glass hotfix) Android incident hotfix; physical acceptance pending.
 schema = 1
-product_version = "5.0.0-alpha.6.1"
+product_version = "5.0.0-alpha.7"
 channel = "development"
 android_version_code = 506
 python_version = "5.0.0-alpha.3"
 
 [components]
-mobile = "5.0.0-alpha.6.1"
+mobile = "5.0.0-alpha.7"
 # Cyclone for Windows ships as Cyclone-PC-<product_version>.zip (runtime + Glass + the cyclone command), versioned with
 # the gateway. The retired Cyclone One desktop window was removed in alpha 156; its last version was 1.6.0-alpha.43.
 # Android-only update: keep the previously released Glass, gateway and MCP versions.
@@ -23,4 +23,4 @@ physical_pixel8_ui_acceptance = "UNVERIFIED"
 android_signing = "ROTATED_UPDATE_COMPATIBLE_KEY_REQUIRED"
 windows_signing = "CI_UNSIGNED"
 windows_installer = "CI_UNSIGNED"
-candidate_generation = "cyclone-v5-alpha6-1-android-incident-candidate"
+candidate_generation = "cyclone-v5-alpha7-android-incident-candidate"

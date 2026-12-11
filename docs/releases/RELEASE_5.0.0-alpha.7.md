@@ -1,4 +1,4 @@
-# Cyclone V5 Alpha 6.1 Glass
+# Cyclone V5 Alpha 7 (Alpha 6 Glass hotfix)
 
 Android developer hotfix. PC companion and existing release assets are unchanged.
 
