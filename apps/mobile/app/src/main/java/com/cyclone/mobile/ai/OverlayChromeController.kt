@@ -180,6 +180,15 @@ internal object OverlayChromeWindowPolicy {
  * A minimized current run uses a separate content-height Ask Cyclone pill; it never turns the
  * rest of the host app into a touch target.
  */
+/** When the overlay's own watchdog must put the working overlay back. Pure, so it is unit tested. */
+internal object OverlayChromeHealth {
+    fun needsRepair(live: Boolean, hasRoot: Boolean, wasOnScreen: Boolean, attached: Boolean, hostStroke: Boolean): Boolean =
+        live && !hostStroke && (!hasRoot || (wasOnScreen && !attached))
+}
+
+/** Every this many lock checks (500 ms each) the overlay checks its own windows. */
+private const val HEALTH_EVERY_TICKS = 4
+
 class OverlayChromeController(
     private val service: CycloneAccessibilityService,
     private val onAction: (OverlayUserAction) -> Unit,
@@ -224,10 +233,29 @@ class OverlayChromeController(
             if (blocked != lastLockBlocked) {
                 lastLockBlocked = blocked
                 render(latest)
-            }
+            } else if (!blocked && ++healthTicks % HEALTH_EVERY_TICKS == 0) checkHealth()
             main.postDelayed(this, 500)
         }
     }
+    private var healthTicks = 0
+
+    /**
+     * Alpha 10: while a run or the background glass is live, the working overlay must be on screen. Android can take
+     * an overlay window away without telling Cyclone (a system UI restart, a display change, low memory); nothing else
+     * would bring it back until the next task update. Every 2 s (on the lock check that already runs, so no new
+     * timer) a window that was on screen and is gone is re-created, and a run with no window gets one. It never
+     * shows anything the owner hid, and costs nothing while the window is fine.
+     */
+    private fun checkHealth() {
+        if (OverlayChromeHealth.needsRepair(
+                live = latest.state != OverlayChromeState.IDLE || glass(),
+                hasRoot = root != null,
+                wasOnScreen = rootAttachedOnce,
+                attached = root?.isAttachedToWindow == true,
+                hostStroke = hostGestureYielded == 2,
+            )) render(latest)
+    }
+
     private fun watchLockScreen() {
         if (lockReceiverRegistered) return
         ContextCompat.registerReceiver(service, lockReceiver, IntentFilter().apply {
@@ -330,6 +358,7 @@ class OverlayChromeController(
             lifecycle = OverlayComposeLifecycle()
             lifecycle.start()
             com.cyclone.mobile.ui.overlay.glass.GlassBlur.start(service)
+            com.cyclone.mobile.ui.overlay.PhoneLoad.start(service)
             // Opened before the overlay window so the blur always sits under the glass, never over it.
             blurWindows.prepare()
             val halo = ComposeView(service).apply {
@@ -351,15 +380,22 @@ class OverlayChromeController(
                 setContent {
                     // Alpha.134 (plan 60): the overlay follows the owner's Visual quality; Lite drops the per-frame work.
                     val quality by com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.collectAsState()
-                    val lite = quality == com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
-                    LaunchedEffect(lite) { com.cyclone.mobile.ui.overlay.OverlayLite.set(lite) }
+                    val qualityMode by com.cyclone.mobile.ui.v32.ask.VisualQuality.mode.collectAsState()
+                    // Alpha 10: Premium, Standard or Lite, lowered while the phone is hot or in Battery Saver
+                    // (OverlayEffectsPolicy.adapt); the overlay follows within a frame and comes back when it cools.
+                    val tier = com.cyclone.mobile.ui.overlay.OverlayEffectsPolicy.adapt(quality,
+                        qualityMode == com.cyclone.mobile.ui.v32.ask.QualityMode.AUTO,
+                        com.cyclone.mobile.ui.overlay.PhoneLoad.thermalStatus, com.cyclone.mobile.ui.overlay.PhoneLoad.powerSave)
+                    val lite = tier == com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
+                    LaunchedEffect(tier) { com.cyclone.mobile.ui.overlay.OverlayEffects.set(tier) }
                     val blurOn by com.cyclone.mobile.ui.overlay.glass.GlassBlur.on.collectAsState()
                     // Each panel fades its own smoke with its blur (rememberBlurPanel); here the windows follow the switch.
                     LaunchedEffect(blurOn) { syncBlur() }
                     // Glass over other apps bends a memory-only picture of the app below (GlassSource); none while
                     // Classic or Lite is chosen, and none for a window that refuses capture.
                     val screenGlass = com.cyclone.mobile.ui.overlay.water.GlassSource.rememberDecor(
-                        com.cyclone.mobile.ui.overlay.water.waterSelected() && !lite)
+                        com.cyclone.mobile.ui.overlay.water.waterSelected() && !lite &&
+                            com.cyclone.mobile.ui.overlay.OverlayEffectsPolicy.profile(tier).screenPicture)
                     CompositionLocalProvider(com.cyclone.mobile.ui.overlay.glass.LocalBlurHost provides blurHost,
                         com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides screenGlass) {
                     val externalActive by OverlayExternalInteraction.active.collectAsState()
@@ -528,6 +564,7 @@ class OverlayChromeController(
             liftTarget = null
             blurWindows.clear()
             com.cyclone.mobile.ui.overlay.glass.GlassBlur.stop(service)
+            com.cyclone.mobile.ui.overlay.PhoneLoad.stop(service)
             listOfNotNull(root, haloRoot, shareRoot, sheetCompose).forEach { it.disposeComposition() }
             sheetCompose = null
             com.cyclone.mobile.ui.overlay.OverlayToolsSheetState.close()

@@ -23,20 +23,34 @@ class AskQualityTest {
     }
 
     @Test
+    fun autoPicksPremiumForPixel8ClassPhonesAndStandardInBetween() {
+        val pixel8 = DeviceClass(lowRam = false, totalRamGb = 7.5, cores = 9, performanceClass = 34)
+        assertEquals(GlassQuality.FULL, QualityPolicy.autoTier(pixel8))
+        val mid = DeviceClass(lowRam = false, totalRamGb = 6.5, cores = 8, performanceClass = 0)
+        assertEquals(GlassQuality.STANDARD, QualityPolicy.autoTier(mid))
+        assertEquals(GlassQuality.STANDARD, QualityPolicy.autoTier(mid.copy(performanceClass = 31)))
+        assertEquals(listOf("Premium", "Standard", "Lite"), GlassQuality.entries.map { it.label })
+    }
+
+    @Test
     fun theOwnersChoiceWinsAndAutoRemembersAStepDown() {
-        assertEquals(GlassQuality.FULL, QualityPolicy.resolve(QualityMode.FULL, budget, steppedDown = true))
-        assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.LITE, flagship, steppedDown = false))
-        assertEquals(GlassQuality.FULL, QualityPolicy.resolve(QualityMode.AUTO, flagship, steppedDown = false))
-        assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.AUTO, flagship, steppedDown = true))
+        assertEquals(GlassQuality.FULL, QualityPolicy.resolve(QualityMode.FULL, budget, steps = 2))
+        assertEquals(GlassQuality.STANDARD, QualityPolicy.resolve(QualityMode.STANDARD, budget, steps = 0))
+        assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.LITE, flagship, steps = 0))
+        assertEquals(GlassQuality.FULL, QualityPolicy.resolve(QualityMode.AUTO, flagship, steps = 0))
+        // Each step down is one preset; never below Lite.
+        assertEquals(GlassQuality.STANDARD, QualityPolicy.resolve(QualityMode.AUTO, flagship, steps = 1))
+        assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.AUTO, flagship, steps = 2))
+        assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.AUTO, budget, steps = 1))
     }
 
     @Test
     fun explanationsSayWhatAutoDid() {
-        assertTrue(QualityPolicy.explain(QualityMode.AUTO, GlassQuality.LITE, budget, false).startsWith("Auto chose Lite"))
-        assertEquals("Auto switched to Lite after some slow frames on this phone.",
-            QualityPolicy.explain(QualityMode.AUTO, GlassQuality.LITE, flagship, true))
-        assertEquals("Auto chose Full for this phone.", QualityPolicy.explain(QualityMode.AUTO, GlassQuality.FULL, flagship, false))
-        assertEquals("Lite: the same look with less work.", QualityPolicy.explain(QualityMode.LITE, GlassQuality.LITE, flagship, false))
+        assertTrue(QualityPolicy.explain(QualityMode.AUTO, GlassQuality.LITE, budget, 0).startsWith("Auto chose Lite"))
+        assertEquals("Auto moved to Standard after some slow frames on this phone.",
+            QualityPolicy.explain(QualityMode.AUTO, GlassQuality.STANDARD, flagship, 1))
+        assertEquals("Auto chose Premium for this phone.", QualityPolicy.explain(QualityMode.AUTO, GlassQuality.FULL, flagship, 0))
+        assertEquals("Lite: the same look with less work.", QualityPolicy.explain(QualityMode.LITE, GlassQuality.LITE, flagship, 0))
     }
 
     @Test

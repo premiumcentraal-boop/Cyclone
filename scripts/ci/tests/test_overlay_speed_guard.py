@@ -69,5 +69,26 @@ class TheConstantWorkStaysGone(unittest.TestCase):
         self.assertLessEqual(swap_in, 120)
 
 
+class PresetsFollowThePhone(unittest.TestCase):
+    def test_three_presets_and_the_overlay_adapts_to_heat_and_battery_saver(self):
+        policy = read(MOBILE / "ui/v32/ask/AskQualityPolicy.kt")
+        self.assertIn('FULL("Premium"), STANDARD("Standard"), LITE("Lite")', policy)
+        controller = read(MOBILE / "ai/OverlayChromeController.kt")
+        self.assertIn("OverlayEffectsPolicy.adapt(quality", controller)
+        self.assertIn("PhoneLoad.start(service)", controller)
+        self.assertIn("PhoneLoad.stop(service)", controller)
+        effects = read(OVERLAY / "OverlayEffects.kt")
+        # Load is read from Android's own signals only: nothing polls and nothing measures frames.
+        self.assertIn("addThermalStatusListener", effects)
+        self.assertIn("ACTION_POWER_SAVE_MODE_CHANGED", effects)
+        for word in ("FLAG_", "TYPE_", "updateViewLayout", "addView", "LayoutParams"):
+            self.assertNotIn(word, effects, word)
+
+    def test_a_live_overlay_that_lost_its_window_comes_back(self):
+        controller = read(MOBILE / "ai/OverlayChromeController.kt")
+        self.assertIn("live && !hostStroke && (!hasRoot || (wasOnScreen && !attached))", controller)
+        self.assertIn("checkHealth()", controller[controller.index("private val lockCheck"):controller.index("private fun watchLockScreen")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -137,7 +137,7 @@ internal fun CycloneSettingsPage426(
     }
     fun visualQualityValue(): String = when (qualityMode) {
         com.cyclone.mobile.ui.v32.ask.QualityMode.AUTO ->
-            "Auto · " + if (resolvedQuality == com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE) "Lite" else "Full"
+            "Auto · " + resolvedQuality.label
         else -> qualityMode.label
     }
     fun backgroundValue(): String = if (background.setupFailure == null) "Ready" else "Setup"
@@ -237,12 +237,12 @@ internal fun CycloneSettingsPage426(
                             com.cyclone.mobile.ui.v32.ask.QualityPolicy.explain(
                                 qualityMode, resolvedQuality,
                                 com.cyclone.mobile.ui.v32.ask.VisualQuality.device,
-                                com.cyclone.mobile.ui.v32.ask.VisualQuality.steppedDown,
+                                com.cyclone.mobile.ui.v32.ask.VisualQuality.steps,
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            "Full uses more effects. Lite reduces blur and motion. Auto can switch to Lite if frames slow down.",
+                            "Premium uses every effect. Standard keeps the look without the always-on effects. Lite reduces blur and motion. Auto picks for this phone and steps down when it runs hot, in Battery Saver or when frames slow down.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

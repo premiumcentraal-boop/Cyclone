@@ -157,14 +157,14 @@ object AskWorld {
 
 /**
  * Auto's frame watch: while Auto is on Full, it times frames over a rolling window and steps down to Lite when too
- * many run late ([JankWindow]). It stops once Lite is chosen; the owner can pick Full again in Settings.
+ * many run late ([JankWindow]), one preset at a time. It stops at Lite; the owner can pick Premium again in Settings.
  */
 @Composable
 private fun AskFrameWatch(quality: GlassQuality) {
     val context = LocalContext.current
     val mode by VisualQuality.mode.collectAsState()
-    if (mode != QualityMode.AUTO || quality != GlassQuality.FULL || AskRain.animationsOff(context)) return
-    LaunchedEffect(Unit) {
+    if (mode != QualityMode.AUTO || quality == GlassQuality.LITE || AskRain.animationsOff(context)) return
+    LaunchedEffect(quality) {
         kotlinx.coroutines.delay(AskWorld.WATCH_SETTLE_MS)
         val window = JankWindow()
         var previous = -1L

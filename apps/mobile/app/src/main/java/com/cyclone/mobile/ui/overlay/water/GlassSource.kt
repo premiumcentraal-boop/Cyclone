@@ -257,7 +257,9 @@ object GlassSource {
         // A run's own observations feed the glass; looks never compete with the agent for a screenshot.
         if (agentBusy()) return
         // The first picture only waits for Android's own spacing; later ones keep the slower looks-only pace.
-        val spacing = if (_frame.value == null) FIRST_INTERVAL_MS else MIN_INTERVAL_MS
+        // Standard refreshes half as often as Premium (OverlayEffects).
+        val spacing = if (_frame.value == null) FIRST_INTERVAL_MS
+            else maxOf(MIN_INTERVAL_MS, com.cyclone.mobile.ui.overlay.OverlayEffects.pictureIntervalMs)
         val wait = lastCaptureAt + spacing - SystemClock.uptimeMillis()
         if (wait > 0) { main.postDelayed(settle, wait); return }
         capturing = true

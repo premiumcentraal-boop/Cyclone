@@ -12,9 +12,10 @@ object TraceFieldPolicy {
      * Alpha.134: the mode the field draws in. Battery Saver keeps the field to the edge. Lite has no full-screen field
      * at all: it was a full-screen shader every frame of every task (plan 60).
      */
-    fun resolveMode(chosen: TraceFieldMode, powerSave: Boolean, lite: Boolean): TraceFieldMode = when {
+    fun resolveMode(chosen: TraceFieldMode, powerSave: Boolean, lite: Boolean, edgeOnly: Boolean = false): TraceFieldMode = when {
         lite -> TraceFieldMode.OFF
-        powerSave && chosen == TraceFieldMode.FIELD -> TraceFieldMode.EDGE
+        // Alpha 10: Standard (and Battery Saver) keep the field to the edge.
+        (powerSave || edgeOnly) && chosen == TraceFieldMode.FIELD -> TraceFieldMode.EDGE
         else -> chosen
     }
 
