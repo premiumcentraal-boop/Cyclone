@@ -1,0 +1,307 @@
+name: Prepare the verified Windows Alpha 6 draft only
+# One intentional, reviewed push; never ship from Android or update the public release state.
+on:
+  push:
+    branches: ['release/pc-v5.0.0-alpha.6-draft-only']
+    paths: ['.github/workflows/pc-alpha6-draft-only.yml']
+
+permissions: {}
+concurrency:
+  group: cyclone-pc-v5.0.0-alpha.6-draft-only
+  cancel-in-progress: false
+
+jobs:
+  prepare-pc-draft:
+    name: Verify the exact bytes and stage the PC draft (never publish)
+    if: github.event_name == 'push' && github.repository_id == '1331864383' && github.ref == 'refs/heads/release/pc-v5.0.0-alpha.6-draft-only' && github.event.deleted == false && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify scope and immutable artifact; create or resume only the recorded PC draft
+        shell: bash
+        env:
+          GH_HOST: github.com
+          GH_PROMPT_DISABLED: '1'
+          GH_TOKEN: ${{ github.token }}
+          PC_RECEIPT: |
+            {
+              "format": "cyclone-pc-windows-ci-promotion-receipt/1",
+              "repository": "premiumcentraal-boop/Cyclone",
+              "repository_id": 1331864383,
+              "incoming_ref": "refs/heads/release/pc-v5.0.0-alpha.6",
+              "source_commit": "b455a7f9ece76ec03018067972ddebf7653d9f7b",
+              "source_tree": "df88beb0122ba10b691926d39f55de54a1ae83cd",
+              "source_parent": "94ca72b315ca812df7372d00bafbd891d32a1add",
+              "pc_component_source": "0ed33963990da9e7e82cb3b19bae947bda4169f7",
+              "preserved_android_source": "f88ac6a98fdfcc3f993ae566d7779e15fc2b8024",
+              "ci": {
+                "workflow": ".github/workflows/pc-ci.yml",
+                "run_id": 48687558674,
+                "job_id": 149654192478,
+                "conclusion": "success",
+                "run_url": "https://github.com/premiumcentraal-boop/Cyclone/actions/runs/48687558674",
+                "independent_native_steps": [
+                  "gateway",
+                  "agent MCP",
+                  "phone MCP",
+                  "ports SDK"
+                ],
+                "browser_assertions": 37,
+                "hosted_disposable_install_runtime_uninstall_smoke": "passed",
+                "artifact_upload": "passed"
+              },
+              "github_ci_artifact": {
+                "id": 16476886127,
+                "name": "cyclone-pc-package-b455a7f9ece76ec03018067972ddebf7653d9f7b",
+                "expires_at": "2026-12-25T01:36:49Z",
+                "bytes": 159260707,
+                "sha256": "769ad1f2bdeb1ac53b7e4de55a39d3bf4a1c6bad5224c332dc64adf68e14956e",
+                "redownloaded_and_independently_hashed": true
+              },
+              "exact_verified_outer_members": {
+                "Cyclone-PC-5.0.0-alpha.6.zip": {
+                  "sha256": "6e70ee64f553ae660d5f13354c871323b358417299a258598406785d18280567",
+                  "bytes": 79626769
+                },
+                "Cyclone-PC-5.0.0-alpha.6.zip.sha256": {
+                  "sha256": "5c4ef67cd79f2ed9871e8cbd04114ce14214921b0041ed7b759d710270d4aba1",
+                  "bytes": 94
+                },
+                "Cyclone-Setup-5.0.0-alpha.6.exe": {
+                  "sha256": "c3d90a4f485337f6e426bfff8b225faab6162e30c53d4d4570d1df4193a26937",
+                  "bytes": 79659791
+                },
+                "Cyclone-Setup-5.0.0-alpha.6.exe.sha256": {
+                  "sha256": "9141b40eeaeabe2ccc52abaaa5656ce09edef9aaeb7c63c825ec3afb07d8849e",
+                  "bytes": 97
+                }
+              },
+              "installer_PE_version_resources": [
+                {
+                  "fixed_file_version": "5.0.0.505",
+                  "fixed_product_version": "5.0.0.505",
+                  "strings": {
+                    "ProductName": "Cyclone",
+                    "ProductVersion": "5.0.0-alpha.6",
+                    "FileVersion": "5.0.0-alpha.6",
+                    "FileDescription": "Cyclone for Windows setup"
+                  }
+                }
+              ],
+              "pc_zip": {
+                "members_including_directory_records": 39,
+                "top_level": [
+                  "CycloneAgentMCP.exe",
+                  "CyclonePCRuntime.exe",
+                  "THIRD_PARTY_NOTICES",
+                  "android-platform-tools",
+                  "chatgpt-attach",
+                  "install.ps1",
+                  "live-phone",
+                  "mcp-tunnel"
+                ],
+                "zipCRC_checked_all_members": true,
+                "embedded_runtime": {
+                  "embedded_CLI_product_version": "5.0.0-alpha.6",
+                  "glass_html": "cyclone_device_gateway/glass/static/index.html",
+                  "glass_asset": "assets/index-jzXfwVkT.js",
+                  "glass_asset_sha256": "21c2de04dcd4aa908fb3eff6492082ad90bcf8732a7a96aaeff7c0cc9c78388f",
+                  "verified_display_and_feature_strings": [
+                    "5.0.0-alpha.6 · in Cyclone 5.0.0-alpha.6",
+                    "Project desk",
+                    "Use in this tab",
+                    "Page agents"
+                  ],
+                  "static_Glass_file_count": 6,
+                  "matches_local_built_JS_bytes": true
+                }
+              },
+              "scope": {
+                "artifact_only_on_GitHub_Actions": true,
+                "Windows_build_manifest_label": "CI_UNSIGNED",
+                "Authenticode_independently_verified": false,
+                "installer_executed_by_this_verifier": false,
+                "release_published_by_this_verifier": false,
+                "standalone_desktop_window_shipped": false,
+                "Android_6_1_included": false
+              },
+              "prospective_pc_tag_only": "pc-v5.0.0-alpha.6"
+            }
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          """One fixed GitHub PC draft. No checkout, build, execution of artifact code, release update/delete or tag write."""
+          from datetime import datetime,timezone
+          from pathlib import Path
+          import hashlib,json,os,re,subprocess,tempfile,zipfile
+          from urllib.parse import quote
+
+          REPO="premiumcentraal-boop/Cyclone"; RID=1331864383
+          BASE="repos/"+REPO; PRODUCT="5.0.0-alpha.6"; TAG="pc-v"+PRODUCT
+          PC_BRANCH="release/pc-v"+PRODUCT; DRAFT_BRANCH=PC_BRANCH+"-draft-only"
+          FILE="pc-alpha6-draft-only.yml"; WF_PATH=".github/workflows/"+FILE
+          HEAD="b455a7f9ece76ec03018067972ddebf7653d9f7b"; TREE="df88beb0122ba10b691926d39f55de54a1ae83cd"
+          PARENT="94ca72b315ca812df7372d00bafbd891d32a1add";RUN=48687558674;ATTEMPT=1;JOB=149654192478;AID=16476886127
+          ART="cyclone-pc-package-"+HEAD;OUTER_SHA="769ad1f2bdeb1ac53b7e4de55a39d3bf4a1c6bad5224c332dc64adf68e14956e";OUTER_SIZE=159260707
+          Z="Cyclone-PC-"+PRODUCT+".zip";E="Cyclone-Setup-"+PRODUCT+".exe";R="PC-SOURCE-RECEIPT.json"
+          LOCK={Z:(79626769,"6e70ee64f553ae660d5f13354c871323b358417299a258598406785d18280567"),
+                Z+".sha256":(94,"5c4ef67cd79f2ed9871e8cbd04114ce14214921b0041ed7b759d710270d4aba1"),
+                E:(79659791,"c3d90a4f485337f6e426bfff8b225faab6162e30c53d4d4570d1df4193a26937"),
+                E+".sha256":(97,"9141b40eeaeabe2ccc52abaaa5656ce09edef9aaeb7c63c825ec3afb07d8849e"),
+                R:(3628,"cb06c5d5d97bedd0fa22c970e0527698681a00094c8dc67e33bed90f55247e7f")}
+          TITLE="Cyclone Windows companion 5.0.0-alpha.6 (unsigned developer prerelease)"
+          BODY=("Windows companion only: the local PC gateway, Glass browser UI and cyclone command. "
+                "Not a standalone native desktop client. CI_UNSIGNED; Authenticode has not been independently verified. "
+                "This does not update Android.\n\n"
+                f"Source: {HEAD}\nSource tree: {TREE}\n"
+                f"Windows CI: https://github.com/{REPO}/actions/runs/{RUN}\n"
+                f"Actions artifact: {AID}; archive SHA-256: {OUTER_SHA}\n"
+                f"PC source receipt SHA-256: {LOCK[R][1]}")
+          DRAFT={"tag_name":TAG,"target_commitish":HEAD,"name":TITLE,"body":BODY,"draft":True,"prerelease":True,"make_latest":"false"}
+          CRITICAL=("Check release metadata","Install Windows test dependencies","Test gateway on Windows","Test agent MCP on Windows",
+                    "Test phone MCP on Windows","Test Ports SDK on Windows","Guard and exercise Alpha 6 PC candidate",
+                    "Parse the PowerShell setup scripts","Build, install and smoke-test Cyclone-PC",
+                    "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")
+          def need(b,msg):
+              if not b: raise RuntimeError(msg)
+          def pos(i): return type(i) is int and i>0
+          def check_bytes(path,name):
+              n,d=LOCK[name];need(path.is_file() and path.stat().st_size==n,"Wrong size: "+name)
+              with path.open("rb") as stream:need(hashlib.file_digest(stream,"sha256").hexdigest()==d,"Wrong bytes: "+name)
+
+          class GitHub:
+              # Four closed operations. Only create_draft and upload can POST; neither can PATCH, DELETE, write refs, or publish.
+              @staticmethod
+              def _cmd(method,route,accept="application/vnd.github+json"):
+                  return ["gh","api","--method",method,"-H","X-GitHub-Api-Version: 2022-11-28","-H","Accept: "+accept,route]
+              def get(self,relative):
+                  return json.loads(subprocess.check_output(self._cmd("GET",BASE+"/"+relative)))
+              def download(self,relative,dest):
+                  need(relative==f"actions/artifacts/{AID}/zip" or re.fullmatch(r"releases/assets/[1-9][0-9]*",relative),"Unknown binary source")
+                  with dest.open("wb") as w:subprocess.run(self._cmd("GET",BASE+"/"+relative,"application/octet-stream"),stdout=w,check=True)
+              def create_draft(self):
+                  args=self._cmd("POST",BASE+"/releases");args+=["-H","Content-Type: application/json","--input","-"]
+                  return json.loads(subprocess.run(args,input=json.dumps(DRAFT).encode(),stdout=subprocess.PIPE,check=True).stdout)
+              def upload(self,release_id,name,path):
+                  need(pos(release_id) and name in LOCK and path.name==name,"Refused upload destination")
+                  check_bytes(path,name)
+                  route=f"https://uploads.github.com/{BASE}/releases/{release_id}/assets?name={quote(name,safe='')}"
+                  args=self._cmd("POST",route);args+=["-H","Content-Type: application/octet-stream","--input",str(path)]
+                  return json.loads(subprocess.check_output(args))
+          def pages(api,route):
+              rows=[]
+              for page in range(1,101):
+                  batch=api.get(f"{route}?per_page=100&page={page}");need(isinstance(batch,list) and len(batch)<=100,"Invalid paginated response")
+                  rows.extend(batch)
+                  if len(batch)<100:return rows
+              raise RuntimeError("Pagination boundary reached; cannot establish uniqueness.")
+          def compare_workflow_only(api,source,control):
+              def children(sha):
+                  res=api.get("git/trees/"+sha);need(res.get("sha")==sha and res.get("truncated") is False,"Incomplete Git tree")
+                  rows=res["tree"];d={a["path"]:(a["mode"],a["type"],a["sha"]) for a in rows}
+                  need(len(d)==len(rows),"Duplicate tree names");return d
+              for part in (".github","workflows"):
+                  x,y=children(source),children(control);a=x.pop(part);b=y.pop(part)
+                  need(a[:2]==b[:2]==("040000","tree") and x==y,"Uploader branch changed unrelated content")
+                  source,control=a[2],b[2]
+              x,y=children(source),children(control);need(FILE not in x and FILE in y,"Uploader must add one new workflow")
+              blob=y.pop(FILE);need(blob[:2]==("100644","blob") and re.fullmatch(r"[a-f0-9]{40}",blob[2]) and x==y,"Extra workflow change")
+          def refs(api,control):
+              for branch,commit in ((PC_BRANCH,HEAD),(DRAFT_BRANCH,control)):
+                  ref=api.get("git/ref/heads/"+branch);ob=ref.get("object",{});need(ref.get("ref")=="refs/heads/"+branch and ob.get("type")=="commit" and ob.get("sha")==commit,"Branch head changed: "+branch)
+          def provenance(api,control):
+              refs(api,control)
+              src=api.get("git/commits/"+HEAD);p=api.get("git/commits/"+control)
+              need(src.get("sha")==HEAD and src["tree"]["sha"]==TREE and [a["sha"] for a in src["parents"]]==[PARENT],"Unreviewed PC source")
+              need(p.get("sha")==control and [a["sha"] for a in p["parents"]]==[HEAD],"Uploader must be the immediate workflow-only child")
+              compare_workflow_only(api,TREE,p["tree"]["sha"])
+              run=api.get(f"actions/runs/{RUN}")
+              need(run["id"]==RUN and run["workflow_id"]==425816115 and run["path"]==".github/workflows/pc-ci.yml" and run["run_attempt"]==ATTEMPT
+                   and run["event"]=="push" and run["status"]=="completed" and run["conclusion"]=="success" and run["head_sha"]==HEAD
+                   and run["head_branch"]==PC_BRANCH and run["repository"]["id"]==RID and run["head_repository"]["id"]==RID,"Wrong Windows run")
+              job=api.get(f"actions/jobs/{JOB}")
+              need(job["id"]==JOB and job["run_id"]==RUN and job.get("run_attempt")==ATTEMPT and job["head_sha"]==HEAD and job["name"]=="Windows companion"
+                   and job["status"]=="completed" and job["conclusion"]=="success","Wrong Windows job")
+              for n in CRITICAL:
+                  steps=[s for s in job["steps"] if s["name"]==n]
+                  need(len(steps)==1 and steps[0]["status"]=="completed" and steps[0]["conclusion"]=="success","Required CI step did not pass: "+n)
+              listed=api.get(f"actions/runs/{RUN}/artifacts?name={ART}&per_page=100");need(listed["total_count"]==1 and [a["id"] for a in listed["artifacts"]]==[AID],"Missing or ambiguous CI artifact")
+              a=api.get(f"actions/artifacts/{AID}");r=a["workflow_run"]
+              need(a["id"]==AID and a["name"]==ART and a["size_in_bytes"]==OUTER_SIZE and a["digest"]=="sha256:"+OUTER_SHA and a["expired"] is False
+                   and datetime.fromisoformat(a["expires_at"].replace("Z","+00:00"))>datetime.now(timezone.utc) and r["id"]==RUN and r["head_sha"]==HEAD
+                   and r["head_branch"]==PC_BRANCH and r["repository_id"]==RID and r["head_repository_id"]==RID,"Wrong or expired artifact")
+          def unpack(api,tmp,receipt):
+              archive=tmp/"verified-actions.zip";api.download(f"actions/artifacts/{AID}/zip",archive)
+              with archive.open("rb") as f:need(archive.stat().st_size==OUTER_SIZE and hashlib.file_digest(f,"sha256").hexdigest()==OUTER_SHA,"Wrong outer archive")
+              expected=set(LOCK)-{R}
+              with zipfile.ZipFile(archive) as z:
+                  names=z.namelist();need(len(names)==4 and set(names)==expected,"Unexpected or ambiguous ZIP members")
+                  for name in sorted(expected):
+                      info=z.getinfo(name);need(not info.is_dir() and info.file_size==LOCK[name][0],"Unexpected member size")
+                      # Write only constant names, with bounded output. No extractall, shell, subprocess or binary execution.
+                      with z.open(info) as inp,(tmp/name).open("xb") as out:
+                          left=info.file_size
+                          while left:
+                              chunk=inp.read(min(left,1024*1024));need(bool(chunk),"Truncated member");out.write(chunk);left-=len(chunk)
+                          need(inp.read(1)==b"","Oversized member")
+                      check_bytes(tmp/name,name)
+              for n in (Z,E):need((tmp/(n+".sha256")).read_text(encoding="utf-8-sig").strip()==LOCK[n][1]+"  "+n,"Sidecar names or digest differ")
+              (tmp/R).write_bytes(receipt);check_bytes(tmp/R,R)
+          def assert_tag(api,may_exist):
+              refs=api.get("git/matching-refs/tags/"+TAG);need(isinstance(refs,list),"Invalid tag response")
+              matches=[r for r in refs if r.get("ref")=="refs/tags/"+TAG]
+              need(len(matches)<=1,"Ambiguous PC tag")
+              if matches:
+                  ob=matches[0]["object"];need(may_exist and ob["type"]=="commit" and ob["sha"]==HEAD,"Refusing to adopt, change, or move an existing PC tag")
+          def assert_draft(r,expected_id=None):
+              need(pos(r.get("id")) and (expected_id is None or r["id"]==expected_id) and r.get("draft") is True
+                   and r.get("prerelease") is True and r.get("tag_name")==TAG and r.get("target_commitish")==HEAD
+                   and r.get("name")==TITLE and r.get("body")==BODY and r.get("author",{}).get("login")=="github-actions[bot]",
+                   "Release is public, unrecognized or has the wrong immutable target; no mutation permitted.")
+              return r["id"]
+          def guarded_draft(api,rid,control):
+              refs(api,control);assert_tag(api,True);assert_draft(api.get(f"releases/{rid}"),rid)
+          def index_assets(api,rid):
+              rows=pages(api,f"releases/{rid}/assets");assets={r["name"]:r for r in rows}
+              need(len(assets)==len(rows) and set(assets)<=set(LOCK),"Unknown or duplicate draft asset: manual review required")
+              for name,r in assets.items():
+                  need(pos(r.get("id")) and r.get("state")=="uploaded" and r.get("size")==LOCK[name][0],"Incomplete or unexpected asset: "+name)
+                  if r.get("digest"):need(r["digest"]=="sha256:"+LOCK[name][1],"Existing draft asset digest differs: "+name)
+              return assets
+          def inspect_all(api,rid,tmp):
+              assets=index_assets(api,rid)
+              for name,r in assets.items():
+                  path=tmp/"verification-download";api.download(f"releases/assets/{r['id']}",path);check_bytes(path,name)
+              return assets
+          def write_only_draft(api,control,tmp):
+              matching=[r for r in pages(api,"releases") if r.get("tag_name")==TAG];need(len(matching)<=1,"Conflicting PC releases require manual review")
+              if matching:
+                  rid=assert_draft(matching[0]);guarded_draft(api,rid,control)
+              else:
+                  refs(api,control);assert_tag(api,False)
+                  rid=assert_draft(api.create_draft());guarded_draft(api,rid,control)
+              # ALL existing assets are verified before appending anything. Never replace, delete, PATCH or publish.
+              verified=inspect_all(api,rid,tmp)
+              for name in sorted(LOCK):
+                  if name in verified:continue
+                  guarded_draft(api,rid,control);present=index_assets(api,rid)
+                  need({n:v["id"] for n,v in present.items()}=={n:v["id"] for n,v in verified.items()},"Draft changed during upload; reconcile, do not overwrite")
+                  up=api.upload(rid,name,tmp/name);need(up.get("state")=="uploaded" and up.get("name")==name and pos(up.get("id")),"Ambiguous upload: reconcile before retry")
+                  verified[name]=up
+              guarded_draft(api,rid,control);final=inspect_all(api,rid,tmp);need(set(final)==set(LOCK),"Draft does not contain exactly five verified assets")
+              guarded_draft(api,rid,control);return rid
+          def main():
+              e=os.environ;control=e["GITHUB_SHA"]
+              need(e.get("GITHUB_EVENT_NAME")=="push" and e.get("GITHUB_REF")=="refs/heads/"+DRAFT_BRANCH and e.get("GITHUB_REPOSITORY")==REPO
+                   and e.get("GITHUB_REPOSITORY_ID")==str(RID) and re.fullmatch("[0-9a-f]{40}",control),"Wrong execution identity")
+              api=GitHub();provenance(api,control)
+              with tempfile.TemporaryDirectory(dir=e["RUNNER_TEMP"]) as td:
+                  tmp=Path(td);unpack(api,tmp,e["PC_RECEIPT"].encode("utf-8"));rid=write_only_draft(api,control,tmp)
+              message=f"Verified PC-only draft release ID {rid}, target {HEAD}; five assets. Not published. No tag mutation or Android change requested."
+              print(message)
+              with open(e["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as s:s.write(message+"\n")
+          if __name__=="__main__":main()
+          PY
