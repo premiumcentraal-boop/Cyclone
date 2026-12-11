@@ -19,7 +19,7 @@ on:
       - 'release/version.toml'
       - '.github/workflows/pc-ci.yml'
   push:
-    branches: [main, 'claude/cyclone-v5-handoff-review-9qrs40']
+    branches: [main, 'claude/cyclone-v5-handoff-review-9qrs40', 'release/pc-v5.0.0-alpha.6']
     paths:
       - 'apps/glass/**'
       - 'apps/device-gateway/**'
@@ -70,6 +70,41 @@ jobs:
           python -m pytest -q tools/cyclone-agent-mcp/tests
           python -m unittest discover -s tools/codex-phone-mcp/tests -v
           python -m pytest -q -p no:cacheprovider tools/cyclone-ports-sdk/tests
+      - name: Guard and exercise Alpha 6 PC candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/pc-v5.0.0-alpha.6'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne $env:GITHUB_SHA) { throw 'Checkout does not match the candidate push.' }
+          # Only the workflow changed since this candidate was reviewed. A different product tree requires review.
+          $expected = @{
+            'apps' = '181ef9bf5330ef15dc234b0cdbf966b7d2c3dc8d'
+            'tools' = 'a958aca7bc32b0a9b845bd62e393d0ebd1ddc2db'
+            'scripts' = '659009681af08b44ac533d5831ca925a2f368afe'
+            'packaging' = '5dce7ee1c695e2fb0c09d5de10e9734df0386ed5'
+            'release' = 'ece45a66f338e8ab8b7e1d2a6e860d2500495516'
+          }
+          foreach ($part in $expected.Keys) {
+            if ((git rev-parse "HEAD:$part").Trim() -ne $expected[$part]) { throw "Unreviewed candidate source: $part" }
+          }
+          $manifest = (python -c "import tomllib; x=tomllib.load(open('release/version.toml','rb')); print('|'.join([x['product_version'],x['components']['glass'],x['components']['device_gateway'],x['components']['mcp'],str(x['android_version_code']),str(x['release']['publication_authorized'])]))").Trim()
+          if ($manifest -ne '5.0.0-alpha.6|5.0.0-alpha.6|5.0.0-alpha.6|5.0.0-alpha.3|505|False') { throw "Unexpected or already publication-enabled Alpha 6 manifest: $manifest" }
+          python scripts/ci/glass_guard.py
+          npm --prefix apps/glass ci --ignore-scripts --no-audit --no-fund
+          npm --prefix apps/glass run build
+          npm --prefix apps/glass test -- --test-concurrency=4
+          python -m pip install --disable-pip-version-check "playwright==1.62.0"
+          $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $chrome) { throw 'The disposable Windows runner has no supported browser for the native smoke.' }
+          $env:GLASS_TEST_CHROMIUM = $chrome
+          $env:GLASS_QA_DIR = Join-Path $env:RUNNER_TEMP 'cyclone-candidate-project-desk-proof'
+          python apps/glass/tests/browser/project_desk_smoke.py
+          $checks = @(Get-Content (Join-Path $env:GLASS_QA_DIR 'browser-checks.json') -Raw | ConvertFrom-Json)
+          if ($checks.Count -ne 34) { throw "Expected 34 project/Notebook browser assertions, got $($checks.Count)." }
+          $product = (python -c "import tomllib; print(tomllib.load(open('release/version.toml','rb'))['product_version'])").Trim()
+          "Source: $head · manifest product: $product · project/Notebook browser checks: $($checks.Count). Scratch runner only; not a public release." >> $env:GITHUB_STEP_SUMMARY
       - name: Parse the PowerShell setup scripts
         shell: pwsh
         run: |
