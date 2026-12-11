@@ -28,8 +28,9 @@ import com.cyclone.mobile.ui.overlay.water.*
 import com.cyclone.mobile.ui.v32.ask.*
 import com.kyant.backdrop.backdrops.*
 
-/** Never read cross-app pixels. An eligible first-party host supplies the exact *same* local
- * source, shader and density cut as the expanded card. Only the size/silhouette changes. */
+/** The same source, shader and density cut as the expanded card; only the size/silhouette changes. Inside Cyclone the
+ * page supplies its own backdrop; over other apps the overlay supplies GlassSource's memory-only picture of the app
+ * below, or nothing (a window that refuses capture, Lite, Classic) and Android's window blur shows instead. */
 @Composable internal fun GlassTaskMini(decor:WaterDecor?,route:WaterRoute,cut:WaterCut,
     cy:Boolean,paused:Boolean,quiet:Boolean,enabled:Boolean,onExpand:()->Unit,
     idle:Boolean=false,openLabel:String=if(idle)"Expand Ask Cyclone" else "Open the task",control:@Composable (WaterDecor?)->Unit){

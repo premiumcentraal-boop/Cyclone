@@ -812,17 +812,19 @@ internal fun WhisperCapsule(
     val palette = if(side)com.cyclone.mobile.ui.overlay.glass.GlassPalette.SMOKE else com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
     val quiet=if(side)rememberReducedMotion()else false
     val words = ending?.words ?: notice ?: "Paused".takeIf { paused && !side }
-    // Never supply someone else's window as a texture, even if an app environment leaks down the composition.
+    // Over other apps the overlay supplies GlassSource's memory-only picture of the app below; none for a window that
+    // refuses capture (the frosted look then shows).
     val selected=waterSelected()
     val access=if(selected)waterAccess()else WaterAccess()
+    val supplied=if(selected&&!side)LocalWaterDecor.current else null
     // Endings, notices and a briefly disabled control keep the Glass the owner chose; only their content changes.
-    val route=WaterPolicy.choose(selected,true,false,!OverlayLite.active,access.noMotion,access.extendedContrast)
+    val route=WaterPolicy.choose(selected,true,supplied!=null,!OverlayLite.active,access.noMotion,access.extendedContrast)
     val premium=route!=WaterRoute.ORIGINAL
     if(!side && premium && ending==null && notice==null && onOpenAsk!=null){
         val cy by com.cyclone.mobile.ui.overlay.cy.CyLook.enabled.collectAsState()
         var held by remember(controlScope,paused,controlEnabled){mutableStateOf(false)}
         fun valid()=controlEnabled&&controlCurrent()&&!OverlayGesturePassthrough.injectedRecently()
-        GlassTaskMini(null,route,LocalWaterCut.current,cy,paused,access.noMotion,controlEnabled,
+        GlassTaskMini(supplied,route,LocalWaterCut.current,cy,paused,access.noMotion,controlEnabled,
             {if(valid())onOpenAsk()},openLabel="Open Ask Cyclone"){inlay ->
             val state=if(paused)"Paused"else "Working"
             Box(Modifier.size(48.dp).then(intentTarget(controlScope to paused,controlEnabled,

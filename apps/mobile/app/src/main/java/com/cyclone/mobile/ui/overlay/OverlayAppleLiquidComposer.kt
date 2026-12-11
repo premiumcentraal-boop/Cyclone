@@ -118,7 +118,8 @@ internal fun OverlayAppleComposerBar(
     // Full keeps the existing tilt response; Lite paints the Home whorls once, without the sensor-driven dots.
     val lite = OverlayLite.active
     val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
-    val controlField=if(selectedGlass)rememberAskControlField(owned=false)else null
+    // Over other apps the overlay may supply the picture of the app below (GlassSource): then the bar bends it.
+    val controlField=if(selectedGlass)rememberAskControlField(owned=com.cyclone.mobile.ui.overlay.water.LocalWaterDecor.current!=null)else null
     val dockWell:(@Composable ()->Unit)?=if(controlField==null)null else { { AskSendFace() } }
     val capture by com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.collectAsState()
     val receipt=LocalAskAudio.current
@@ -133,7 +134,7 @@ internal fun OverlayAppleComposerBar(
     }
     Box(modifier.fillMaxWidth().heightIn(min=66.dp).then(skin)){
         if(controlField!=null){
-            AskWaterShell(owned=false,Modifier.matchParentSize(),controlField)
+            AskWaterShell(owned=controlField.decor!=null,Modifier.matchParentSize(),controlField)
             if(audio.active) Spacer(Modifier.matchParentSize().clip(com.cyclone.mobile.ui.overlay.water.ShoreShape(32.dp,3.45f)).then(vocalGlass(audio,controlField.quiet)))
         }
         Row(

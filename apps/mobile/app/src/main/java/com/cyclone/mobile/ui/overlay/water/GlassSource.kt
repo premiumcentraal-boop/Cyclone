@@ -1,0 +1,216 @@
+package com.cyclone.mobile.ui.overlay.water
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.kyant.backdrop.Backdrop
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The picture of the app under Cyclone's overlay that the Glass shader bends (owner decision after Alpha 7: Glass
+ * refracts other apps too). Android never lets one window read another's pixels, so the source is Android 14's
+ * accessibility window screenshot of the app window alone (never Cyclone's own windows, so the glass never sees itself).
+ *
+ * Privacy: the picture is a small downscaled copy held in memory only, for drawing. It is never written to a file,
+ * logged, sent or kept after the glass leaves the screen. A window that forbids capture (FLAG_SECURE: banking,
+ * codes) returns no picture: the glass then shows its capture-free frosted look and nothing is retried for it.
+ *
+ * Freshness: while the app under the glass moves (scroll, content change) the picture is withheld and Android's live
+ * blur shows instead; once it settles a new picture is taken. During a run Cyclone's own observations feed it and no
+ * extra capture is taken, so the agent's screenshot budget is never spent on looks.
+ */
+object GlassSource {
+    /** [image] covers the app window at [origin] on screen, [scale] screen pixels per image pixel. */
+    class Frame internal constructor(val image: ImageBitmap, val origin: IntOffset, val windowSize: IntSize,
+                                     val scale: Float, val revision: Long, val takenAt: Long)
+
+    /** Each image pixel covers this many screen pixels: the shader blurs anyway, so a third is plenty. */
+    const val DOWNSCALE = 3
+    /** Quiet time after the screen moves before a new picture is taken. */
+    const val SETTLE_MS = 380L
+    /** Never two looks-only captures closer than this (Android limits accessibility screenshots). */
+    const val MIN_INTERVAL_MS = 900L
+    /** A picture older than this is not shown. */
+    const val MAX_AGE_MS = 30_000L
+
+    private val _frame = MutableStateFlow<Frame?>(null)
+    val frame: StateFlow<Frame?> = _frame
+    /** The app under the glass refuses capture: the frosted look shows. */
+    private val _secure = MutableStateFlow(false)
+    val secure: StateFlow<Boolean> = _secure
+    private val _moving = MutableStateFlow(false)
+    val moving: StateFlow<Boolean> = _moving
+
+    private val watchers = AtomicInteger(0)
+    private val main = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile private var revision = 0L
+    @Volatile private var lastCaptureAt = 0L
+    @Volatile private var capturing = false
+    @Volatile private var agentBusy: () -> Boolean = { false }
+    @Volatile private var capture: ((AccessibilityService.TakeScreenshotCallback) -> Boolean)? = null
+
+    val supported: Boolean get() = Build.VERSION.SDK_INT >= 34
+    /** The overlay window is on screen. A hidden overlay never asks for a picture, even with its composition alive. */
+    @Volatile private var shown = false
+    val watching: Boolean get() = shown && watchers.get() > 0
+
+    fun overlayShown(visible: Boolean) {
+        if (shown == visible) return
+        shown = visible
+        if (visible) main.post { requestCapture() } else clear()
+    }
+
+    /** The accessibility service connects its window capture once; [busy] is true while an agent is acting. */
+    fun connect(busy: () -> Boolean, takeWindow: (AccessibilityService.TakeScreenshotCallback) -> Boolean) {
+        agentBusy = busy
+        capture = takeWindow
+    }
+
+    fun disconnect() {
+        capture = null
+        clear()
+    }
+
+    /** Called for every screen event of another app (never Cyclone's own windows: those would loop). */
+    fun screenChanged() {
+        if (!watching) return
+        if (!_moving.value) _moving.value = true
+        main.removeCallbacks(settle)
+        main.postDelayed(settle, SETTLE_MS)
+    }
+
+    private val settle = Runnable { requestCapture() }
+
+    /** A Cyclone observation of the app window (no extra capture): reuse it. Safe from any thread. */
+    fun ingest(screen: Bitmap, left: Int, top: Int) {
+        if (!watching || screen.isRecycled) return
+        runCatching {
+            val w = (screen.width / DOWNSCALE).coerceAtLeast(1)
+            val h = (screen.height / DOWNSCALE).coerceAtLeast(1)
+            val source = if (screen.config == Bitmap.Config.HARDWARE) screen.copy(Bitmap.Config.ARGB_8888, false) else screen
+            val small = Bitmap.createScaledBitmap(source, w, h, true)
+            if (source !== screen) source.recycle()
+            publish(small, left, top, screen.width, screen.height)
+        }
+    }
+
+    /** The window under the glass refused capture (FLAG_SECURE). */
+    fun refused() {
+        _frame.value = null
+        _secure.value = true
+        _moving.value = false
+    }
+
+    fun clear() {
+        main.removeCallbacks(settle)
+        _frame.value = null
+        _secure.value = false
+        _moving.value = false
+    }
+
+    private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int) {
+        revision += 1
+        lastCaptureAt = SystemClock.uptimeMillis()
+        _frame.value = Frame(small.asImageBitmap(), IntOffset(left, top), IntSize(width, height),
+            width.toFloat() / small.width, revision, SystemClock.uptimeMillis())
+        _secure.value = false
+        _moving.value = false
+    }
+
+    private fun requestCapture() {
+        if (!watching || !supported || capturing) return
+        val take = capture ?: return
+        // A run's own observations feed the glass; looks never compete with the agent for a screenshot.
+        if (agentBusy()) return
+        val wait = lastCaptureAt + MIN_INTERVAL_MS - SystemClock.uptimeMillis()
+        if (wait > 0) { main.postDelayed(settle, wait); return }
+        capturing = true
+        lastCaptureAt = SystemClock.uptimeMillis()
+        val started = runCatching { take(callback) }.getOrDefault(false)
+        if (!started) capturing = false
+    }
+
+    private val callback = object : AccessibilityService.TakeScreenshotCallback {
+        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+            executor.execute {
+                try {
+                    val wrapped = Bitmap.wrapHardwareBuffer(result.hardwareBuffer,
+                        result.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB)) ?: return@execute
+                    val origin = pendingOrigin
+                    ingest(wrapped, origin.x, origin.y)
+                    wrapped.recycle()
+                } catch (_: Throwable) {
+                } finally {
+                    result.hardwareBuffer.close()
+                    capturing = false
+                }
+            }
+        }
+
+        override fun onFailure(errorCode: Int) {
+            capturing = false
+            if (Build.VERSION.SDK_INT >= 34 && errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) refused()
+        }
+    }
+
+    /** Where the window being captured sits on screen; set by the service just before it asks Android. */
+    @Volatile var pendingOrigin = IntOffset.Zero
+
+    /** Glass that can bend the app below registers while it is on screen; the last one leaving frees the picture. */
+    @Composable
+    internal fun rememberDecor(enabled: Boolean): WaterDecor? {
+        DisposableEffect(enabled) {
+            if (enabled) {
+                if (watchers.incrementAndGet() == 1) main.post { requestCapture() }
+            }
+            onDispose {
+                if (enabled && watchers.decrementAndGet() == 0) clear()
+            }
+        }
+        val current by frame.collectAsState()
+        val move by moving.collectAsState()
+        val shown = current?.takeIf { enabled && !move && SystemClock.uptimeMillis() - it.takenAt < MAX_AGE_MS }
+        return remember(shown) { shown?.let { WaterDecor(ScreenBackdrop(it), false) } }
+    }
+}
+
+/** Draws [GlassSource]'s picture so the part under a panel lines up with the app on screen. */
+internal class ScreenBackdrop(private val frame: GlassSource.Frame) : Backdrop {
+    override val isCoordinatesDependent: Boolean = true
+
+    override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?,
+                                        layerBlock: (GraphicsLayerScope.() -> Unit)?) {
+        val at = coordinates?.takeIf { it.isAttached }?.positionOnScreen() ?: Offset.Zero
+        translate(frame.origin.x - at.x, frame.origin.y - at.y) {
+            scale(frame.scale, frame.scale, pivot = Offset.Zero) {
+                drawImage(frame.image, filterQuality = FilterQuality.Low)
+            }
+        }
+    }
+}

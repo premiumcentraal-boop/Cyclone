@@ -202,6 +202,8 @@ class OverlayChromeController(
         val attached = listOfNotNull(root, haloRoot, shareRoot, sheetRoot, touchLayer)
         if (attached.any { it.visibility == View.VISIBLE }) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false }
         attached.forEach { it.visibility = View.GONE }
+        // Locked: no picture of the app below is kept or taken.
+        com.cyclone.mobile.ui.overlay.water.GlassSource.overlayShown(false)
         blurWindows.sync(emptyList(), 0, 0, visible = false)
         return true
     }
@@ -354,7 +356,12 @@ class OverlayChromeController(
                     val blurOn by com.cyclone.mobile.ui.overlay.glass.GlassBlur.on.collectAsState()
                     // Each panel fades its own smoke with its blur (rememberBlurPanel); here the windows follow the switch.
                     LaunchedEffect(blurOn) { syncBlur() }
-                    CompositionLocalProvider(com.cyclone.mobile.ui.overlay.glass.LocalBlurHost provides blurHost) {
+                    // Glass over other apps bends a memory-only picture of the app below (GlassSource); none while
+                    // Classic or Lite is chosen, and none for a window that refuses capture.
+                    val screenGlass = com.cyclone.mobile.ui.overlay.water.GlassSource.rememberDecor(
+                        com.cyclone.mobile.ui.overlay.water.waterSelected() && !lite)
+                    CompositionLocalProvider(com.cyclone.mobile.ui.overlay.glass.LocalBlurHost provides blurHost,
+                        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides screenGlass) {
                     val externalActive by OverlayExternalInteraction.active.collectAsState()
                     val secretCardState by com.cyclone.mobile.secrets.SecretsCardRuntime.state.collectAsState()
                     val ownerMoment = com.cyclone.mobile.owner.rememberOwnerMoment()
@@ -508,6 +515,7 @@ class OverlayChromeController(
     fun dismiss() {
         onMain {
             generation++
+            com.cyclone.mobile.ui.overlay.water.GlassSource.overlayShown(false)
             if (lockReceiverRegistered) service.unregisterReceiver(lockReceiver)
             lockReceiverRegistered = false
             main.removeCallbacksAndMessages(null)
@@ -632,6 +640,7 @@ class OverlayChromeController(
         // Alpha.134: a stroke on Cyclone's glass never hides what the owner sees. The drawn card never takes a touch
         // (only its empty touch layer steps aside); in idle the window is the empty hotspot and its halo stays.
         val visible = shown && !(hideHost && compact)
+        com.cyclone.mobile.ui.overlay.water.GlassSource.overlayShown(visible)
 
         view.importantForAccessibility =
             if (yieldHost) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_YES

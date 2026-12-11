@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -138,6 +139,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         DeviceState.addLog("Accessibility connected")
 
         runCatching { OverlayChromeRuntime.attach(this) }
+        runCatching { connectGlassSource() }
             .onFailure { CycloneProcessDiagnostics.recordNonFatal(this, "primary.accessibility.overlay.attach", it) }
         // Alpha 95: Driver mode's orb attaches on its own (it used to come only at the end of the chrome's attach).
         runCatching { com.cyclone.mobile.ui.overlay.DriverOverlay.attach(this) }
@@ -196,6 +198,13 @@ class CycloneAccessibilityService : AccessibilityService() {
         // list once per event, and resolve the foreground task's root (one call per window) only when the screen's
         // structure changed. A freeze here is what the PC used to see as a lost phone (alpha 87).
         val listed = runCatching { windowsOnAllDisplays }.getOrNull() ?: return
+        // Another app's screen moved under the glass: withhold the old picture until it settles (never Cyclone's own).
+        if (com.cyclone.mobile.ui.overlay.water.GlassSource.watching && event.packageName?.toString() != packageName &&
+            (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)) {
+            com.cyclone.mobile.ui.overlay.water.GlassSource.screenChanged()
+        }
         runCatching { recordObservationEvent(event, listed) }
         val front = listed.get(0).orEmpty()
         // Background windows must not update the global foreground package, learning or UI state.
@@ -257,7 +266,31 @@ class CycloneAccessibilityService : AccessibilityService() {
     // service, so background screens stay; only onDestroy (the service really going away) ends them.
     override fun onInterrupt() = Unit
 
+    /**
+     * Glass over other apps bends a picture of the app window below (GlassSource): Android 14's window capture of
+     * that window alone, never Cyclone's own windows. Memory only. Looks never take a screenshot while an agent acts.
+     */
+    private fun connectGlassSource() {
+        if (Build.VERSION.SDK_INT < 34) return
+        com.cyclone.mobile.ui.overlay.water.GlassSource.connect(
+            busy = {
+                DeviceState.controller == DeviceState.Controller.AGENT ||
+                    com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live == true
+            },
+        ) { callback ->
+            val id = foregroundTaskWindowId() ?: return@connect false
+            val window = windowsOnAllDisplays.get(0).orEmpty().firstOrNull { it.id == id } ?: return@connect false
+            if (window.root?.packageName?.toString() == packageName) return@connect false
+            val rect = android.graphics.Rect().also { window.getBoundsInScreen(it) }
+            com.cyclone.mobile.ui.overlay.water.GlassSource.pendingOrigin =
+                androidx.compose.ui.unit.IntOffset(rect.left, rect.top)
+            takeScreenshotOfWindow(id, screenshotExecutor, callback)
+            true
+        }
+    }
+
     override fun onDestroy() {
+        runCatching { com.cyclone.mobile.ui.overlay.water.GlassSource.disconnect() }
         com.cyclone.mobile.runtime.background.WorkspaceRuntime.invalidateAll()
         CycloneProcessDiagnostics.markStage(this, "primary.accessibility.onDestroy")
         runCatching { guidedOverlay?.dismiss() }
