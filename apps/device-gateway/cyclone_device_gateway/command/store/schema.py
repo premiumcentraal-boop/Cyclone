@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from .database import Database
 from .migrations import Migration, MigrationError
+from ..notebook_schema import NOTEBOOK_SCHEMA
 
 NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
 #: kind -> (table, id column): the source tables whose every change reaches the ledger through the outbox.
@@ -99,4 +100,5 @@ MIGRATIONS: tuple[Migration, ...] = (
         "CREATE TABLE IF NOT EXISTS account_service_workspace ( service TEXT PRIMARY KEY, table_id TEXT NOT NULL, title_prop TEXT NOT NULL, status_prop TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS account_service_workspace_row ( service TEXT NOT NULL, account_id TEXT NOT NULL, row_id TEXT NOT NULL, PRIMARY KEY(service,account_id))",
     )),
+    Migration(6, "page-bound native notebook participants and receipts", NOTEBOOK_SCHEMA),
 )

@@ -39,6 +39,7 @@ import "./styles/taskQueue.css";
 import "./styles/workspaceResults.css";
 import "./styles/v6-integrations.css";
 import "./styles/glass-world.css";
+import "./styles/notebook.css";
 import { GlassApp } from "./app.js";
 import { establishSession, forgetSession } from "./core/session.js";
 import type { SocketLike } from "./services/aiStream.js";

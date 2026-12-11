@@ -59,6 +59,9 @@ def create_command_router(runtime: Any, token: str) -> APIRouter:
             raise HTTPException(status_code=422, detail={"code": "INVALID_REQUEST", "message": "Send a JSON object."})
         return body
 
+    from .notebook_routes import notebook_router
+    router.include_router(notebook_router(cc, auth))
+
     @router.get("/v1/cc/overview", dependencies=[Depends(auth)])
     def overview():
         return call(lambda: cc().overview())

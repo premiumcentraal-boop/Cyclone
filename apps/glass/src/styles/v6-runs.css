@@ -1,3 +1,4 @@
+@import "./project-desk.css";
 /* V6 Runs: hierarchy comes from section position and plain dividers, not a second glass layer. */
 .workbench-app .v6-runs .v6-runs-toolbar {
   align-items: flex-start;
