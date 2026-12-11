@@ -1,3 +1,4 @@
+# The Android 506 hotfix preserves the existing desktop companion coordinates.
 # Cyclone V5 Alpha 6.1 Glass Android incident hotfix; physical acceptance pending.
 schema = 1
 product_version = "5.0.0-alpha.6.1"
