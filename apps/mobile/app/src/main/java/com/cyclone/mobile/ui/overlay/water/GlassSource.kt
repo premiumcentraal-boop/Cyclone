@@ -47,7 +47,51 @@ import java.util.concurrent.atomic.AtomicInteger
 object GlassSource {
     /** [image] covers the app window at [origin] on screen, [scale] screen pixels per image pixel. */
     class Frame internal constructor(val image: ImageBitmap, val origin: IntOffset, val windowSize: IntSize,
-                                     val scale: Float, val revision: Long, val takenAt: Long)
+                                     val scale: Float, val revision: Long, val takenAt: Long,
+                                     internal val brightness: Brightness? = null) {
+        /** Mean brightness (0..1) of the app under a screen rectangle, or null outside the picture. */
+        fun brightnessUnder(left: Float, top: Float, width: Float, height: Float): Float? =
+            brightness?.mean((left - origin.x) / windowSize.width, (top - origin.y) / windowSize.height,
+                width / windowSize.width, height / windowSize.height)
+    }
+
+    /** A coarse grid of mean brightness over the picture, so the glass film can follow the app below. Numbers only. */
+    internal class Brightness(private val columns: Int, private val rows: Int, private val cells: FloatArray) {
+        fun mean(x: Float, y: Float, w: Float, h: Float): Float? {
+            val c0 = (x * columns).toInt().coerceIn(0, columns - 1); val c1 = ((x + w) * columns).toInt().coerceIn(c0, columns - 1)
+            val r0 = (y * rows).toInt().coerceIn(0, rows - 1); val r1 = ((y + h) * rows).toInt().coerceIn(r0, rows - 1)
+            if (x + w <= 0f || y + h <= 0f || x >= 1f || y >= 1f) return null
+            var sum = 0f; var n = 0
+            for (r in r0..r1) for (c in c0..c1) { sum += cells[r * columns + c]; n++ }
+            return if (n == 0) null else sum / n
+        }
+
+        companion object {
+            const val COLUMNS = 12
+            const val ROWS = 24
+            /** [argb] is a picture [width] x [height]; each cell averages a sparse sample of its pixels. */
+            fun of(argb: IntArray, width: Int, height: Int): Brightness {
+                val cells = FloatArray(COLUMNS * ROWS)
+                for (r in 0 until ROWS) for (c in 0 until COLUMNS) {
+                    val x0 = c * width / COLUMNS; val x1 = ((c + 1) * width / COLUMNS).coerceAtLeast(x0 + 1)
+                    val y0 = r * height / ROWS; val y1 = ((r + 1) * height / ROWS).coerceAtLeast(y0 + 1)
+                    var sum = 0f; var n = 0
+                    var y = y0
+                    while (y < y1 && y < height) {
+                        var x = x0
+                        while (x < x1 && x < width) {
+                            val p = argb[y * width + x]
+                            sum += (.2126f * ((p shr 16) and 255) + .7152f * ((p shr 8) and 255) + .0722f * (p and 255)) / 255f
+                            n++; x += 2
+                        }
+                        y += 2
+                    }
+                    cells[r * COLUMNS + c] = if (n == 0) 0f else sum / n
+                }
+                return Brightness(COLUMNS, ROWS, cells)
+            }
+        }
+    }
 
     /** Each image pixel covers this many screen pixels: the shader blurs anyway, so a third is plenty. */
     const val DOWNSCALE = 3
@@ -137,8 +181,11 @@ object GlassSource {
     private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int) {
         revision += 1
         lastCaptureAt = SystemClock.uptimeMillis()
+        val pixels = IntArray(small.width * small.height)
+        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        val brightness = Brightness.of(pixels, small.width, small.height)
         _frame.value = Frame(small.asImageBitmap(), IntOffset(left, top), IntSize(width, height),
-            width.toFloat() / small.width, revision, SystemClock.uptimeMillis())
+            width.toFloat() / small.width, revision, SystemClock.uptimeMillis(), brightness)
         _secure.value = false
         _moving.value = false
     }
@@ -203,10 +250,16 @@ object GlassSource {
 /** Draws [GlassSource]'s picture so the part under a panel lines up with the app on screen. */
 internal class ScreenBackdrop(private val frame: GlassSource.Frame) : Backdrop {
     override val isCoordinatesDependent: Boolean = true
+    @Volatile private var drawnAt: Offset? = null
+    @Volatile private var drawnSize = androidx.compose.ui.geometry.Size.Zero
+
+    /** Mean brightness of the app under the glass where it was last drawn, or null before the first draw. */
+    fun brightnessUnder(): Float? = drawnAt?.let { frame.brightnessUnder(it.x, it.y, drawnSize.width, drawnSize.height) }
 
     override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?,
                                         layerBlock: (GraphicsLayerScope.() -> Unit)?) {
         val at = coordinates?.takeIf { it.isAttached }?.positionOnScreen() ?: Offset.Zero
+        drawnAt = at; drawnSize = size
         translate(frame.origin.x - at.x, frame.origin.y - at.y) {
             scale(frame.scale, frame.scale, pivot = Offset.Zero) {
                 drawImage(frame.image, filterQuality = FilterQuality.Low)
