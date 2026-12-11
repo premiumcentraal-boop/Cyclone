@@ -1,13 +1,13 @@
-# The Android 509 update preserves the existing desktop companion coordinates.
-# Cyclone V5 Alpha 10 (Classic overlay, faster) Android update; physical acceptance pending.
+# The Android 510 update preserves the existing desktop companion coordinates.
+# Cyclone V5 Alpha 11 (Quality presets) Android update; physical acceptance pending.
 schema = 1
-product_version = "5.0.0-alpha.10"
+product_version = "5.0.0-alpha.11"
 channel = "development"
-android_version_code = 509
+android_version_code = 510
 python_version = "5.0.0-alpha.3"
 
 [components]
-mobile = "5.0.0-alpha.10"
+mobile = "5.0.0-alpha.11"
 # Cyclone for Windows ships as Cyclone-PC-<product_version>.zip (runtime + Glass + the cyclone command), versioned with
 # the gateway. The retired Cyclone One desktop window was removed in alpha 156; its last version was 1.6.0-alpha.43.
 # Android-only update: keep the previously released Glass, gateway and MCP versions.
@@ -16,11 +16,11 @@ device_gateway = "5.0.0-alpha.3"
 mcp = "5.0.0-alpha.3"
 
 [release]
-previous_mobile_version = "5.0.0-alpha.9"
+previous_mobile_version = "5.0.0-alpha.10"
 publication_authorized = false
 physical_pixel8 = "UNVERIFIED"
 physical_pixel8_ui_acceptance = "UNVERIFIED"
 android_signing = "ROTATED_UPDATE_COMPATIBLE_KEY_REQUIRED"
 windows_signing = "CI_UNSIGNED"
 windows_installer = "CI_UNSIGNED"
-candidate_generation = "cyclone-v5-alpha10-android-classic-overlay-candidate"
+candidate_generation = "cyclone-v5-alpha11-android-quality-presets-candidate"
