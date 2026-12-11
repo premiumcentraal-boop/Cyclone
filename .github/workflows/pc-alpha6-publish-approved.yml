@@ -1,0 +1,172 @@
+name: Publish the explicitly approved unsigned Windows companion prerelease
+on:
+  push:
+    branches: ['release/pc-v5.0.0-alpha.6-publish-approved']
+    paths: ['.github/workflows/pc-alpha6-publish-approved.yml']
+permissions: {}
+concurrency:
+  group: cyclone-pc-v5.0.0-alpha.6-publish-approved
+  cancel-in-progress: false
+jobs:
+  publish-verified-pc:
+    name: Publish only the existing Windows Alpha 6 prerelease
+    if: github.event_name == 'push' && github.repository_id == '1331864383' && github.actor_id == '243407546' && github.triggering_actor == 'premiumcentraal-boop' && github.ref == 'refs/heads/release/pc-v5.0.0-alpha.6-publish-approved' && github.event.before == 'b455a7f9ece76ec03018067972ddebf7653d9f7b' && github.event.forced == false && github.event.created == false && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Verify five existing assets, publish the exact draft, and independently read it back
+        shell: bash
+        env:
+          GH_HOST: github.com
+          GH_PROMPT_DISABLED: '1'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, time
+          from pathlib import Path
+          
+          REPO="premiumcentraal-boop/Cyclone"; REPO_ID=1331864383; OWNER_ID="243407546"
+          HEAD="b455a7f9ece76ec03018067972ddebf7653d9f7b"; TREE="df88beb0122ba10b691926d39f55de54a1ae83cd"
+          PC_BRANCH="release/pc-v5.0.0-alpha.6"; BRANCH=PC_BRANCH+"-publish-approved"
+          FILE="pc-alpha6-publish-approved.yml"; WORKFLOW=".github/workflows/"+FILE
+          RID=477567865; TAG="pc-v5.0.0-alpha.6"; RR=f"releases/{RID}"; TAGREF="refs/tags/"+TAG
+          API="repos/"+REPO; URL="https://github.com/"+REPO+"/releases/tag/"+TAG
+          TITLE="Cyclone Windows companion 5.0.0-alpha.6 (unsigned developer prerelease)"
+          NOTES_SHA="2ae812796f0a7863d8030393352569df8d5e0177148930d4bb7a8eb71467f7a1"
+          Z="Cyclone-PC-5.0.0-alpha.6.zip"; E="Cyclone-Setup-5.0.0-alpha.6.exe"; R="PC-SOURCE-RECEIPT.json"
+          LOCK={Z:(863255042,79626769,"6e70ee64f553ae660d5f13354c871323b358417299a258598406785d18280567"),
+                Z+".sha256":(863255276,94,"5c4ef67cd79f2ed9871e8cbd04114ce14214921b0041ed7b759d710270d4aba1"),
+                E:(863255394,79659791,"c3d90a4f485337f6e426bfff8b225faab6162e30c53d4d4570d1df4193a26937"),
+                E+".sha256":(863255647,97,"9141b40eeaeabe2ccc52abaaa5656ce09edef9aaeb7c63c825ec3afb07d8849e"),
+                R:(863255781,3628,"cb06c5d5d97bedd0fa22c970e0527698681a00094c8dc67e33bed90f55247e7f")}
+          PATCH={"draft":False,"prerelease":True,"make_latest":"false"}
+          
+          def need(v,msg):
+              if not v:raise RuntimeError(msg)
+          def validsha(v):return isinstance(v,str) and re.fullmatch(r"[0-9a-f]{40}",v)
+          def digest_stream(stream,size):
+              h=hashlib.sha256();n=0
+              while True:
+                  b=stream.read(min(1024*1024,size+1-n))
+                  if not b:break
+                  n+=len(b);need(n<=size,"Oversized release asset");h.update(b)
+              need(n==size,"Truncated release asset");return h.hexdigest()
+          
+          class GitHub:
+              @staticmethod
+              def _args(method,route,accept="application/vnd.github+json"):
+                  return ["gh","api","--method",method,"-H","X-GitHub-Api-Version: 2022-11-28","-H","Cache-Control: no-cache","-H","Accept: "+accept,API+("/"+route if route else "")]
+              def get(self,route):return json.loads(subprocess.check_output(self._args("GET",route)))
+              def asset_hash(self,name):
+                  aid,size,_=LOCK[name]
+                  with subprocess.Popen(self._args("GET","releases/assets/"+str(aid),"application/octet-stream"),stdout=subprocess.PIPE) as p:
+                      try:d=digest_stream(p.stdout,size)
+                      finally:p.stdout.close()
+                      need(p.wait()==0,"GitHub release asset download failed: "+name);return d
+              def publish_this_id_once(self):
+                  # One closed write. No generic mutation API, asset writes, explicit tag/ref writes, or creates.
+                  result=subprocess.run(self._args("PATCH",RR)+["-H","Content-Type: application/json","--input","-"],
+                                        input=json.dumps(PATCH).encode(),stdout=subprocess.PIPE,check=True)
+                  return json.loads(result.stdout)
+              def public_release(self):
+                  # No credentials. By-tag readback from the public canonical API; never follow untrusted URLs.
+                  url="https://api.github.com/"+API+"/releases/tags/"+TAG
+                  return json.loads(subprocess.check_output(["curl","-q","--proto","=https","--fail","--silent","--show-error","--max-time","20","-A","Cyclone-PC-public-readback","-H","Accept: application/vnd.github+json","-H","Cache-Control: no-cache",url]))
+          
+          def context(api,env,event):
+              sha=env.get("GITHUB_SHA");ref="refs/heads/"+BRANCH
+              need(validsha(sha) and env.get("GITHUB_REF")==ref and env.get("GITHUB_REPOSITORY")==REPO and env.get("GITHUB_REPOSITORY_ID")==str(REPO_ID)
+                   and env.get("GITHUB_EVENT_NAME")=="push" and env.get("GITHUB_ACTOR_ID")==OWNER_ID and env.get("GITHUB_TRIGGERING_ACTOR")=="premiumcentraal-boop"
+                   and env.get("GITHUB_WORKFLOW_REF")==REPO+"/"+WORKFLOW+"@"+ref,"Wrong owner, repository, workflow or control ref")
+              need(event.get("ref")==ref and event.get("before")==HEAD and event.get("after")==sha and all(event.get(k) is False for k in ("forced","created","deleted")),"Require exactly one ordinary fast-forward push from compiled source")
+              repo=api.get("");need(repo["id"]==REPO_ID and repo["full_name"]==REPO and repo["private"] is False,"Wrong or nonpublic repository")
+              source=api.get("git/commits/"+HEAD);ctrl=api.get("git/commits/"+sha)
+              need(source["sha"]==HEAD and source["tree"]["sha"]==TREE and ctrl["sha"]==sha and [p["sha"] for p in ctrl["parents"]]==[HEAD],"Wrong source or control ancestry")
+              def children(tree):
+                  o=api.get("git/trees/"+tree);need(o.get("sha")==tree and o.get("truncated") is False,"Incomplete source tree")
+                  rows=o["tree"];d={v["path"]:(v["mode"],v["type"],v["sha"]) for v in rows};need(len(rows)==len(d),"Ambiguous tree");return d
+              a,b=TREE,ctrl["tree"]["sha"]
+              for part in (".github","workflows"):
+                  x,y=children(a),children(b);u,v=x.pop(part),y.pop(part)
+                  need(u[:2]==v[:2]==("040000","tree") and x==y,"Unrelated change in control commit");a,b=u[2],v[2]
+              x,y=children(a),children(b);v=y.pop(FILE)
+              need(FILE not in x and v[:2]==("100644","blob") and validsha(v[2]) and x==y,"Control commit must only add this publisher")
+              heads(api,sha);return sha
+          def heads(api,sha):
+              for branch,pin in ((PC_BRANCH,HEAD),(BRANCH,sha)):
+                  r=api.get("git/ref/heads/"+branch)
+                  need(r["ref"]=="refs/heads/"+branch and r["object"]["type"]=="commit" and r["object"]["sha"]==pin,"Moved branch: "+branch)
+          def tag(api,published):
+              rows=api.get("git/matching-refs/tags/"+TAG);need(isinstance(rows,list),"Invalid tag list")
+              exact=[r for r in rows if r.get("ref")==TAGREF]
+              if not published:
+                  need(not exact,"A PC tag already exists alongside the draft; stop for owner review");return
+              need(len(exact)==1,"Published PC tag missing or ambiguous");ob=exact[0]["object"];seen=set()
+              for _ in range(4):
+                  sha=ob.get("sha");need(validsha(sha) and sha not in seen,"Invalid or cyclic tag object");seen.add(sha)
+                  if ob.get("type")=="commit":
+                      need(sha==HEAD,"Published PC tag points to a different commit");return
+                  need(ob.get("type")=="tag","Unexpected tag type")
+                  t=api.get("git/tags/"+sha);need(t.get("sha")==sha,"Substituted tag object");ob=t["object"]
+              raise RuntimeError("Excessive tag indirection")
+          def author(a):return a.get("login")=="github-actions[bot]" and a.get("id")==41898282
+          def assets(rows,public):
+              need(isinstance(rows,list) and len(rows)==5 and {a["name"] for a in rows}==set(LOCK),"Missing, duplicate, or foreign release assets")
+              for a in rows:
+                  n=a["name"];aid,size,digest=LOCK[n]
+                  need(a.get("id")==aid and a.get("size")==size and a.get("state")=="uploaded" and a.get("digest")=="sha256:"+digest
+                       and author(a.get("uploader",{})) and a.get("label") in (None,""),"Changed release asset: "+n)
+                  if public:
+                      need(a.get("browser_download_url")=="https://github.com/"+REPO+"/releases/download/"+TAG+"/"+n,"Wrong public asset URL: "+n)
+          def release(r,public=None):
+              need(r.get("id")==RID and r.get("tag_name")==TAG and r.get("target_commitish")==HEAD and r.get("name")==TITLE
+                   and r.get("prerelease") is True and type(r.get("draft")) is bool and author(r.get("author",{}))
+                   and isinstance(r.get("body"),str) and hashlib.sha256(r["body"].encode()).hexdigest()==NOTES_SHA,"Wrong release ID, notes, target, owner, tag or status")
+              ispub=not r["draft"]
+              if public is not None:need(public==ispub,"Release visibility does not match required state")
+              if ispub:need(bool(r.get("published_at")) and r.get("html_url")==URL,"Canonical publication metadata missing")
+              else:need(r.get("published_at") is None,"Unexpected draft publication date")
+              assets(r["assets"],ispub);return ispub
+          def metadata(api,public=None):
+              r=api.get(RR);state=release(r,public);assets(api.get(RR+"/assets?per_page=100"),state);return state
+          def verified_bytes(api):
+              for n,(_id,_size,d) in LOCK.items():need(api.asset_hash(n)==d,"Raw release asset hash mismatch: "+n)
+          def prove_published(api,sha):
+              # GET-only for propagation or transport ambiguity. Absolutely no PATCH in this loop.
+              diagnostic="No public readback"
+              for wait in (0,1,2,4,8,16):
+                  if wait:time.sleep(wait)
+                  try:
+                      heads(api,sha);metadata(api,True);tag(api,True);release(api.get("releases/tags/"+TAG),True)
+                      release(api.public_release(),True)
+                      latest=api.get("releases/latest");need(type(latest.get("id")) is int and latest["id"]!=RID,"PC prerelease unexpectedly latest")
+                      break
+                  except (OSError,RuntimeError,KeyError,ValueError,subprocess.SubprocessError) as exc:diagnostic=type(exc).__name__+": "+str(exc)
+              else:raise RuntimeError("Publication not confirmed. Check ID, tag and restrictions; no further write in this run. Last read: "+diagnostic)
+              verified_bytes(api);metadata(api,True);tag(api,True)
+          def run(api,env,event):
+              sha=context(api,env,event);was_public=metadata(api)
+              if was_public:
+                  prove_published(api,sha);return "Already publicly published; zero writes."
+              tag(api,False);verified_bytes(api)
+              # Recheck immediately before the sole visibility transition. Do not edit from another client during this step.
+              heads(api,sha);now_public=metadata(api)
+              if now_public:
+                  prove_published(api,sha);return "Another client published this exact release; zero writes."
+              tag(api,False)
+              note="PATCH acknowledged."
+              try:
+                  r=api.publish_this_id_once();release(r,True)
+              except (OSError,RuntimeError,KeyError,ValueError,subprocess.SubprocessError):
+                  note="PATCH response uncertain; actual public state reconciled by reads only."
+              prove_published(api,sha);return note
+          if __name__=="__main__":
+              env=os.environ;event=json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+              result=run(GitHub(),env,event)
+              out=f"{result} PUBLIC PC prerelease {RID}: {URL}; target {HEAD}; 5 ID/size/metadata/raw-byte locks, exact tag, not latest. Unsigned developer build."
+              print(out)
+              with open(env["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:f.write(out+"\n")
+          PY
