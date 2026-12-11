@@ -51,19 +51,35 @@ object GlassSource {
                                      internal val brightness: Brightness? = null) {
         /** Mean brightness (0..1) of the app under a screen rectangle, or null outside the picture. */
         fun brightnessUnder(left: Float, top: Float, width: Float, height: Float): Float? =
-            brightness?.mean((left - origin.x) / windowSize.width, (top - origin.y) / windowSize.height,
+            toneUnder(left, top, width, height)?.luma
+
+        /** Mean brightness and colour of the app under a screen rectangle, or null outside the picture. */
+        fun toneUnder(left: Float, top: Float, width: Float, height: Float): Tone? =
+            brightness?.tone((left - origin.x) / windowSize.width, (top - origin.y) / windowSize.height,
                 width / windowSize.width, height / windowSize.height)
     }
 
-    /** A coarse grid of mean brightness over the picture, so the glass film can follow the app below. Numbers only. */
-    internal class Brightness(private val columns: Int, private val rows: Int, private val cells: FloatArray) {
-        fun mean(x: Float, y: Float, w: Float, h: Float): Float? {
+    /** Mean brightness and colour (sRGB 0..1) of a region. Numbers only; never the picture itself. */
+    data class Tone(val luma: Float, val red: Float, val green: Float, val blue: Float) {
+        /** How colourful the region is: 0 for white, grey or black. */
+        val chroma: Float get() = maxOf(red, green, blue) - minOf(red, green, blue)
+    }
+
+    /** A coarse grid of mean brightness and colour over the picture, so the glass can follow the app below. */
+    internal class Brightness(private val columns: Int, private val rows: Int, private val cells: FloatArray,
+                              private val colours: FloatArray = FloatArray(cells.size * 3)) {
+        fun mean(x: Float, y: Float, w: Float, h: Float): Float? = tone(x, y, w, h)?.luma
+
+        fun tone(x: Float, y: Float, w: Float, h: Float): Tone? {
+            if (x + w <= 0f || y + h <= 0f || x >= 1f || y >= 1f) return null
             val c0 = (x * columns).toInt().coerceIn(0, columns - 1); val c1 = ((x + w) * columns).toInt().coerceIn(c0, columns - 1)
             val r0 = (y * rows).toInt().coerceIn(0, rows - 1); val r1 = ((y + h) * rows).toInt().coerceIn(r0, rows - 1)
-            if (x + w <= 0f || y + h <= 0f || x >= 1f || y >= 1f) return null
-            var sum = 0f; var n = 0
-            for (r in r0..r1) for (c in c0..c1) { sum += cells[r * columns + c]; n++ }
-            return if (n == 0) null else sum / n
+            var sum = 0f; var red = 0f; var green = 0f; var blue = 0f; var n = 0
+            for (r in r0..r1) for (c in c0..c1) {
+                val i = r * columns + c
+                sum += cells[i]; red += colours[i * 3]; green += colours[i * 3 + 1]; blue += colours[i * 3 + 2]; n++
+            }
+            return if (n == 0) null else Tone(sum / n, red / n, green / n, blue / n)
         }
 
         companion object {
@@ -71,24 +87,27 @@ object GlassSource {
             const val ROWS = 24
             /** [argb] is a picture [width] x [height]; each cell averages a sparse sample of its pixels. */
             fun of(argb: IntArray, width: Int, height: Int): Brightness {
-                val cells = FloatArray(COLUMNS * ROWS)
+                val cells = FloatArray(COLUMNS * ROWS); val colours = FloatArray(COLUMNS * ROWS * 3)
                 for (r in 0 until ROWS) for (c in 0 until COLUMNS) {
                     val x0 = c * width / COLUMNS; val x1 = ((c + 1) * width / COLUMNS).coerceAtLeast(x0 + 1)
                     val y0 = r * height / ROWS; val y1 = ((r + 1) * height / ROWS).coerceAtLeast(y0 + 1)
-                    var sum = 0f; var n = 0
+                    var sum = 0f; var red = 0f; var green = 0f; var blue = 0f; var n = 0
                     var y = y0
                     while (y < y1 && y < height) {
                         var x = x0
                         while (x < x1 && x < width) {
                             val p = argb[y * width + x]
-                            sum += (.2126f * ((p shr 16) and 255) + .7152f * ((p shr 8) and 255) + .0722f * (p and 255)) / 255f
+                            val pr = ((p shr 16) and 255) / 255f; val pg = ((p shr 8) and 255) / 255f; val pb = (p and 255) / 255f
+                            sum += .2126f * pr + .7152f * pg + .0722f * pb
+                            red += pr; green += pg; blue += pb
                             n++; x += 2
                         }
                         y += 2
                     }
-                    cells[r * COLUMNS + c] = if (n == 0) 0f else sum / n
+                    val i = r * COLUMNS + c
+                    if (n > 0) { cells[i] = sum / n; colours[i * 3] = red / n; colours[i * 3 + 1] = green / n; colours[i * 3 + 2] = blue / n }
                 }
-                return Brightness(COLUMNS, ROWS, cells)
+                return Brightness(COLUMNS, ROWS, cells, colours)
             }
         }
     }
@@ -254,7 +273,10 @@ internal class ScreenBackdrop(private val frame: GlassSource.Frame) : Backdrop {
     @Volatile private var drawnSize = androidx.compose.ui.geometry.Size.Zero
 
     /** Mean brightness of the app under the glass where it was last drawn, or null before the first draw. */
-    fun brightnessUnder(): Float? = drawnAt?.let { frame.brightnessUnder(it.x, it.y, drawnSize.width, drawnSize.height) }
+    fun brightnessUnder(): Float? = toneUnder()?.luma
+
+    /** Mean brightness and colour of the app under the glass where it was last drawn, or null before the first draw. */
+    fun toneUnder(): GlassSource.Tone? = drawnAt?.let { frame.toneUnder(it.x, it.y, drawnSize.width, drawnSize.height) }
 
     override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?,
                                         layerBlock: (GraphicsLayerScope.() -> Unit)?) {

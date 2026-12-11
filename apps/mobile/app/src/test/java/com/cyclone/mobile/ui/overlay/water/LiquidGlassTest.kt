@@ -47,4 +47,52 @@ class LiquidGlassTest {
         assertEquals(.5f, grid.mean(0f, 0f, .999f, .999f)!!, .05f)
         assertNull(grid.mean(1.2f, 0f, .2f, .2f))
     }
+
+    private fun contrastOfWhiteOn(film: Float, tint: androidx.compose.ui.graphics.Color, page: Float): Double {
+        val a = (film * 1.12f).coerceAtMost(1f)
+        fun lin(c: Float) = Math.pow(c.toDouble(), 2.2)
+        val r = page * (1 - a) + tint.red * a; val g = page * (1 - a) + tint.green * a; val b = page * (1 - a) + tint.blue * a
+        val l = .2126 * lin(r) + .7152 * lin(g) + .0722 * lin(b)
+        return 1.05 / (l + .05)
+    }
+
+    @Test fun adaptiveLookIsClearerOverDarkAppsThanTheFirstLook() {
+        val dark = LiquidLook.of(GlassSource.Tone(.08f, .08f, .08f, .08f))
+        assertTrue(dark.film < LiquidLook.first(.08f).film)
+        assertEquals(LiquidLook.GRAPHITE, dark.tint)
+    }
+
+    @Test fun adaptiveLookKeepsWhiteTypeReadableOverAWhitePage() {
+        val white = LiquidLook.of(GlassSource.Tone(1f, 1f, 1f, 1f))
+        assertEquals(LiquidLook.GRAPHITE, white.tint)
+        val c = contrastOfWhiteOn(white.film, white.tint, 1f)
+        assertTrue("contrast $c", c >= 4.5)
+    }
+
+    @Test fun adaptiveLookTakesTheBackgroundColourAndBoostsIt() {
+        val blue = LiquidLook.of(GlassSource.Tone(.55f, .35f, .55f, .95f))
+        assertTrue(blue.tint.blue > blue.tint.red && blue.tint.blue > blue.tint.green)
+        assertTrue(blue.saturation > LiquidLook.SATURATION + .3f)
+        assertTrue(blue.lift > 0f)
+        // White type still reads on a bright blue page under the tinted film.
+        assertTrue(contrastOfWhiteOn(blue.film, blue.tint, .8f) >= 3.0)
+    }
+
+    @Test fun noMeasureGivesTheMiddleLook() {
+        assertEquals(LiquidLook.UNKNOWN, LiquidLook.of(null).film, 0f)
+        assertEquals(LiquidLook.GRAPHITE, LiquidLook.of(null).tint)
+    }
+
+    @Test fun firstLookIsKept() {
+        val f = LiquidLook.first(1f)
+        assertEquals(LiquidFilm.DENSE, f.film, 0f); assertEquals(LiquidLook.SATURATION, f.saturation, 0f); assertEquals(0f, f.lift, 0f)
+    }
+
+    @Test fun toneAveragesColour() {
+        val w = 120; val h = 240
+        val px = IntArray(w * h) { 0xff3366ff.toInt() }
+        val t = GlassSource.Brightness.of(px, w, h).tone(.2f, .2f, .3f, .3f)!!
+        assertEquals(0x33 / 255f, t.red, 1e-3f); assertEquals(0x66 / 255f, t.green, 1e-3f); assertEquals(1f, t.blue, 1e-3f)
+        assertEquals(1f - 0x33 / 255f, t.chroma, 1e-3f)
+    }
 }

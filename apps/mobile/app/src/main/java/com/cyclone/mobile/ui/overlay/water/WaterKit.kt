@@ -54,7 +54,7 @@ internal object WaterLook{
     fun observe(initial:WaterChoice)=memory.observe(initial)
     fun set(c:Context,v:WaterChoice)=memory.set(v){prefs(c).edit().putString(KEY,it).apply()}
 }
-internal data class WaterCut(val band:Float=40f,val depth:Float=16.2f,val trim:Float=36f,val finish:Boolean=true, val power:Float=3.45f,val pearl:Boolean=true,val inlaid:Boolean=true,val program:String=WATER_CELL,val dockRevision:Float=2f,val probeLayer:Float=0f,val prefilterDp:Float=2.5f,val edgeProbe:Float=0f,val liquid:Boolean=true)
+internal data class WaterCut(val band:Float=40f,val depth:Float=16.2f,val trim:Float=36f,val finish:Boolean=true, val power:Float=3.45f,val pearl:Boolean=true,val inlaid:Boolean=true,val program:String=WATER_CELL,val dockRevision:Float=2f,val probeLayer:Float=0f,val prefilterDp:Float=2.5f,val edgeProbe:Float=0f,val liquid:Boolean=true,val liquidAdapt:Boolean=true)
 internal data class WaterDecor(val backdrop:Backdrop,val lightInkSurface:Boolean)
 internal val LocalWaterDecor=staticCompositionLocalOf<WaterDecor?>{null}
 internal val LocalWaterPreview=staticCompositionLocalOf<WaterChoice?>{null}
@@ -181,7 +181,7 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
     if(opaque)return modifier.clip(shape).background(Color(0xff171c24),shape).border(.9.dp,Color(0xff8193a6),shape)
     // Ask, the working capsule and the dock: Apple-style Liquid Glass over the picture behind (LiquidGlass.kt).
     if(decor!=null&&dockPop&&!compact&&cut.liquid&&(hw||preview))
-        return modifier.liquidGlass(decor.backdrop,rad,liquidFilm(decor)).clip(shape)
+        return modifier.liquidGlass(decor.backdrop,rad,liquidLook(decor,cut.liquidAdapt)).clip(shape)
     if(shader==null||decor==null||failed||compact){
         // No texture or simulated cross-window refraction. Explicit graphite/luminous fallback controls have single filled ink.
         // Over other apps there is no owned source: the glass is Android's own cross-window blur behind the panel
