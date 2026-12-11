@@ -222,6 +222,8 @@ object OverlayChromeRuntime {
         synchronized(lock) { controller?.render(machine.snapshot()) }
     }
 
+    internal fun whenTypedAskShown(onShown:()->Unit){ synchronized(lock){controller?.whenTypedAskShown(onShown)} }
+
     fun attach(service: CycloneAccessibilityService) {
         synchronized(lock) {
             if (controller != null && this.service === service) {

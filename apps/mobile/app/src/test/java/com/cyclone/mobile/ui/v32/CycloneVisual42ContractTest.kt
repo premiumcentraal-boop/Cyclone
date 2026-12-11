@@ -115,7 +115,7 @@ class CycloneVisual42ContractTest {
         assertTrue(settings.contains("Settings426Row(\"Phone control\""))
         assertTrue(settings.contains("Settings426Row(\"Profile engine\""))
         assertTrue(settings.contains("Settings426Row(\"PC Gateway\""))
-        assertTrue(settings.contains("CycloneModelPill"))
+        assertTrue(settings.contains("CycloneModelIntelligencePanel(modelId, effort, readableSettingsNames = true"))
     }
 
     private fun source(name: String): String {

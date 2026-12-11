@@ -90,23 +90,14 @@ internal fun CycloneMainTopBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         AskRoundChip("Settings", onSettings, size = 48.dp, shineOffset = 0.1f) {
-            Box(contentAlignment = Alignment.Center) {
-                val look = profile
-                ProfileAvatar(
-                    label = look?.label ?: "Settings",
-                    emoji = look?.emoji,
-                    color = look?.color ?: 0xFF335583,
-                    size = 40.dp,
-                    icon = CycloneIcons.Person.takeIf { look?.emoji.isNullOrBlank() },
-                )
-                Box(
-                    Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape)
-                        .background(AskGlass.PaintedChrome).border(.6.dp, AskGlass.Hairline, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(CycloneIcons.Settings, null, Modifier.size(10.dp), tint = AskGlass.Ink)
-                }
-            }
+            val look = profile
+            ProfileAvatar(
+                label = look?.label ?: "Settings",
+                emoji = look?.emoji,
+                color = look?.color ?: 0xFF335583,
+                size = 40.dp,
+                icon = CycloneIcons.Person.takeIf { look?.emoji.isNullOrBlank() },
+            )
         }
         Row(
             Modifier.weight(1f).heightIn(min = 46.dp)
@@ -121,17 +112,8 @@ internal fun CycloneMainTopBar(
             Icon(CycloneIcons.Search, null, Modifier.size(19.dp), tint = AskGlass.Ink)
             Text("Search", color = AskGlass.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(
-            Modifier.heightIn(min = 46.dp).widthIn(max = 166.dp)
-                .askGlass(23.dp, GlassTier.CHROME, 0.15f, ContinuousCapsule)
-                .clip(ContinuousCapsule)
-                .clickable(role = Role.Button, onClickLabel = "Open Cyclone Chat", onClick = onAi)
-                .padding(start = 11.dp, end = 13.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            CycloneOrbitMark(Modifier.size(18.dp))
-            Text("Cyclone Chat", color = AskGlass.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+        AskRoundChip("Open Cyclone Chat", onClick = onAi, size = 48.dp, shineOffset = 0.15f) {
+            CycloneOrbitMark(Modifier.size(24.dp))
         }
     }
 }

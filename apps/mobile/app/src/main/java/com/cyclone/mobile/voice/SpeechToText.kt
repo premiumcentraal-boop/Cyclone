@@ -48,15 +48,15 @@ class OnDeviceStt(private val context: Context) {
      * goes first (offline, private); if it cannot serve this language or its model is missing, the phone's standard
      * recognizer takes over in the same turn (alpha.72).
      */
-    suspend fun listen(language: String, onLevel: (Float) -> Unit): Result = withContext<Result>(Dispatchers.Main) {
+    suspend fun listen(language: String, onSpeech:(Boolean)->Unit={}, onLevel: (Float) -> Unit): Result = withContext<Result>(Dispatchers.Main) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return@withContext Result.Failed(VoiceFailure.NOT_HEARD, "no recognizer on this phone")
         var onDeviceCode = ""
         if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            val first = attempt(SpeechRecognizer.createOnDeviceSpeechRecognizer(context), language, onLevel)
+            val first = attempt(SpeechRecognizer.createOnDeviceSpeechRecognizer(context), language, onSpeech,onLevel)
             if (!first.tryStandard) return@withContext first.result
             onDeviceCode = "on-device ${(first.result as? Result.Failed)?.codes.orEmpty()}; "
         }
-        when (val second = attempt(SpeechRecognizer.createSpeechRecognizer(context), language, onLevel).result) {
+        when (val second = attempt(SpeechRecognizer.createSpeechRecognizer(context), language, onSpeech,onLevel).result) {
             is Result.Failed -> second.copy(codes = onDeviceCode + "standard ${second.codes}")
             else -> second
         }
@@ -64,15 +64,15 @@ class OnDeviceStt(private val context: Context) {
 
     private class Attempt(val result: Result, val tryStandard: Boolean = false)
 
-    private suspend fun attempt(recognizer: SpeechRecognizer, language: String, onLevel: (Float) -> Unit): Attempt = try {
+    private suspend fun attempt(recognizer: SpeechRecognizer, language: String, onSpeech:(Boolean)->Unit,onLevel: (Float) -> Unit): Attempt = try {
         suspendCancellableCoroutine<Attempt> { continuation ->
             fun finish(attempt: Attempt) { if (continuation.isActive) continuation.resume(attempt) }
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
+                override fun onBeginningOfSpeech() {if(continuation.isActive)onSpeech(true)}
                 override fun onRmsChanged(rmsdB: Float) = onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = onLevel(0f)
+                override fun onEndOfSpeech() {onLevel(0f); if(continuation.isActive)onSpeech(false)}
                 override fun onError(error: Int) = finish(when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Attempt(Result.NothingHeard)
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> Attempt(Result.Failed(VoiceFailure.NO_MIC, "error $error"))
@@ -98,6 +98,7 @@ class OnDeviceStt(private val context: Context) {
             recognizer.startListening(intent)
         }
     } finally {
+        onSpeech(false) // End this attempt before a standard-engine fallback can begin.
         if (active === recognizer) active = null
         runCatching { recognizer.destroy() }
         onLevel(0f)

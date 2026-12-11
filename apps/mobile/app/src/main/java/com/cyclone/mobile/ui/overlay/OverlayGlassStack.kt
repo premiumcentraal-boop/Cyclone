@@ -1,6 +1,9 @@
 package com.cyclone.mobile.ui.overlay
 
+import com.cyclone.mobile.ui.overlay.water.*
+
 import com.cyclone.mobile.ui.CycloneIcons
+import com.cyclone.mobile.ui.overlay.cy.pocketCrescent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.shrinkVertically
@@ -206,13 +209,25 @@ internal fun GlassSpinner(size: Int = 14, color: Color = GlassTeal) {
 }
 
 @Composable
-private fun StatusChip(state: CycloneTaskVisualState, label: String? = null) {
+private fun StatusChip(state: CycloneTaskVisualState, label: String? = null, question:Boolean=false) {
     Row(
         Modifier.height(30.dp).background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(15.dp)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         val color = if (label != null || state == CycloneTaskVisualState.ACTION_NEEDED || state == CycloneTaskVisualState.FAILED) GlassWarm else GlassTeal
+        if(question) Canvas(Modifier.size(15.dp)) {
+            // Static speech silhouette, not a selection arrow; its label and real question carry the meaning.
+            val k=size.width/16f
+            val bubble=androidx.compose.ui.graphics.Path().apply{
+                moveTo(4*k,2*k);lineTo(12*k,2*k);quadraticBezierTo(15*k,2*k,15*k,5*k)
+                lineTo(15*k,9*k);quadraticBezierTo(15*k,12*k,12*k,12*k)
+                lineTo(8*k,12*k);lineTo(4*k,15*k);lineTo(4*k,12*k)
+                quadraticBezierTo(1*k,12*k,1*k,9*k);lineTo(1*k,5*k);quadraticBezierTo(1*k,2*k,4*k,2*k);close()
+            }
+            drawPath(bubble,color,style=Stroke(1.35f*k,cap=StrokeCap.Round))
+            drawCircle(color,1*k,Offset(6*k,7*k));drawCircle(color,1*k,Offset(10*k,7*k))
+        }
         when (state) {
             CycloneTaskVisualState.WORKING -> if (label == null) GlassSpinner() else Unit
             CycloneTaskVisualState.DONE -> Icon(CycloneIcons.Check, null, Modifier.size(16.dp), tint = color)
@@ -309,8 +324,8 @@ internal fun GlassCapsuleButton(
 }
 
 @Composable
-private fun CycloneMark(size: Int) {
-    Icon(painterResource(R.drawable.ic_cyclone_status), null, Modifier.size(size.dp), tint = GlassInk)
+private fun CycloneMark(size: Int, ink: Color = GlassInk) {
+    Icon(painterResource(R.drawable.ic_cyclone_status), null, Modifier.size(size.dp), tint = ink)
 }
 
 /** The header's left side: the apps the task has worked in, or Cyclone's mark before it has opened one. */
@@ -330,10 +345,10 @@ private fun DepthAppStack(apps: List<String>, onClick: (() -> Unit)?) {
 }
 
 @Composable
-private fun DepthLogos(apps: List<String>, onClick: (() -> Unit)?) {
+internal fun DepthLogos(apps: List<String>, onClick: (() -> Unit)?, spread:Boolean=false) {
     val shown = apps.takeLast(3)
     val front = 38.dp
-    val step = 13.dp
+    val step = if(spread)32.dp else 13.dp
     Box(
         Modifier.size(width = front + step * (shown.size - 1), height = front)
             .then(if (onClick != null) Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Show the apps", onClick = onClick) else Modifier),
@@ -341,14 +356,14 @@ private fun DepthLogos(apps: List<String>, onClick: (() -> Unit)?) {
     ) {
         shown.forEachIndexed { index, pkg ->
             val depth = shown.lastIndex - index
-            val scale = 1f - 0.12f * depth
+            val scale = 1f - (if(spread).06f else .12f) * depth
             Box(
                 Modifier.align(Alignment.CenterEnd).padding(end = step * depth)
                     .zIndex(-depth.toFloat())
                     .graphicsLayer {
                         scaleX = scale; scaleY = scale
                         // No rim and no shadow: the earlier apps simply fade back into the glass.
-                        alpha = DEPTH_ALPHA.getOrElse(depth) { DEPTH_ALPHA.last() }
+                        alpha = if(spread && depth>0) .78f else DEPTH_ALPHA.getOrElse(depth) { DEPTH_ALPHA.last() }
                     },
             ) {
                 AppLogo(pkg, front, ring = false)
@@ -365,7 +380,7 @@ internal val DEPTH_ALPHA = floatArrayOf(1f, 0.42f, 0.18f)
  * a small dot under its name. It scrolls sideways and opens scrolled to now; a tap anywhere folds it back.
  */
 @Composable
-private fun AppTrailStrip(apps: List<String>, modifier: Modifier = Modifier, onClose: () -> Unit) {
+internal fun AppTrailStrip(apps: List<String>, modifier: Modifier = Modifier, currentAccent:Color = GlassTeal, onClose: () -> Unit) {
     val context = LocalContext.current
     val newestFirst = apps.asReversed()
     Box(
@@ -403,7 +418,7 @@ private fun AppTrailStrip(apps: List<String>, modifier: Modifier = Modifier, onC
                 }
                 Text(appLabel(context, pkg), color = if (current) GlassInk else GlassMuted, fontSize = 11.5.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                Box(Modifier.size(4.dp).clip(CircleShape).background(if (current) GlassTeal else Color.Transparent))
+                Box(Modifier.size(4.dp).clip(CircleShape).background(if (current) currentAccent else Color.Transparent))
             }
         }
     }
@@ -454,25 +469,27 @@ internal fun WorkCard(task: WorkspaceTaskUi, diversion: PlanDiversion?, appsOpen
     val snapshot = remember(task) { TaskPresentationProjector.project(task) }
     // The app it is in now: the main screen's app when the task works on the screen, its own app when it works in the
     // background. The trail keeps every app it visited in the order it last visited them.
-    val onScreen by WorkingApp.foreground.collectAsState()
-    val now = if (task.displayId == null || task.displayId == 0) onScreen ?: task.packageName else task.packageName
-    val apps = remember(task.taskId, now) { TaskAppTrail.record(task.taskId, now) }
-    val labels = remember(apps) { apps.map { appLabel(context, it) }.filter { it != "Other" } }
     val state = task.taskVisualState()
-    var trailOpen by remember(task.taskId) { mutableStateOf(appsOpen) }
+    // Only separate terminal/owner detail may show its original app context. Ordinary worker has no art or fan.
+    val showDetailApps=!waterSelected() || state!=CycloneTaskVisualState.WORKING
+    val apps=if(showDetailApps){val onScreen by WorkingApp.foreground.collectAsState()
+        val now=if(task.displayId==null||task.displayId==0)onScreen?:task.packageName else task.packageName
+        remember(task.taskId,now){TaskAppTrail.record(task.taskId,now)}}else emptyList()
+    val labels=remember(apps){apps.map{appLabel(context,it)}.filter{it!="Other"}}
+    var trailOpen by remember(task.taskId,showDetailApps){mutableStateOf(appsOpen&&showDetailApps)}
     GlassCard {
         // The apps it works in, stacked with depth at the top right, say what the card is about: no title line.
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = snapshot.title },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatusChip(state, statusLabel)
             Spacer(Modifier.weight(1f))
-            AnimatedVisibility(!trailOpen, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(showDetailApps && !trailOpen, enter = fadeIn(), exit = fadeOut()) {
                 DepthAppStack(apps, onClick = if (apps.size > 1) ({ trailOpen = true }) else null)
             }
             CollapseButton(onMinimize)
         }
         // A tap on the stack fans it out into the strip of every app visited, newest at the right.
-        AnimatedVisibility(trailOpen, enter = OverlayMotion.unfold(), exit = OverlayMotion.fold()) {
+        AnimatedVisibility(showDetailApps && trailOpen, enter = OverlayMotion.unfold(), exit = OverlayMotion.fold()) {
             AppTrailStrip(apps, Modifier.padding(top = 14.dp)) { trailOpen = false }
         }
         Spacer(Modifier.height(16.dp))
@@ -665,7 +682,7 @@ internal fun WorkIsland(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(contentAlignment = Alignment.BottomEnd) {
-                RingedLogo(appPackage, working, paused, finished = finished?.let { if (warm) false else true }, thinking = thinking)
+                RingedLogo(if(waterSelected())appPackage.takeIf { finished != null }else appPackage, working, paused, finished = finished?.let { if (warm) false else true }, thinking = thinking)
                 if (finished != null) FinishedBadge(warm)
             }
             Column(
@@ -720,10 +737,13 @@ private fun RingedLogo(
     finished: Boolean? = null,
     thinking: Boolean = false,
     accent: Color = GlassTeal,
+    still: Boolean = false,
+    fused:Boolean=false,
 ) {
     // Alpha.134: the ring turns (and asks for frames) only while the task works.
-    val turn = if (working && !OverlayLite.active) rememberInfiniteTransition(label = "Island ring")
+    val turn = if(still||fused)null else if (working && !OverlayLite.active) rememberInfiniteTransition(label = "Island ring")
         .animateFloat(0f, 360f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "Ring") else null
+    val pocket=if(working&&!paused&&finished==null&&!thinking)com.cyclone.mobile.ui.overlay.cy.LocalPocketPaint.current else null
     Box(Modifier.size(42.dp).drawBehind {
         if (!working) return@drawBehind
         val angle = turn?.value ?: 0f
@@ -733,6 +753,10 @@ private fun RingedLogo(
                 startAngle = 0f, sweepAngle = 150f, useCenter = false, style = Stroke(stroke, cap = StrokeCap.Round),
                 topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke))
         }
+        pocket?.let { feed -> com.cyclone.mobile.ui.overlay.cy.PocketPose.at(feed.fraction(),feed.gain)?.let { p ->
+            // 28dp body -> 42dp existing inner ring; not one pixel leaves this control.
+            pocketCrescent(center,(14.5f+5.25f*p.travel).dp.toPx(),p.spill*.96f,p.travel,1.52.dp.toPx())
+        } }
     }, contentAlignment = Alignment.Center) {
         val cy by com.cyclone.mobile.ui.overlay.cy.CyLook.enabled.collectAsState()
         if (cy) {
@@ -748,9 +772,9 @@ private fun RingedLogo(
                         working -> com.cyclone.mobile.ui.overlay.cy.CyMood.WORK
                         else -> com.cyclone.mobile.ui.overlay.cy.CyMood.IDLE
                     },
-                    28.dp, Modifier.align(Alignment.Center), hands = false, glow = accent != GlassTeal, coolAccent = accent,
+                    28.dp, Modifier.align(Alignment.Center), hands = false, still=still, glow = accent != GlassTeal && !fused, coolAccent = accent, fused=fused,
                 )
-                // The finished badge takes this corner once the task ends; the app rides there only while it runs.
+                // Keep legacy non-worker call sites independent. Ordinary worker owners never pass an app.
                 if (appPackage != null && finished == null) AppLogo(appPackage, 17.dp, ring = false, modifier = Modifier.align(Alignment.BottomEnd)
                     .border(1.5.dp, Color(0xFF0C0D10), RoundedCornerShape(5.dp)))
             }
@@ -766,6 +790,91 @@ private fun RingedLogo(
  */
 @Composable
 internal fun WhisperCapsule(
+    appPackage: String?,
+    ending: RunPresentation.Ending?,
+    taskKey: String,
+    onPause: () -> Unit,
+    onStop: () -> Unit,
+    paused: Boolean = false,
+    notice: String? = null,
+    onOpenAsk: (() -> Unit)? = null,
+    controlScope:Any?=taskKey,
+    controlEnabled:Boolean=true,
+    controlCurrent:()->Boolean={true},
+    sideReopen:(()->Unit)?=null,
+    sideCommand:((Boolean)->Boolean)?=null,
+) {
+    if (!waterSelected() && sideReopen==null) { Alpha5WhisperCapsule(appPackage,ending,taskKey,onPause,onStop,paused,notice,onOpenAsk); return }
+    val side=sideReopen!=null
+    val palette = if(side)com.cyclone.mobile.ui.overlay.glass.GlassPalette.SMOKE else com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
+    val quiet=if(side)rememberReducedMotion()else false
+    val words = ending?.words ?: notice ?: "Paused".takeIf { paused && !side }
+    // Never supply someone else's window as a texture, even if an app environment leaks down the composition.
+    val selected=waterSelected()
+    val access=if(selected)waterAccess()else WaterAccess()
+    val route=WaterPolicy.choose(selected,ending==null&&notice==null&&controlEnabled,false,!OverlayLite.active,access.noMotion,access.extendedContrast)
+    val premium=route!=WaterRoute.ORIGINAL
+    if(!side && premium && ending==null && notice==null && onOpenAsk!=null){
+        val cy by com.cyclone.mobile.ui.overlay.cy.CyLook.enabled.collectAsState()
+        var held by remember(controlScope,paused,controlEnabled){mutableStateOf(false)}
+        fun valid()=controlEnabled&&controlCurrent()&&!OverlayGesturePassthrough.injectedRecently()
+        GlassTaskMini(null,route,LocalWaterCut.current,cy,paused,access.noMotion,controlEnabled,
+            {if(valid())onOpenAsk()},openLabel="Open Ask Cyclone"){inlay ->
+            val state=if(paused)"Paused"else "Working"
+            Box(Modifier.size(48.dp).then(intentTarget(controlScope to paused,controlEnabled,
+                if(paused)"Resume request"else "Pause request",state+". Hold, then release to stop.",{held=it},
+                {if(!valid())false else {onPause();true}},{if(!valid())false else {onStop();true}})),contentAlignment=Alignment.Center){
+                Spacer(waterRecess(Modifier.size(36.dp),inlay,round=true))
+                if(held)Box(Modifier.size(13.dp).background(Color.White,RoundedCornerShape(2.dp)))
+                else Icon(if(paused)com.cyclone.mobile.ui.CycloneIcons.PlayArrow else com.cyclone.mobile.ui.CycloneIcons.Pause,null,Modifier.size(21.dp),tint=Color.White)
+            }
+        }
+        return
+    }
+    val blur=if(route==WaterRoute.OPAQUE)null else com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.BAR_RADIUS_DP.dp)
+    val prior=Modifier.height(OverlayStackGeometry.BAR_HEIGHT_DP.dp).widthIn(max=360.dp).then(blur?.modifier?:Modifier)
+    val surface=if(premium)waterShell(prior,null,LocalWaterCut.current,night=true,compact=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f})
+        else prior.tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, dots=!OverlayLite.active,palette=palette,lift=blur!!.lift)
+    Box(surface
+        .semantics {
+            contentDescription = when {
+                words != null -> words
+                side && paused -> "Cyclone is paused"
+                ending == null -> "Cyclone is working"
+                else -> "Done"
+            }
+        }) {
+        Row(
+            Modifier.height(OverlayStackGeometry.BAR_HEIGHT_DP.dp).padding(start = 9.dp, end = if(!side&&premium&&ending==null&&notice==null)9.dp else if(ending==null)10.dp else 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if(side)8.dp else if(premium&&ending==null&&notice==null)9.dp else 10.dp),
+        ) {
+            val icon = @Composable {
+                if(side)RingedLogo(appPackage.takeIf { ending != null },working=ending==null&&!paused,paused=paused,finished=ending?.done,
+                    accent=if(!paused)Color(0xff93b6e4) else palette.glow,still=quiet||route==WaterRoute.OPAQUE,fused=premium)
+                else RingedLogo(appPackage.takeIf { ending != null }, working = ending == null && !paused, paused = paused, finished = ending?.done,
+                    accent = palette.glow,fused=premium,still=premium&&(rememberReducedMotion()||route==WaterRoute.OPAQUE))
+            }
+            if(sideReopen!=null)GlassRoundButton("Open the task",sideReopen,enabled=controlEnabled,size=48.dp){icon()}
+            else if (ending == null && notice == null && onOpenAsk != null) GlassRoundButton("Open Ask Cyclone", onOpenAsk, size = 48.dp) { icon() }
+            else icon()
+            if (words != null) {
+                Text(words, Modifier.weight(1f, fill = false), color = if (ending?.done == false) GlassWarm else palette.rim,
+                    fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (ending == null && notice != null) {
+                // A short, explicit cancellation window must keep its one-tap Stop, not a hold requirement.
+                GlassCapsuleButton("Stop", primary = false, onClick = onStop, secondaryInk = palette.rim)
+            } else if (ending == null) {
+                if(sideCommand!=null)CompactIntentButton(controlScope,paused,controlEnabled,controlCurrent,onPause,onStop,sideCommand)
+                else CompactIntentButton(controlScope,paused,controlEnabled,controlCurrent,onPause,onStop,fullTarget=premium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Alpha5WhisperCapsule(
     appPackage: String?,
     ending: RunPresentation.Ending?,
     taskKey: String,
@@ -829,7 +938,7 @@ internal fun OverlayOwnerCard(moment: OwnerMoment, statusLabel: String? = null) 
             // Alpha.139: Cy looks up at you beside "Needs you" (waving: it waits for your answer).
             val cy by com.cyclone.mobile.ui.overlay.cy.CyLook.enabled.collectAsState()
             if (cy) com.cyclone.mobile.ui.overlay.cy.Cy(com.cyclone.mobile.ui.overlay.cy.CyMood.ASK, 26.dp)
-            StatusChip(CycloneTaskVisualState.ACTION_NEEDED, statusLabel)
+            StatusChip(CycloneTaskVisualState.ACTION_NEEDED, statusLabel,question=waterSelected() && moment.kind==MomentKind.QUESTION)
             Spacer(Modifier.weight(1f))
             DepthAppStack(apps, onClick = null)
             moment.dismissal?.let { dismissal ->

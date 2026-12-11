@@ -46,7 +46,9 @@ class SearchR6ContractTest {
     @Test fun searchOpensFromHomeAndSettings() {
         assertTrue(app.contains("onSearch = { searchOpen = true }"))
         assertTrue(app.contains("com.cyclone.mobile.ui.v32.search.CycloneSearchSheet("))
-        assertTrue(source("com/cyclone/mobile/ui/v32/CycloneV32Components.kt").contains("AskRoundChip(\"Search\", onSearch"))
+        assertTrue(app.contains("onSearch = if (settingsSection.isEmpty()) ({ searchOpen = true }) else null"))
+        assertTrue(app.contains("initialCategory = if (settingsOpen) com.cyclone.mobile.ui.v32.search.SearchCategory.SETTINGS else null"))
+        assertTrue(source("com/cyclone/mobile/ui/v32/CycloneSettings426.kt").contains("Text(\"Search settings\""))
         val sheet = source("com/cyclone/mobile/ui/v32/search/SearchSheet.kt")
         assertTrue(sheet.contains(".askGlass(28.dp, GlassTier.CHROME"))
         assertTrue(sheet.contains("SearchChip(\"All\", counts.values.sum(), only == null)"))

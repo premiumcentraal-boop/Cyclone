@@ -88,18 +88,23 @@ object TraceFieldCaptureGate {
 
     private val lock = Any()
     private var holds = 0
+    data class Exclusion(val epoch:Long,val held:Boolean)
+    private val cutoff=kotlinx.coroutines.flow.MutableStateFlow(Exclusion(0,false))
+    /** Read-only presentation invalidation; no target or capture contents, no change to capture ordering. */
+    val exclusion:kotlinx.coroutines.flow.StateFlow<Exclusion> = cutoff
     @Volatile var surface: Surface? = null
 
     /** Runs [capture] once the field is hidden; [capture] must call the release it receives exactly once. */
     fun hold(capture: (release: () -> Unit) -> Unit) {
         val target = surface
-        synchronized(lock) { holds += 1 }
+        synchronized(lock) { holds += 1; cutoff.value=Exclusion(cutoff.value.epoch+1,true) }
         var released = false
         val release = {
             val last = synchronized(lock) {
                 if (released) return@synchronized false
                 released = true
                 holds = (holds - 1).coerceAtLeast(0)
+                cutoff.value=Exclusion(cutoff.value.epoch+1,holds!=0)
                 holds == 0
             }
             if (last) target?.restore()

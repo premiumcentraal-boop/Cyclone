@@ -122,8 +122,8 @@ object CycloneSearch {
  */
 object SettingsIndex {
     val items: List<SearchItem> = listOf(
-        entry("Model & API", "AI", "model", "openrouter", "api key", "key", "gpt", "claude", "llm", "provider", "fast mode", "pilot", "decisions"),
-        entry("Default intelligence", "AI", "reasoning", "thinking", "effort", "smart", "speed"),
+        entry("Model & API", "AI", "model", "openrouter", "api key", "key", "gpt", "claude", "llm", "provider",
+            "fast mode", "pilot", "decisions", "default intelligence", "reasoning", "thinking", "effort", "smart", "speed"),
         entry("Phone autonomy", "AI", "permission", "ask often", "independent", "balanced", "control", "approval"),
         entry("User notes", "AI", "memory", "about me", "notes", "personal"),
         entry("Live voice", "Live voice", "live", "talk", "conversation", "car", "driving", "voice button", "drive", "driver mode"),

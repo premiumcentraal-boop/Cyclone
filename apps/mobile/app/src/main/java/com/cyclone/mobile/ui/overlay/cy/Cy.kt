@@ -19,6 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -122,15 +127,16 @@ fun Cy(
     glow: Boolean = false,
     still: Boolean = com.cyclone.mobile.ui.overlay.OverlayLite.active,
     coolAccent: Color = Teal,
+    fused:Boolean=false,
 ) {
-    val clock: State<Float>? = if (mood.loops && !still) rememberInfiniteTransition(label = "Cy")
+    val clock: State<Float>? = if (mood.loops && !still && !fused) rememberInfiniteTransition(label = "Cy")
         .animateFloat(0f, LAP_MS.toFloat(), infiniteRepeatable(tween(LAP_MS, easing = LinearEasing), RepeatMode.Restart), label = "Cy clock")
     else null
     val blink = remember { Animatable(0f) }
     val gesture = remember { Animatable(0f) }
-    LaunchedEffect(mood, still) {
+    LaunchedEffect(mood, still, fused) {
         gesture.snapTo(0f)
-        if (still) return@LaunchedEffect
+        if (still || fused) return@LaunchedEffect
         when (mood) {
             // One wave or hop on arrival, then again now and then: still in between.
             CyMood.ASK, CyMood.DONE -> while (true) {
@@ -145,18 +151,41 @@ fun Cy(
             else -> Unit
         }
     }
-    LaunchedEffect(mood, still) {
+    LaunchedEffect(mood, still, fused) {
         blink.snapTo(0f)
-        if (still || mood == CyMood.STUCK || mood == CyMood.DONE || mood == CyMood.PAUSE) return@LaunchedEffect
+        if (still || fused || mood == CyMood.STUCK || mood == CyMood.DONE || mood == CyMood.PAUSE) return@LaunchedEffect
         while (true) {
             delay(3_200L + (System.nanoTime() % 2_600L))
             blink.animateTo(1f, tween(80))
             blink.animateTo(0f, tween(130, easing = FastOutSlowInEasing))
         }
     }
+    val faceCut=if(fused)remember{Paint().apply{blendMode=BlendMode.DstOut}}else null
     val box = CyMoods.width(size, hands)
-    Canvas(modifier.size(box, size)) {
-        drawCy(mood, hands, glow, clock?.value ?: 0f, blink.value, gesture.value, coolAccent)
+    val pocket=if(mood==CyMood.WORK && !still) LocalPocketPaint.current else null
+    Canvas(modifier.size(box,size).then(if(fused)Modifier.graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}else Modifier)) {
+        val pose=pocket?.let { PocketPose.at(it.fraction(),it.gain) }
+        val shiftY=this.size.height*(pose?.dip?:0f)
+        if(fused){
+            val d=this.size.height;val c=Offset(this.size.width*.5f+(pose?.press?:0f)*d*.26f,d*.50f+shiftY);val r=d*.474f
+            rotate((pose?.press?:0f)*32f-(pose?.hand?:0f)*1.25f,pivot=c){
+            // The original white silhouette. Eyes and smiles are cut *out of this tiny icon layer*,
+            // not painted black or punched through the panel. No screen/backend texture is read.
+            if(hands)for(side in -1..1 step 2){
+                val x=c.x+side*d*.65f;val y=c.y+d*(.16f-if(side>0)(pose?.hand?:0f)*.10f else 0f)
+                drawOval(Color.White,Offset(x-d*.10f,y-d*.055f),Size(d*.205f,d*.148f))
+            }
+            val top=c-Offset(r,r*.91f);val span=Size(r*2,r*1.82f)
+            drawRoundRect(Color.White,top,span,androidx.compose.ui.geometry.CornerRadius(r*.85f,r*.85f))
+            val cv=drawContext.canvas;cv.saveLayer(Rect(0f,0f,this.size.width,this.size.height),faceCut!!)
+            drawFace(mood,c,d,0f,0f,pose?.smile?:0f);cv.restore()
+
+            }
+        } else if(pose==null) drawCy(mood, hands, glow, clock?.value ?: 0f, blink.value, gesture.value, coolAccent)
+        else withTransform({
+            translate(0f,shiftY)
+            scale(1f+pose.press*.26f,1f-pose.press,center)
+        }) { drawCy(mood,hands,glow,clock?.value?:0f,blink.value,gesture.value,coolAccent,pose) }
     }
 }
 
@@ -166,7 +195,7 @@ private fun phase(t: Float, periodMs: Int): Float = (t % periodMs) / periodMs
 private fun wave(p: Float): Float = sin(2f * PI.toFloat() * p)
 
 private fun DrawScope.drawCy(
-    mood: CyMood, hands: Boolean, glow: Boolean, t: Float, blink: Float, gesture: Float, coolAccent: Color,
+    mood: CyMood, hands: Boolean, glow: Boolean, t: Float, blink: Float, gesture: Float, coolAccent: Color, pocket:PocketPose?=null,
 ) {
     val s = size.height
     val r = s / 2f
@@ -196,7 +225,7 @@ private fun DrawScope.drawCy(
         drawCircle(coolAccent.copy(alpha = 0.85f * (1f - p) * (if (p < 0.15f) p / 0.15f else 1f)), r * (1.25f + 0.35f * p), c,
             style = Stroke(1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(s * 0.05f, s * 0.06f))))
     }
-    if (hands) drawHands(mood, c, s, t, gesture)
+    if (hands) drawHands(mood, c, s, t, gesture,pocket?.hand?:0f)
     rotate(wobble, c) {
         val body = if (mood.warm) WarmBody else if (coolAccent == Teal) CoolBody else CobaltBody
         drawCircle(
@@ -212,7 +241,8 @@ private fun DrawScope.drawCy(
                 r - 0.5f, c, style = Stroke(1f),
             )
         }
-        drawFace(mood, c, s, t, blink)
+        drawFace(mood, c, s, t, blink,pocket?.smile?:0f)
+        if(pocket!=null)pocketCrescent(c,r*(.83f+.13f*pocket.travel),pocket.light,pocket.travel,s*.049f)
     }
     if (mood == CyMood.THINK) {
         for (i in 0..2) {
@@ -232,7 +262,7 @@ private fun hopCurve(p: Float): Float = when {
     else -> 0f
 }
 
-private fun DrawScope.drawFace(mood: CyMood, c: Offset, s: Float, t: Float, blink: Float) {
+private fun DrawScope.drawFace(mood: CyMood, c: Offset, s: Float, t: Float, blink: Float, smile:Float=0f) {
     var look = Offset.Zero
     when (mood) {
         CyMood.THINK -> look = Offset(0.07f * s, -0.08f * s)
@@ -249,7 +279,7 @@ private fun DrawScope.drawFace(mood: CyMood, c: Offset, s: Float, t: Float, blin
         CyMood.STUCK -> look = Offset(0f, 0.03f * s)
         else -> Unit
     }
-    val centre = c + look + Offset(0f, -0.025f * s)
+    val centre = c + look*(1f-smile*.86f) + Offset(0f, (-0.025f-.028f*smile) * s)
     val (w, h) = when (mood) {
         CyMood.LISTEN -> 0.11f * s to 0.20f * s
         CyMood.ASK -> 0.12f * s to 0.18f * s
@@ -267,13 +297,20 @@ private fun DrawScope.drawFace(mood: CyMood, c: Offset, s: Float, t: Float, blin
             CyMood.PAUSE -> drawRoundRect(Ink, Offset(ex - w / 2f, centre.y + 0.02f * s), Size(w, 0.03f * s), CornerRadius(0.015f * s))
             else -> {
                 val eh = h * (1f - 0.88f * blink)
-                drawRoundRect(Ink, Offset(ex - w / 2f, centre.y - eh / 2f), Size(w, eh), CornerRadius(0.04f * s))
+                if(smile<=0f)drawRoundRect(Ink, Offset(ex - w / 2f, centre.y - eh / 2f), Size(w, eh), CornerRadius(0.04f * s))
+                else {
+                    val hh=eh*(1-.56f*smile)
+                    drawRoundRect(Ink.copy(alpha=1-smile),Offset(ex-w/2f,centre.y-hh/2),Size(w,hh),CornerRadius(.04f*s))
+                    val arcW=w*(1f+.34f*smile)
+                    drawArc(Ink.copy(alpha=smile),195f,150f,false,Offset(ex-arcW/2f,centre.y-.048f*s),
+                        Size(arcW,.130f*s),style=Stroke(.045f*s,cap=StrokeCap.Round))
+                }
             }
         }
     }
 }
 
-private fun DrawScope.drawHands(mood: CyMood, c: Offset, s: Float, t: Float, gesture: Float) {
+private fun DrawScope.drawHands(mood: CyMood, c: Offset, s: Float, t: Float, gesture: Float, lift:Float=0f) {
     val colors = if (mood.warm) WarmHand else CoolHand
     fun hand(centre: Offset, w: Float, h: Float) {
         withTransform({ scale(1f, h / w, centre) }) {
@@ -302,6 +339,7 @@ private fun DrawScope.drawHands(mood: CyMood, c: Offset, s: Float, t: Float, ges
         }
         else -> Unit
     }
+    if(lift>0f){right+=Offset(-.11f*lift*s,-lift*s);left+=Offset(0f,.16f*lift*s)}
     hand(left, lw, lw)
     hand(right, rw, if (mood == CyMood.DONE) lw else rh)
 }

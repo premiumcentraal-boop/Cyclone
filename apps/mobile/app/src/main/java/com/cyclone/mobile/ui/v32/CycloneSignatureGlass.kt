@@ -321,12 +321,13 @@ internal fun SignatureAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean = false,
+    dockWell: (@Composable () -> Unit)? = null,
 ) {
     Box(
         modifier.size(48.dp).clip(CircleShape)
             .background(
                 when {
-                    !selected -> Color.Transparent
+                    !selected || dockWell!=null -> Color.Transparent
                     // On the R3/R4 rain the selected action is a white veil, not teal.
                     com.cyclone.mobile.ui.v32.ask.LocalAskBackdrop.current != null -> Color.White.copy(alpha = .14f)
                     else -> SignatureTeal.copy(alpha = .12f)
@@ -335,7 +336,13 @@ internal fun SignatureAction(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { SignatureIcon(glyph, color = SignatureInk.copy(alpha = if (enabled) 1f else .45f)) }
+    ) {
+        if(dockWell!=null){
+            dockWell()
+            if(selected)Box(Modifier.size(com.cyclone.mobile.ui.overlay.glass.AskSendDiameter).background(Color.White.copy(alpha=.14f),CircleShape))
+        }
+        SignatureIcon(glyph, color = (if(dockWell!=null)Color.White else SignatureInk).copy(alpha = if (enabled) 1f else .45f))
+    }
 }
 
 /** Match system-bar contrast while this destination is visible, then restore the host state. */
