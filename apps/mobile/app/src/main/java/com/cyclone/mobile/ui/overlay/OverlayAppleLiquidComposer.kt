@@ -110,16 +110,20 @@ internal fun OverlayAppleComposerBar(
     onSendWhileWorking: (() -> Unit)? = null,
     /** Live voice: with nothing typed, the send button opens a spoken conversation (null: the button only sends). */
     onLive: (() -> Unit)? = null,
+    premiumIdle: Boolean = false,
 ) {
     // Full keeps the existing tilt response; Lite paints the Home whorls once, without the sensor-driven dots.
     val lite = OverlayLite.active
-    val blur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(33.dp)
-    val quietWhorls = if (lite) Modifier.clip(com.kyant.capsule.ContinuousCapsule).askWhorls() else Modifier
-    Box(
-        modifier.fillMaxWidth().heightIn(min = 66.dp).then(blur.modifier)
+    val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
+    val skin=if(selectedGlass)Modifier else {
+        val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(33.dp)
+        val quietWhorls=if(lite)Modifier.clip(com.kyant.capsule.ContinuousCapsule).askWhorls() else Modifier
+        Modifier.then(blur.modifier)
             .tiltGlass(33.dp, dots = !lite, thin = true, palette = GlassPalette.ASK_COBALT, lift = blur.lift)
-            .then(quietWhorls),
-    ) {
+            .then(quietWhorls)
+    }
+    Box(modifier.fillMaxWidth().heightIn(min=66.dp).then(skin)){
+        if(selectedGlass)AskWaterShell(owned=false,Modifier.matchParentSize())
         Row(
             Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(33.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

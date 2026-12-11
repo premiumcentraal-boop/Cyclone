@@ -86,6 +86,8 @@ object MindMissions {
         val startedAt = System.currentTimeMillis()
         @Volatile var mission: Mission = initial
         @Volatile var stopRequested = false
+        @Volatile var foregroundTicket: MissionForegroundHandoff.Ticket? = null
+        @Volatile var foregroundProblem: String? = null
         /** Plan 42: the baton from a lower mode, and whether this is a Flash run. */
         @Volatile var handover: String? = null
         @Volatile var flash = false
@@ -393,6 +395,7 @@ object MindMissions {
     fun stop(missionId: String): Boolean {
         val run = synchronized(lock) { runs[missionId] } ?: return false
         run.stopRequested = true
+        MindMissionService.cancelPending(run.foregroundTicket)
         run.planes?.releaseGate()
         run.cancellation.cancel()
         inbox.withdrawMission(missionId)
@@ -608,15 +611,39 @@ object MindMissions {
      * [run] becomes the front mission (the front one ended, or it needs the owner's screen and it is free): its task
      * card moves to the overlay and the task notification, and its questions stop naming it.
      */
-    private fun promote(context: Context, run: Run) {
+    /** Same-process ownership proof read by the service only AFTER Android foreground promotion. */
+    internal fun ownsForegroundStart(taskId:String):Boolean=synchronized(lock){
+        runs.values.any{it.front && it.taskId==taskId && !it.stopRequested && it.thread?.isAlive==true}
+    }
+
+    private fun foregroundStatus(context:Context,run:Run):MissionForegroundHandoff.Result {
+        // The worker and an older task's finish can promote this same run concurrently.
+        val ticket=synchronized(run){run.foregroundTicket ?: MindMissionService.begin(context,run.taskId,
+            (workingMinutes(context)+60)*60_000L).also{run.foregroundTicket=it}}
+        if(run.stopRequested)MindMissionService.cancelPending(ticket)
+        val result=MindMissionService.awaitReady(ticket)
+        return if(result==MissionForegroundHandoff.Result.READY && !MindMissionService.ready(ticket))MissionForegroundHandoff.Result.REFUSED else result
+    }
+    private fun failForeground(run:Run,why:String){
+        run.foregroundProblem=why
+        run.stopRequested=true
+        run.planes?.releaseGate()
+        run.cancellation.cancel()
+    }
+    internal fun foregroundServiceLost(taskId:String,sequence:Long){
+        val run=synchronized(lock){runs.values.firstOrNull{it.taskId==taskId&&it.foregroundTicket?.sequence==sequence}}?:return
+        failForeground(run,"Cyclone’s visible task service ended. Open Cyclone to retry.")
+    }
+
+    private fun promote(context: Context, run: Run):Boolean = synchronized(run) {
         val card = synchronized(lock) {
-            if (run.front || runs[run.id] !== run) return
-            if (runs.values.any { it.front && it !== run }) return
+            if (runs[run.id] !== run || run.stopRequested) return false
+            if (run.front) return MindMissionService.ready(run.foregroundTicket)
+            if (runs.values.any { it.front && it !== run }) return false
             run.front = true
             publishBehind()
             run.card
         }
-        runCatching { run.planes?.promote() }
         inbox.label(run.id, null)
         BehindNotifications.cancel(context, run.taskId)
         liveState.value = run.mission
@@ -624,9 +651,20 @@ object MindMissions {
         val task = (card ?: baseCard(run.mission)).copy(message = "Now in front: ${card?.message ?: "working"}".take(160))
         runCatching { WorkspaceTasks.publishStart(task) }.onFailure { WorkspaceTasks.update(run.taskId) { task } }
         com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.start(context)
-        MindMissionService.start(context, run.taskId, (workingMinutes(context) + 60) * 60_000L)
+        // A behind mission can be next before its worker has completed even local setup.
+        if(OpenRouterSecretStore.read(context).isBlank()){
+            failForeground(run,"Add your OpenRouter API key in Cyclone's AI settings first.")
+            return false
+        }
+        val status=foregroundStatus(context,run)
+        if(status!=MissionForegroundHandoff.Result.READY || run.stopRequested){
+            if(!run.stopRequested)failForeground(run,MissionForegroundEntry.message(status))
+            return false
+        }
+        runCatching { run.planes?.promote() }
         OverlayChromeRuntime.missionWorking(run.taskId, "Thinking")
         run.mission.traceId?.let { AgentTraceRuntime.event(context, it, "CREW_FRONT", "The task came to the front") }
+        true
     }
 
     private fun execute(context: Context, run: Run, resume: MissionJournal?, attachment: TaskAttachment?, resumeReason: String) {
@@ -640,21 +678,21 @@ object MindMissions {
         }
         run.saver = ::save
         val mission0 = run.mission
-        if (run.front) {
-            publishTask(context, taskId, mission0)
-            MindMissionService.start(context, taskId, (workingMinutes(context) + 60) * 60_000L)
-            DeviceState.setController(DeviceState.Controller.AGENT)
-            // Plan 70: a Flash run starts as the island; the Mind opens its card.
-            OverlayChromeRuntime.missionWorking(taskId, "Thinking", fold = run.flash)
-        } else {
-            card(context, run) { it.copy(message = "Starting behind your screen.") }
-        }
         var traceId: String? = null
         var outcome: MindOutcome?
         var failure: String?
         try {
+            if(run.front)publishTask(context,taskId,mission0)
+            else card(context,run){it.copy(message="Starting behind your screen.")}
             val key = OpenRouterSecretStore.read(context)
-            require(key.isNotBlank()) { "Add your OpenRouter API key in Cyclone's AI settings first." }
+            val admitted=MissionForegroundEntry.check(key.isNotBlank(),run.front,{run.stopRequested},{foregroundStatus(context,run)}) {
+                DeviceState.setController(DeviceState.Controller.AGENT)
+                OverlayChromeRuntime.missionWorking(taskId, "Thinking", fold = run.flash)
+            }
+            if(!admitted){
+                save{it.copy(status=MissionStatus.CANCELLED,summary="Stopped.",waitingFor=null)}
+                return
+            }
             // A lab variant changes only what it names, for this mission only. Lab runs never fall back to a backup
             // model, so a result always belongs to the model the variant asked for.
             val variant = run.mission.lab?.variant
@@ -835,6 +873,7 @@ object MindMissions {
             oneMindRecord = runCatching { recorder.toJson()
                 .put("adaptiveRecoveries", adaptive?.recoveries ?: 0) }.getOrNull()
             }
+            run.foregroundProblem?.let { error(it) }
             val result = outcome!!
             save {
                 it.copy(
@@ -1026,6 +1065,7 @@ object MindMissions {
             }
         }
         run.trail = null
+        run.foregroundProblem?.let { cause -> save { it.copy(status=MissionStatus.FAILED,summary=cause,waitingFor=null) } }
         var mission = run.mission
         // A Lab arm with the map learns every mission as it ends, so its later trials start from what it saw.
         if (mission.lab?.variant?.useMap == true && !mission.status.live) {
@@ -1074,7 +1114,9 @@ object MindMissions {
         if (wasFront) {
             liveState.value = null
             // Plan 26 §6: the oldest task behind the screen comes to the front, so the owner always sees one.
-            if (next != null) promote(context, next) else MindMissionService.stop(context)
+            // A stale task receipt cannot stop its successor. A pending framework start is never cancelled externally.
+            try { if (next != null) promote(context, next) }
+            finally { MindMissionService.finish(run.foregroundTicket) }
         }
         historyState.value = runCatching { missions.list() }.getOrDefault(historyState.value)
         WorkspaceTasks.scheduleQueuePromotion(context)

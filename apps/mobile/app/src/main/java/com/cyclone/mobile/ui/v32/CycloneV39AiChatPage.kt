@@ -695,6 +695,7 @@ internal fun V39AiChatPage(
                 text = composer,
                 onTextChanged = { composer = it },
                 placeholder = V39AiChatContract.PLACEHOLDER,
+                premiumIdle = liveMission==null && task?.working!=true && !pinned && !session.busy,
                 onAdd = {
                     toolsOpen = !toolsOpen
                     if (toolsOpen) modelMenuOpen = false

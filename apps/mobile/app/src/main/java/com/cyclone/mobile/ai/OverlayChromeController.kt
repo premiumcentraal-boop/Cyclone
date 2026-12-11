@@ -1,5 +1,6 @@
 package com.cyclone.mobile.ai
 
+import androidx.core.view.doOnPreDraw
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -316,6 +317,8 @@ class OverlayChromeController(
             latest = snapshot
             watchLockScreen()
             if (hideLockedWindows()) return@onMain
+            if(root==null && idleSuppressed(snapshot) &&
+                com.cyclone.mobile.capture.LiveCaptureSessionManager.state.value.phase==com.cyclone.mobile.capture.ScreenSharePhase.OFF)return@onMain
             aiSettings = getAiSettings()
             if (root != null) {
                 applyLayout(snapshot)
@@ -462,6 +465,23 @@ class OverlayChromeController(
     private fun cardVisible(): Boolean = com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible == true ||
         com.cyclone.mobile.owner.OwnerMoments.overlayCard(com.cyclone.mobile.owner.OwnerMomentsRuntime.current())
 
+    /** A role assignment alone is not proof of a working alternative. For the owner's optional
+     * bolt preference, acknowledge the trusted typed shortcut only after its real window is shown. */
+    private fun idleSuppressed(s:OverlayChromeSnapshot,protected:Boolean=cardVisible()):Boolean =
+        isCompact(s) && com.cyclone.mobile.ui.overlay.IdleLauncherChoice.hidden(service) &&
+        com.cyclone.mobile.ui.overlay.IdleLauncherChoice.suppress(true,s,
+            backgroundTask?.working==true || com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value?.working==true ||
+            com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live==true,protected,glass())
+
+    fun whenTypedAskShown(onShown:()->Unit) = onMain {
+        val view=root ?: return@onMain
+        view.doOnPreDraw {
+            if(root===view && view.isAttachedToWindow && view.isShown && view.width>0 && view.height>0 &&
+                !lockScreenBlocked() && !cardVisible() && !OverlayExternalInteraction.active.value &&
+                latest.state==OverlayChromeState.ANALYSIS && !latest.minimized && !latest.launcherCollapsed)onShown()
+        }
+    }
+
     fun render(snapshot: OverlayChromeSnapshot) {
         onMain {
             latest = snapshot
@@ -599,7 +619,10 @@ class OverlayChromeController(
         // Driver mode (plan 32): the AI button replaces the idle bubble; everything else (task, cards) stays.
         val driverIdle = com.cyclone.mobile.voice.DriverMode.settings.value.enabled && compact && !minimizedComposer &&
             (snapshot.state == OverlayChromeState.IDLE || snapshot.launcherCollapsed) && !glass()
-        val shown = (secretVisible || !compact || snapshot.idleChipVisible || glass()) &&
+        // This preference hides the actual idle input window and the decorative halo together.
+        // Never place an invisible touch target where the owner disabled the shortcut.
+        val hideIdle=compact && idleSuppressed(snapshot,secretVisible)
+        val shown = !hideIdle && (secretVisible || !compact || snapshot.idleChipVisible || glass()) &&
             !OverlayExternalInteraction.active.value && !driverIdle &&
             // Live voice's panel has the bottom of the screen; the Ask overlay comes back as it was when it closes.
             !com.cyclone.mobile.ui.overlay.DriverOverlay.panelOpen.value

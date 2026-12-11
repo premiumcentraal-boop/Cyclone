@@ -162,6 +162,7 @@ fun CycloneHomeComposer(
             voiceActive = false,
             addSelected = tools,
             fieldDescription = "Home request composer",
+            premiumIdle = !presentationOnly,
             focusRequester = focusRequester,
         )
 
@@ -191,6 +192,7 @@ internal fun GlassComposerBar(
     voiceActive: Boolean,
     modifier: Modifier = Modifier,
     fieldDescription: String = "Ask Cyclone composer",
+    premiumIdle: Boolean = false,
     maxLines: Int = 2,
     onExpand: (() -> Unit)? = null,
     addSelected: Boolean = false,
@@ -198,8 +200,13 @@ internal fun GlassComposerBar(
 ) {
     var focused by remember { mutableStateOf(false) }
     val askBackdrop = com.cyclone.mobile.ui.v32.ask.LocalAskBackdrop.current
+    val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
     val capsule: @Composable (@Composable () -> Unit) -> Unit = { inner ->
-        if (askBackdrop != null) {
+        if(selectedGlass){
+            Box(modifier.fillMaxWidth().heightIn(min=64.dp),contentAlignment=Alignment.Center){
+                com.cyclone.mobile.ui.overlay.AskWaterShell(owned=true,Modifier.matchParentSize());inner()
+            }
+        } else if (askBackdrop != null) {
             Box(
                 modifier.fillMaxWidth().heightIn(min = 64.dp)
                     .askGlass(33.dp, GlassTier.CHROME, 0.7f, com.kyant.capsule.ContinuousCapsule)
@@ -238,7 +245,7 @@ internal fun GlassComposerBar(
                     .onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = fieldDescription },
                 cursorBrush = SolidColor(if (askBackdrop != null) Color.White else SignatureTeal),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (askBackdrop != null) Color.White else SignatureInk),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (selectedGlass || askBackdrop != null) Color.White else SignatureInk),
                 maxLines = maxLines,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank() && sendEnabled) onSend() }),
@@ -247,7 +254,7 @@ internal fun GlassComposerBar(
                         if (text.isEmpty()) {
                             Text(
                                 placeholder,
-                                color = if (askBackdrop != null) com.cyclone.mobile.ui.v32.ask.AskGlass.Muted else SignatureMuted,
+                                color = if (selectedGlass || askBackdrop != null) com.cyclone.mobile.ui.v32.ask.AskGlass.Muted else SignatureMuted,
                                 style = MaterialTheme.typography.bodyLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

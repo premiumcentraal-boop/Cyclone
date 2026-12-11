@@ -908,7 +908,7 @@ internal fun ColumnScope.WorkingIndicatorSettings(context: Context, showBackgrou
         selectedIndex=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.indexOf(current),
         onSelect={index->com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.getOrNull(index)?.let{store.set(context,it)}})
     com.cyclone.mobile.ui.overlay.WorkingMaterialSample(current)
-    Settings426Footer("Classic keeps the previous overlay. Glass uses Cyclone’s own background. Other apps stay private.")
+    Settings426Footer("Classic keeps the previous Ask and working surfaces. Glass refracts supported backgrounds inside Cyclone. Over other apps it uses a private, no-capture surface.")
 }
 
 @Composable

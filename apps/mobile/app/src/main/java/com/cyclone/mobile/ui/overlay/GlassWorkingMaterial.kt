@@ -97,3 +97,15 @@ internal fun glassIdleCanAct(context:Context):Boolean{
         }
     }
 }
+
+/** Decoration only: draws below the existing Ask editor, buttons and semantics. A service overlay
+ * never looks up an owned backdrop. Its glass is the no-capture material, not third-party refraction. */
+@Composable internal fun AskWaterShell(owned:Boolean,modifier:Modifier=Modifier) {
+    val decor=if(owned)LocalWaterDecor.current else null
+    val access=waterAccess()
+    val route=WaterPolicy.choose(true,true,decor!=null,
+        !OverlayLite.active && LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
+    val blur=if(!owned && route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(32.dp).modifier else Modifier
+    Spacer(waterShell(modifier.then(blur),decor.takeIf{route==WaterRoute.OWNED},LocalWaterCut.current,night=true,
+        opaque=route==WaterRoute.OPAQUE,readEnd=300f,paused=true,dockPop=true))
+}

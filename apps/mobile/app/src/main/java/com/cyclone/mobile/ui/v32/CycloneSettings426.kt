@@ -220,8 +220,9 @@ internal fun CycloneSettingsPage426(
 
             VISUAL_QUALITY -> item {
                 Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    Settings426Heading("Working card material")
+                    Settings426Heading("Ask and working card material")
                     com.cyclone.mobile.ui.overlay.WorkingCardMaterialChoice(context)
+                    IdleLauncher426(context)
                     Settings426Heading("Rendering quality")
                 Settings426Surface {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1093,4 +1094,35 @@ private fun Notes426Field(label: String, hint: String, text: String, onChange: (
         maxLines = 6,
         textStyle = MaterialTheme.typography.bodySmall,
     )
+}
+
+@Composable private fun IdleLauncher426(context:Context){
+    val store=com.cyclone.mobile.ui.overlay.IdleLauncherChoice
+    val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    var edit by remember{mutableStateOf(0)}
+    val canHide=remember(context,lifecycle,edit){store.alternateWorks(context)}
+    val hidden=remember(context,lifecycle,edit){store.hidden(context)}
+    val typed=remember(context,lifecycle,edit){store.opensTyped(context)}
+    Settings426Heading("Phone assistant shortcut")
+    Settings426Surface {
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            CycloneSettingsReadableChoices(
+                options=listOf("Live voice when available","Open typed Ask"),selectedIndex=if(typed)1 else 0,
+                onSelect={index->store.setTyped(context,index==1);edit++})
+            Text("Used when Android sends Cyclone its Assistant gesture. Typed Ask never activates your microphone or sends a request.",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Settings426Surface {
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f).padding(end=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text("Floating Ask shortcut",style=MaterialTheme.typography.titleSmall)
+                Text(if(canHide)"Only the idle bolt. Working, questions and the Ask page stay available."
+                    else "Try your phone’s Assistant shortcut first. On Pixel, use the bottom corner or the configured power button, not the navigation handle.",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            CycloneLiquidToggle(!hidden,{visible->store.setHidden(context,!visible);edit++},
+                modifier=Modifier.semantics{contentDescription="Show floating Ask shortcut"},enabled=canHide||hidden)
+        }
+    }
 }

@@ -590,6 +590,8 @@ private fun ComposerPanel(
                     }
                     OverlayAppleComposerBar(
                         text = snapshot.composerText,
+                        premiumIdle = controlBoundary && snapshot.state==OverlayChromeState.ANALYSIS && !activeWork &&
+                            mindTask==null && !snapshot.userPaused && !needsYou && sharing.phase==ScreenSharePhase.OFF,
                         onTextChanged = onComposerChanged,
                         focusRequester = focusRequester,
                         onFocusChanged = { focused -> if (focused) askOptions = null },
