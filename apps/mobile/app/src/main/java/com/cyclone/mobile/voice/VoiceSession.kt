@@ -45,6 +45,9 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
 
     private val _turn = MutableStateFlow(VoiceTurn(language = DriverMode.load(app).language))
     val turn: StateFlow<VoiceTurn> = _turn
+    private val glassMic=GlassAudioEvidence()
+    internal val inputEvidence=glassMic.state
+    internal val outputEvidence get()=speech.playbackEvidence
     private val micLevel = MutableStateFlow(0f)
     private val _level = MutableStateFlow(0f)
     /** The orb's level: the owner's voice while listening, Cyclone's while speaking. */
@@ -218,8 +221,9 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
             try {
                 var recorderFailure: VoiceFailure? = null
                 while (true) {
-                    val hearing = if (ear == VoiceEars.Ear.RECORDER) record(settings, waitMs, car?.await())
-                        else recognize(settings.language, recorderFailure)
+                    val signal=glassMic.begin()
+                    val hearing = try {if (ear == VoiceEars.Ear.RECORDER) record(settings, waitMs, car?.await(),signal)
+                        else recognize(settings.language, recorderFailure,signal)} finally {glassMic.clear(signal)}
                     when (hearing) {
                         is Hearing.Done -> { dispatch(hearing.event); break }
                         is Hearing.Switch -> {
@@ -246,7 +250,7 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
     }
 
     /** Cyclone's own recording, transcribed afterwards by the owner's model. */
-    private suspend fun record(settings: DriverSettings, waitMs: Int?, car: android.media.AudioDeviceInfo?): Hearing {
+    private suspend fun record(settings: DriverSettings, waitMs: Int?, car: android.media.AudioDeviceInfo?,signal:Long): Hearing {
         val tuning = waitMs?.let { VoiceActivity.Tuning(endSilenceMs = settings.endSilenceMs, noSpeechMs = it) }
             ?: VoiceActivity.Tuning(endSilenceMs = settings.endSilenceMs)
         // Once the owner is really talking, open the connection to OpenRouter so the transcription skips the handshake.
@@ -255,7 +259,7 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
             OpenRouterSecretStore.read(app).takeIf { it.isNotBlank() }?.let { runCatching { OpenRouterVoice(it).warm() } }
         }; runLog.note("SPEECH", "Speech started"); Unit }
         val pause = { p: VoiceActivity.Pause, samples: ShortArray -> headStart(p, samples) }
-        return when (val result = capture.record(tuning, car = car, onSpeech = warm, onPause = pause) { micLevel.value = it }) {
+        return when (val result = capture.record(tuning, car = car, onSpeech = {glassMic.input(signal);warm()}, onPause = pause) { micLevel.value = it }) {
             is VoiceCapture.Outcome.Clip -> {
                 clip = result.samples
                 clipSpan = (result.startMs to result.endMs).takeIf { result.startMs >= 0 }
@@ -276,9 +280,9 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
     }
 
     /** Android's speech recognizer: it listens and transcribes in one go, so the transcript skips OpenRouter. */
-    private suspend fun recognize(language: String, recorderFailure: VoiceFailure?): Hearing {
+    private suspend fun recognize(language: String, recorderFailure: VoiceFailure?,signal:Long): Hearing {
         val started = SystemClock.elapsedRealtime()
-        return when (val result = onDevice.listen(language) { micLevel.value = it }) {
+        return when (val result = onDevice.listen(language,onSpeech={on->if(on)glassMic.input(signal)else glassMic.inputGap(signal)}) { micLevel.value = it }) {
             is OnDeviceStt.Result.Text -> {
                 heardText = result.text
                 heard()
@@ -347,6 +351,7 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
     }
 
     private fun stopListening() {
+        glassMic.clear()
         listenJob?.cancel()
         listenJob = null
         clip = null

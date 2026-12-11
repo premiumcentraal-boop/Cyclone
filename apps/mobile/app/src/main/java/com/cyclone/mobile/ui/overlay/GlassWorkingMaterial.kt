@@ -8,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalDensity
@@ -98,14 +100,33 @@ internal fun glassIdleCanAct(context:Context):Boolean{
     }
 }
 
-/** Decoration only: draws below the existing Ask editor, buttons and semantics. A service overlay
- * never looks up an owned backdrop. Its glass is the no-capture material, not third-party refraction. */
-@Composable internal fun AskWaterShell(owned:Boolean,modifier:Modifier=Modifier) {
+/** Exact 36dp round well used by the Working dock, with no hit region, motion or semantics of its own. */
+@Composable internal fun DockControlWell(field:WaterDecor?,modifier:Modifier=Modifier) {
+    Spacer(waterRecess(Modifier.size(36.dp).then(modifier),field,round=true))
+}
+
+internal class AskControlField(val route:WaterRoute,val decor:WaterDecor?,val rear:LayerBackdrop?,
+                              val inlay:WaterDecor?,val quiet:Boolean,val meter:DockInkMeter?)
+
+/** Bake only the owner's finished sheet into a separate rear layer before drawing icons or text.
+ * Outside Cyclone there is no image layer at all: controls use the dock's same static no-source cut. */
+@Composable internal fun rememberAskControlField(owned:Boolean):AskControlField {
     val decor=if(owned)LocalWaterDecor.current else null
     val access=waterAccess()
     val route=WaterPolicy.choose(true,true,decor!=null,
         !OverlayLite.active && LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
-    val blur=if(!owned && route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(32.dp).modifier else Modifier
-    Spacer(waterShell(modifier.then(blur),decor.takeIf{route==WaterRoute.OWNED},LocalWaterCut.current,night=true,
-        opaque=route==WaterRoute.OPAQUE,readEnd=300f,paused=true,dockPop=true))
+    val source=decor.takeIf{route==WaterRoute.OWNED}
+    val rear=if(source==null)null else rememberLayerBackdrop()
+    return remember(route,source,rear){AskControlField(route,source,rear,rear?.let{WaterDecor(it,false)},route==WaterRoute.OPAQUE,source?.let{DockInkMeter()})}
+}
+
+/** Decoration only. The existing editor and all actual actions remain above this layer. */
+@Composable internal fun AskWaterShell(owned:Boolean,modifier:Modifier=Modifier,field:AskControlField=rememberAskControlField(owned)) {
+    val blur=if(!owned && field.route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(32.dp).modifier else Modifier
+    val rear=field.rear
+    val meter=field.meter
+    val origin=if(meter==null)Modifier else Modifier.onGloballyPositioned {p->val a=p.positionInRoot();if(meter.origin!=a)meter.origin=a}
+    val coat=modifier.then(origin).then(if(rear==null)Modifier else Modifier.layerBackdrop(rear)).then(blur)
+    Spacer(waterShell(coat,field.decor,LocalWaterCut.current,night=true,
+        opaque=field.route==WaterRoute.OPAQUE,readEnd=300f,paused=true,dockPop=true,meter=meter))
 }

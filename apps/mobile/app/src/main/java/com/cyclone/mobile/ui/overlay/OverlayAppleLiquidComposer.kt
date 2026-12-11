@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,6 +116,12 @@ internal fun OverlayAppleComposerBar(
     // Full keeps the existing tilt response; Lite paints the Home whorls once, without the sensor-driven dots.
     val lite = OverlayLite.active
     val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
+    val controlField=if(selectedGlass)rememberAskControlField(owned=false)else null
+    val dockWell:(@Composable ()->Unit)?=if(controlField==null)null else { { DockControlWell(controlField.inlay) } }
+    val capture by com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.collectAsState()
+    val receipt=LocalAskAudio.current
+    val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
+    val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Dictation" } else null
     val skin=if(selectedGlass)Modifier else {
         val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(33.dp)
         val quietWhorls=if(lite)Modifier.clip(com.kyant.capsule.ContinuousCapsule).askWhorls() else Modifier
@@ -123,20 +130,23 @@ internal fun OverlayAppleComposerBar(
             .then(quietWhorls)
     }
     Box(modifier.fillMaxWidth().heightIn(min=66.dp).then(skin)){
-        if(selectedGlass)AskWaterShell(owned=false,Modifier.matchParentSize())
+        if(controlField!=null){
+            AskWaterShell(owned=false,Modifier.matchParentSize(),controlField)
+            if(audio.active) Spacer(Modifier.matchParentSize().clip(com.cyclone.mobile.ui.overlay.water.ShoreShape(32.dp,3.45f)).then(vocalGlass(audio,controlField.quiet)))
+        }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(33.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            GlassRoundButton(if (menuOpen) "Close tools" else "Open tools", onMenu) {
-                SignatureIcon(SignatureGlyph.ADD, color = SignatureInk)
+            GlassRoundButton(if (menuOpen) "Close tools" else "Open tools", onMenu, dockWell=dockWell) {
+                SignatureIcon(SignatureGlyph.ADD, color = if(selectedGlass)Color.White else SignatureInk)
             }
             BasicTextField(
                 value = text,
                 onValueChange = onTextChanged,
                 singleLine = true,
-                textStyle = TextStyle(color = SignatureInk, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
+                textStyle = TextStyle(color = if(selectedGlass)Color.White else SignatureInk, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
                 cursorBrush = SolidColor(AskCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = {
@@ -150,7 +160,7 @@ internal fun OverlayAppleComposerBar(
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) {
                             val label = if (placeholder.trimEnd('.', '…') == "Ask Cyclone") "Ask Cyclone…" else placeholder
-                            Text(label, color = AskPlaceholder, fontSize = 17.sp, maxLines = 1,
+                            Text(status?:label, color = if(selectedGlass)Color.White else AskPlaceholder, fontSize = 17.sp, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                         field()
@@ -160,8 +170,9 @@ internal fun OverlayAppleComposerBar(
             // Tap to talk, or hold while speaking and let go; a bounce or a quick second touch never stops it.
             VoiceOrbButton(
                 listening = voiceListening, enabled = !working,
-                description = if (voiceListening) "Listening. Tap to stop" else "Dictate request. Tap, or hold while you speak",
+                description = if(status!=null)"Dictation. Tap to stop" else if (voiceListening) "Listening. Tap to stop" else "Dictate request. Tap, or hold while you speak",
                 onStart = onDictate, onStop = onStopDictation, palette = GlassPalette.ASK_COBALT,
+                dockWell=dockWell, wellStatus=status,
             ) { tint -> SignatureIcon(SignatureGlyph.MIC, color = tint) }
             OverlayRequestAction(working, paused, taskKey, text.isNotBlank(), onPrimary, onPause, onStop, onSendWhileWorking,
                 onLive = onLive?.takeIf { !voiceListening })

@@ -831,6 +831,19 @@ internal fun V39AiChatPage(
 
 @Composable
 private fun AskCycloneVoiceMode(onClose: () -> Unit) {
+    if (com.cyclone.mobile.ui.overlay.water.waterSelected()) {
+        // RecognizerIntent owns its microphone, surface and permission flow. No local listening claim.
+        androidx.activity.compose.BackHandler(onBack = onClose)
+        Box(Modifier.fillMaxSize().background(AskGlass.PaintedChrome.copy(alpha=.62f)),contentAlignment=Alignment.Center){
+            Column(Modifier.padding(24.dp).askGlass(32.dp,GlassTier.CHROME,smoke=AskGlass.SHEET_SMOKE).padding(24.dp),
+                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("System dictation",style=MaterialTheme.typography.titleLarge,color=AskGlass.Ink)
+                Text("Continue in the system voice window.",style=MaterialTheme.typography.bodyMedium,color=AskGlass.Muted)
+                AskRoundChip("Back to Ask",onClose,size=56.dp){Icon(CycloneIcons.Close,null,Modifier.size(22.dp),tint=AskGlass.Ink)}
+            }
+        }
+        return
+    }
     val palette = GlassPalette.ASK_COBALT
     androidx.activity.compose.BackHandler(onBack = onClose)
     Box(

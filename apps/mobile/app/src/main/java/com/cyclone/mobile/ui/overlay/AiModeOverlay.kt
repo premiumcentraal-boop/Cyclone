@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -475,13 +476,28 @@ object DriverOverlay {
             val turn by session.turn.collectAsState()
             val level by session.level.collectAsState()
             val face = remember(turn) { VoiceFace.of(turn) }
+            val premium=com.cyclone.mobile.ui.overlay.water.waterSelected()
+            val receipt=if(premium && turn.taskLive){
+                val input by session.inputEvidence.collectAsState();val output by session.outputEvidence.collectAsState()
+                val secret by com.cyclone.mobile.secrets.SecretsCardRuntime.state.collectAsState()
+                val capture by com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.collectAsState()
+                val sharing by com.cyclone.mobile.capture.LiveCaptureSessionManager.state.collectAsState()
+                val owner=com.cyclone.mobile.owner.rememberOwnerMoment()
+                val protected=secret?.visible==true || owner!=null || capture.held ||
+                    sharing.phase!=com.cyclone.mobile.capture.ScreenSharePhase.OFF ||
+                    taskVoiceLocked(context)
+                val ordinary=com.cyclone.mobile.voice.workGlassEligible(turn,protected)
+                com.cyclone.mobile.voice.workGlassAudio(turn,protected,input,output) to ordinary
+            }else com.cyclone.mobile.voice.GlassAudio.QUIET to false
+            val audio=receipt.first
+            val panelFace=com.cyclone.mobile.voice.pendingGlassFace(face,turn,receipt.second,audio)
             com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight()
             val enter = remember { MutableTransitionState(false).apply { targetState = true } }
             // The overlay's one spring (OverlayMotion), growing up from the bottom edge; Lite only fades.
             val rise = if (OverlayLite.active) fadeIn(OverlayMotion.float)
                 else fadeIn(OverlayMotion.float) + androidx.compose.animation.expandVertically(OverlayMotion.size, expandFrom = Alignment.Bottom)
             AnimatedVisibility(enter, enter = rise) {
-                AiModePanel(face, level, onOrb = session::tap, onStop = session::stop, onNotNow = session::notNow)
+                AiModePanel(panelFace, level, onOrb = session::tap, onStop = session::stop, onNotNow = session::notNow,audio=audio)
             }
         }
 
@@ -576,12 +592,14 @@ object DriverOverlay {
  * grows and shrinks with its words on the overlay's spring (still in Lite).
  */
 @Composable
-internal fun AiModePanel(face: VoiceFace, level: Float, onOrb: () -> Unit, onStop: () -> Unit, onNotNow: () -> Unit) {
+internal fun AiModePanel(face: VoiceFace, level: Float, onOrb: () -> Unit, onStop: () -> Unit, onNotNow: () -> Unit, audio:com.cyclone.mobile.voice.GlassAudio=com.cyclone.mobile.voice.GlassAudio.QUIET) {
     val radius = OverlayStackGeometry.CARD_RADIUS_DP.dp
     val palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
     Column(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             .tiltGlass(radius, dots = !OverlayLite.active, palette = palette)
+            .then(if(audio.active)Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(radius))
+                .then(vocalGlass(audio,com.cyclone.mobile.ui.overlay.water.waterAccess().let{it.noMotion||it.extendedContrast}||OverlayLite.active))else Modifier)
             .then(if (OverlayLite.active) Modifier else Modifier.animateContentSize(OverlayMotion.size))
             .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

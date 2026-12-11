@@ -196,6 +196,7 @@ fun GlassRoundButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     size: Dp = 46.dp,
+    dockWell: (@Composable ()->Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -203,13 +204,15 @@ fun GlassRoundButton(
         modifier.size(size)
             .pressGlow(interaction)
             .clip(CircleShape)
-            .background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f))))
-            .litRim()
+            .then(if(dockWell!=null)Modifier else Modifier
+                .background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f)))).litRim())
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-        content = content,
-    )
+    ) {
+        dockWell?.invoke()
+        content()
+    }
 }
 
 /** The soft pill text sits on: no edge, fully rounded, so the dots show faintly through it. */
@@ -233,6 +236,8 @@ fun VoiceOrbButton(
     onStop: () -> Unit,
     pushToTalk: Boolean = true,
     palette: GlassPalette = GlassPalette.TEAL,
+    dockWell: (@Composable ()->Unit)? = null,
+    wellStatus:String?=null,
     content: @Composable BoxScope.(tint: Color) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -249,19 +254,19 @@ fun VoiceOrbButton(
             VoicePress.Action.NONE -> Unit
         }
     }
-    val motion = if (listening) rememberInfiniteTransition(label = "Voice orb") else null
+    val motion = if (listening && dockWell==null) rememberInfiniteTransition(label = "Voice orb") else null
     val swirl = motion?.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl")
     val breath = motion?.animateFloat(0f, 1f, infiniteRepeatable(tween(2_400), RepeatMode.Reverse), label = "Breath")
     Box(
         Modifier.size(46.dp)
             .pressGlow(interaction)
-            .drawBehind { if (listening) drawVoiceOrb(swirl?.value ?: 0f, breath?.value ?: 0f, palette) }
+            .drawBehind { if (listening && dockWell==null) drawVoiceOrb(swirl?.value ?: 0f, breath?.value ?: 0f, palette) }
             .clip(CircleShape)
             .then(
-                if (listening) Modifier
+                if (listening || dockWell!=null) Modifier
                 else Modifier.background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f))))
             )
-            .litRim()
+            .then(if(dockWell==null)Modifier.litRim() else Modifier)
             .pointerInput(pushToTalk) {
                 detectTapGestures(onPress = voicePress@{
                     val down = android.os.SystemClock.uptimeMillis()
@@ -281,7 +286,7 @@ fun VoiceOrbButton(
             .semantics {
                 role = Role.Button
                 contentDescription = description
-                stateDescription = if (listening) "Listening" else "Not listening"
+                stateDescription = wellStatus ?: if (listening) "Listening" else "Not listening"
                 onClick(label = if (listening) "Stop" else "Talk") {
                     if (isListening) stop() else if (canStart) start()
                     true
@@ -289,9 +294,10 @@ fun VoiceOrbButton(
             },
         contentAlignment = Alignment.Center,
     ) {
+        dockWell?.invoke()
         val cobalt = palette == GlassPalette.ASK_COBALT
         val ink = if (cobalt) palette.rim else Ink
-        content(if (listening) { if (cobalt) palette.body.third else Color(0xFF052528) }
+        content(if(dockWell!=null)Color.White.copy(alpha=if(enabled || listening)1f else .45f) else if (listening) { if (cobalt) palette.body.third else Color(0xFF052528) }
             else ink.copy(alpha = if (enabled) 1f else 0.45f))
     }
 }

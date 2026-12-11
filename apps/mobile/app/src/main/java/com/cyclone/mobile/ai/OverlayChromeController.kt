@@ -200,7 +200,7 @@ class OverlayChromeController(
     private fun hideLockedWindows(): Boolean {
         if (!lockScreenBlocked()) return false
         val attached = listOfNotNull(root, haloRoot, shareRoot, sheetRoot, touchLayer)
-        if (attached.any { it.visibility == View.VISIBLE }) { speechRecognizer?.cancel(); voiceSession = false }
+        if (attached.any { it.visibility == View.VISIBLE }) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false }
         attached.forEach { it.visibility = View.GONE }
         blurWindows.sync(emptyList(), 0, 0, visible = false)
         return true
@@ -299,6 +299,7 @@ class OverlayChromeController(
     private var reportedImeBottomPx = 0
     private var speechRecognizer: SpeechRecognizer? = null
     /** A recognition session is running; a second start must not restart it (a restart ends it with an error). */
+    private val glassAudio = com.cyclone.mobile.voice.GlassAudioEvidence()
     private var voiceSession = false
     private var voiceSessionAt = 0L
     /** The last layout pass changed a window's params or visibility (alpha.134): only then must a yield wait. */
@@ -368,7 +369,8 @@ class OverlayChromeController(
                             com.cyclone.mobile.ui.overlay.BackgroundTaskGlass(backgroundTask!!) { onAction(OverlayUserAction.ASK_CYCLONE) }
                         }
                     } else {
-                        CompositionLocalProvider(LocalOverlayImeBottomPx provides imeBottomPx) {
+                        val evidence by glassAudio.state.collectAsState()
+                        CompositionLocalProvider(LocalOverlayImeBottomPx provides imeBottomPx, com.cyclone.mobile.ui.overlay.LocalAskAudio provides evidence) {
                             OverlayChrome(
                                 snapshot = latest,
                                 compactSnapshot = com.cyclone.mobile.ui.overlay.OverlayChromeRuntime::snapshot,
@@ -534,6 +536,7 @@ class OverlayChromeController(
             hostGestureYielded = 0
             rootAttachedOnce = false
             resetIdleActivation()
+            glassAudio.clear()
             speechRecognizer?.destroy()
             voiceSession = false
             speechRecognizer = null
@@ -1106,11 +1109,12 @@ class OverlayChromeController(
             val now = android.os.SystemClock.uptimeMillis()
             if (voiceSession && now - voiceSessionAt < 60_000L) return@onMain
             val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(service).also {
-                it.setRecognitionListener(OverlayRecognitionListener())
                 speechRecognizer = it
             }
             // Clear any session the recognizer still holds, so starting never fails as busy.
+            val epoch=glassAudio.begin()
             recognizer.cancel()
+            recognizer.setRecognitionListener(OverlayRecognitionListener(epoch))
             voiceSession = true
             voiceSessionAt = now
             onVoiceStateChanged(true, null, OverlayCopy.LISTENING)
@@ -1139,7 +1143,7 @@ class OverlayChromeController(
                 )
                 return@onMain
             }
-            if (voiceSession) { speechRecognizer?.cancel(); voiceSession = false; onVoiceStateChanged(false, null, null) }
+            if (voiceSession) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false; onVoiceStateChanged(false, null, null) }
             // The keyboard leaves with the Ask bar.
             root?.let { v -> runCatching { service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0) } }
             com.cyclone.mobile.ui.overlay.DriverOverlay.live(service)
@@ -1157,21 +1161,25 @@ class OverlayChromeController(
                 onVoiceStateChanged(false, null, null)
                 return@onMain
             }
+            glassAudio.finish()
             speechRecognizer?.stopListening() ?: run {
+                glassAudio.clear()
                 voiceSession = false
                 onVoiceStateChanged(false, null, null)
             }
         }
     }
 
-    private inner class OverlayRecognitionListener : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+    private inner class OverlayRecognitionListener(private val epoch:Long) : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) { if(voiceSession) glassAudio.ready(epoch) }
+        override fun onBeginningOfSpeech() { if(voiceSession) glassAudio.input(epoch) }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() { glassAudio.finish(epoch) }
 
         override fun onError(error: Int) {
+            if(!glassAudio.current(epoch)) return
+            glassAudio.clear(epoch)
             voiceSession = false
             val message = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Try speaking again."
@@ -1183,6 +1191,8 @@ class OverlayChromeController(
         }
 
         override fun onResults(results: Bundle?) {
+            if(!glassAudio.current(epoch)) return
+            glassAudio.clear(epoch)
             voiceSession = false
             val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             // Plan 65 R1: the words wait in the field for Send; their decision can be ready by then.
@@ -1191,6 +1201,7 @@ class OverlayChromeController(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if(!glassAudio.current(epoch)) return
             val transcript = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             if (!transcript.isNullOrBlank()) {
                 // Plan 65 R1: decide while they speak, once the words have held still for a moment.

@@ -43,7 +43,10 @@ class DriveVoiceFallbackContractTest {
         val stt = voice("SpeechToText.kt")
         assertTrue(stt.contains("SpeechRecognizer.createOnDeviceSpeechRecognizer(context)"))
         assertTrue(stt.contains("if (!first.tryStandard) return@withContext first.result"))
-        assertTrue(stt.contains("attempt(SpeechRecognizer.createSpeechRecognizer(context), language, onLevel).result"))
+        // Both attempts retain the same level observer; the extra receipt only reports actual speech onset/end.
+        assertTrue(stt.contains("attempt(SpeechRecognizer.createOnDeviceSpeechRecognizer(context), language, onSpeech,onLevel)"))
+        assertTrue(stt.contains("attempt(SpeechRecognizer.createSpeechRecognizer(context), language, onSpeech,onLevel).result"))
+        assertTrue(stt.contains("onBeginningOfSpeech() {if(continuation.isActive)onSpeech(true)}"))
     }
 
     @Test fun nothingOfTheVoiceIsKept() {

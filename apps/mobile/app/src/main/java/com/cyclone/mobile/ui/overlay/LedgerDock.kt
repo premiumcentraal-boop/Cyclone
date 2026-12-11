@@ -101,7 +101,7 @@ private fun glyph(label:String):ImageVector {
 @Composable internal fun CommandPause(r:SideRoute,id:Any?,enabled:Boolean,held:Boolean,setHeld:(Boolean)->Unit,inlay:WaterDecor?,tap:()->Boolean,stop:()->Boolean) {
     Box(Modifier.size(48.dp).then(intentTarget(id,enabled,if(r.paused)"Resume task"else "Pause task",
         (if(r.paused)"Paused"else "Working")+". Hold, then release to stop.",setHeld,tap,stop)),contentAlignment=Alignment.Center){
-        Spacer(waterRecess(Modifier.size(36.dp).printedInk(4),inlay,round=true))
+        DockControlWell(inlay,Modifier.printedInk(4))
         if(held)Canvas(Modifier.size(13.dp)){drawRoundRect(ink,cornerRadius=androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))}
         else Icon(if(r.paused)CycloneIcons.PlayArrow else CycloneIcons.Pause,null,Modifier.size(21.dp),tint=ink)
     }
@@ -110,7 +110,7 @@ private fun glyph(label:String):ImageVector {
     if(trial==null)return
     Box(Modifier.size(48.dp).clickable(enabled=enabled,role=Role.Button,onClickLabel="Add a voice note",onClick=onClick)
         .semantics{contentDescription="Add a voice note to this run"},contentAlignment=Alignment.Center){
-        Spacer(waterRecess(Modifier.size(36.dp).printedInk(5),inlay,round=true));Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=ink)
+        DockControlWell(inlay,Modifier.printedInk(5));Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=ink)
     }
 }
 @Composable private fun NoteAction(label:String,doIt:()->Unit) {
