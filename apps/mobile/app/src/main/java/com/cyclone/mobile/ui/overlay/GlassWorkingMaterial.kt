@@ -37,7 +37,7 @@ import com.kyant.backdrop.backdrops.*
     val source=decor.takeIf{route==WaterRoute.OWNED}
     val rear=if(source!=null)rememberLayerBackdrop()else null
     val inlay=rear?.let{ remember(it){WaterDecor(it,false)} }
-    val shape=remember(cut){ShoreShape(cut.trim.dp,cut.power)}
+    val shape=remember(cut){waterOutline(cut)}
     // No owned source (over other apps): Android's window blur sits behind the pill and the smoke thins over it.
     val blur=if(source==null&&route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cut.trim.dp) else null
     Box(Modifier.then(blur?.modifier?:Modifier).clip(shape)){
@@ -129,7 +129,7 @@ internal class AskControlField(val route:WaterRoute,val decor:WaterDecor?,val re
 
 /** Decoration only. The existing editor and all actual actions remain above this layer. */
 @Composable internal fun AskWaterShell(owned:Boolean,modifier:Modifier=Modifier,field:AskControlField=rememberAskControlField(owned)) {
-    val panel=if(!owned && field.route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(32.dp) else null
+    val panel=if(!owned && field.route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(LocalWaterCut.current.trim.dp) else null
     val blur=panel?.modifier?:Modifier
     val blurLift=panel?.lift?:{0f}
     val rear=field.rear

@@ -61,10 +61,13 @@ private val smoke=GlassPalette.VEIL
 /** Home / Ask owner adapter. Recheck live identity and eligibility even if the pointer outlives a recompose.
  * No global stop, approval, resume-after-secret, direct engine control or override switch. */
 @Composable internal fun ActiveSideCard(t:WorkspaceTaskUi,r:SideRoute,folded:Boolean,onFold:()->Unit,
-                                        diversion:PlanDiversion?=null){
+                                        diversion:PlanDiversion?=null,overlay:Boolean=false,current:()->Boolean={true}){
     val context=LocalContext.current
-    SideCard(t,r,folded,onFold,diversion){cmd,explicit->
-        if(OverlayGesturePassthrough.injectedRecently())return@SideCard false
+    // Over other apps the card reads a mission's change of plan itself, so it stays inside the card (never a panel).
+    val live by MindMissions.live.collectAsState()
+    val shownDiversion=diversion?:if(overlay)live?.takeIf{t.taskId=="mission-${it.id}"}?.let(PlanDiversion::of) else null
+    SideCard(t,r,folded,onFold,shownDiversion,overlay,current){cmd,explicit->
+        if(OverlayGesturePassthrough.injectedRecently()||!current())return@SideCard false
         val task=WorkspaceTasks.state.value?.takeIf{it.taskId==r.task}
             ?:MindMissions.behindTasks.value.firstOrNull{it.taskId==r.task}?:return@SideCard false
         val req=if(TaskEngines.of(task)==TaskEngine.MIND)MindMissions.inbox.openFor(task.taskId.removePrefix(TaskEngines.MIND_TASK_PREFIX)) else null
@@ -76,7 +79,8 @@ private val smoke=GlassPalette.VEIL
 
 /** Only one responsive form is ever mounted. The tiny Cy face is the only reopen target. */
 @Composable internal fun SideCard(t:WorkspaceTaskUi,r:SideRoute,folded:Boolean,onFold:()->Unit,
-                                  diversion:PlanDiversion?,send:(TaskCommand,Boolean)->Boolean){
+                                  diversion:PlanDiversion?,overlay:Boolean=false,current:()->Boolean={true},
+                                  send:(TaskCommand,Boolean)->Boolean){
     val snapshot=remember(t){TaskPresentationProjector.project(t)}
     val steps=OverlayGlassCopy.steps(snapshot.milestones)
     val rawNow=steps.lastOrNull{it.state==SemanticStepState.ACTIVE}?.label?:snapshot.currentMilestone?:t.message
@@ -84,7 +88,8 @@ private val smoke=GlassPalette.VEIL
     val done=steps.filter{it.state==SemanticStepState.DONE}.takeLast(2)
     val cy by CyLook.enabled.collectAsState()
     val quiet=rememberReducedMotion()||OverlayLite.active
-    val focus=LocalWindowInfo.current.isWindowFocused
+    // Over other apps the overlay window never takes focus (the app below keeps it); its own boundary checks stand in.
+    val focus=LocalWindowInfo.current.isWindowFocused||overlay
     val owner=LocalLifecycleOwner.current
     val lifecycleState by owner.lifecycle.currentStateAsState()
     var incarnation by remember(r,folded,focus){mutableIntStateOf(0)}
@@ -104,7 +109,7 @@ private val smoke=GlassPalette.VEIL
         com.cyclone.mobile.capture.LiveCaptureSessionManager.state.value.phase==com.cyclone.mobile.capture.ScreenSharePhase.OFF && focus && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         !OverlayGesturePassthrough.injectedRecently() && !OverlayExternalInteraction.active.value &&
         com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible!=true &&
-        OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING}
+        OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING && current()}
     val enabled=disclose&&focus&&lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val config=androidx.compose.ui.platform.LocalConfiguration.current
     val id=listOf(r,folded,focus,incarnation,disclose,config.orientation,config.screenWidthDp,config.screenHeightDp)

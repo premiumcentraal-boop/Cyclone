@@ -530,6 +530,21 @@ private fun ComposerPanel(
                             !snapshot.userPaused&&!mindPaused&&!needsYou&&!upperVisible&&!attached&&keyboardHeightDp==0&&
                             !snapshot.voiceListening&&snapshot.composerText.isBlank()&&face==BarFace.WHISPER&&
                             !instantRun&&!minimized&&!explicitComposer&&sharing.phase==ScreenSharePhase.OFF) {
+                        // Glass over other apps: the run shows the same working card as inside the app (what it checked,
+                        // what it does now, what comes next), not only the small capsule. Its grip folds it into the
+                        // capsule and Cy opens it again; every button goes through Task Kit.
+                        val runCard = task?.takeIf { com.cyclone.mobile.ui.overlay.water.waterSelected() && ending == null && !instantRun && compactWorking }
+                        val runRoute = runCard?.let { SideRoutes.from(it, null) }
+                        if (runCard != null && runRoute != null) {
+                            var cardFolded by remember(runCard.taskId) { mutableStateOf(false) }
+                            ActiveSideCard(runCard, runRoute, cardFolded, { cardFolded = !cardFolded }, overlay = true,
+                                current = {
+                                    controlBoundary && face == shown && compactWorking &&
+                                        compactTaskScope(workspace) == compactTaskScope(WorkspaceTasks.state.value) &&
+                                        com.cyclone.mobile.owner.OwnerMomentsRuntime.current() == null &&
+                                        com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible != true
+                                })
+                        } else
                         WhisperCapsule(
                             appPackage = task?.let { WorkingApp.forTask(it.taskId, it.packageName) } ?: foregroundApp,
                             ending = ending,

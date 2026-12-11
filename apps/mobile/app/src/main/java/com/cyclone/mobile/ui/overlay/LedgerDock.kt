@@ -151,7 +151,7 @@ private fun glyph(label:String):ImageVector {
     val declared=if(r.paused)"Paused"else "Working"
     val scope=Modifier.fillMaxWidth()
     val blur=if(route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cut.trim.dp) else null
-    val skin=when(route){WaterRoute.OWNED->scope.clip(remember(cut.trim,cut.power){ShoreShape(cut.trim.dp,cut.power)})
+    val skin=when(route){WaterRoute.OWNED->scope.clip(remember(cut){waterOutline(cut)})
         else->waterShell(scope.then(blur?.modifier?:Modifier),null,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},dockPop=true)}
     val meter=remember(book,voice,style,trial){DockInkMeter()}
     CompositionLocalProvider(LocalDockInkMeter provides meter){

@@ -1,5 +1,8 @@
 package com.cyclone.mobile.ui.overlay
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
 import com.cyclone.mobile.ui.v32.CycloneSignatureCard
@@ -46,6 +49,22 @@ import com.cyclone.mobile.ui.v32.CycloneTaskVisualState
 @Composable
 fun BackgroundTaskGlass(task: WorkspaceTaskUi, onAsk: () -> Unit) {
     val outsideCyclone = DeviceState.currentPackage != "com.cyclone.mobile"
+    // With Glass chosen, a run the overlay shows while it is otherwise idle wears the same Glass working card as the
+    // run's own overlay and the app (it used to swap to this older ribbon, so the look flipped mid-run). A handover
+    // or other owner step keeps the ribbon below with its explicit buttons.
+    val glassRoute = if (com.cyclone.mobile.ui.overlay.water.waterSelected()) SideRoutes.from(task, null) else null
+    if (glassRoute != null) {
+        com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight()
+        var folded by androidx.compose.runtime.remember(task.taskId) { androidx.compose.runtime.mutableStateOf(false) }
+        Box(
+            Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = OverlayChromeContract.COMPOSER_BOTTOM_GAP_DP.dp),
+        ) {
+            ActiveSideCard(task, glassRoute, folded, { folded = !folded }, overlay = true,
+                current = { com.cyclone.mobile.owner.OwnerMomentsRuntime.current() == null })
+        }
+        return
+    }
     Column(
         Modifier
             .fillMaxWidth()

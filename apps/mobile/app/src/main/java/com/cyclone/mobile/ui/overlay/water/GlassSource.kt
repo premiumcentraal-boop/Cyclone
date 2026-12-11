@@ -40,8 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * logged, sent or kept after the glass leaves the screen. A window that forbids capture (FLAG_SECURE: banking,
  * codes) returns no picture: the glass then shows its capture-free frosted look and nothing is retried for it.
  *
- * Freshness: while the app under the glass moves (scroll, content change) the picture is withheld and Android's live
- * blur shows instead; once it settles a new picture is taken. During a run Cyclone's own observations feed it and no
+ * Freshness: while the app under the glass moves (scroll, content change) the last picture stays, so the glass keeps
+ * one look instead of flipping to Android's plain blur; once the app settles a new picture replaces it. During a run Cyclone's own observations feed it and no
  * extra capture is taken, so the agent's screenshot budget is never spent on looks.
  */
 object GlassSource {
@@ -119,8 +119,6 @@ object GlassSource {
     const val SETTLE_MS = 380L
     /** Never two looks-only captures closer than this (Android limits accessibility screenshots). */
     const val MIN_INTERVAL_MS = 900L
-    /** A picture older than this is not shown. */
-    const val MAX_AGE_MS = 30_000L
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
@@ -261,8 +259,9 @@ object GlassSource {
             }
         }
         val current by frame.collectAsState()
-        val move by moving.collectAsState()
-        val shown = current?.takeIf { enabled && !move && SystemClock.uptimeMillis() - it.takenAt < MAX_AGE_MS }
+        // The last picture holds while the app below moves or a run acts: swapping to the plain blur and back made
+        // the glass flip between two looks. It is freed when the overlay hides (clear()).
+        val shown = current?.takeIf { enabled }
         return remember(shown) { shown?.let { WaterDecor(ScreenBackdrop(it), false) } }
     }
 }

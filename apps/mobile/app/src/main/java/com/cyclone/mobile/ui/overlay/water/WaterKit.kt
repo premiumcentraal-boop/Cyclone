@@ -139,6 +139,9 @@ internal val LocalWaterReduced=staticCompositionLocalOf<Boolean?>{null}
     }
     return access.value
 }
+/** The outline of a glass panel. Liquid Glass uses a plain rounded rectangle: Android's cross-window blur behind the
+ * panel and the lens are cut with plain rounded corners, so a squircle rim drawn over them never lined up. */
+internal fun waterOutline(cut:WaterCut,radius:Dp=cut.trim.dp):Shape=if(cut.liquid)RoundedCornerShape(radius) else ShoreShape(radius,cut.power)
 /** Immutable 3.2-power corner patches with straight sides. Matches the shader's signed edge field. */
 internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{
     override fun createOutline(size:Size,layoutDirection:LayoutDirection,density:Density):Outline{
@@ -174,7 +177,7 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
 @Composable internal fun waterShell(modifier:Modifier,decor:WaterDecor?,cut:WaterCut,night:Boolean=false,compact:Boolean=false,
     opaque:Boolean=false,lift:()->Float={0f},readEnd:Float=217f,paused:Boolean=false,dockPop:Boolean=false,meter:DockInkMeter?=null):Modifier{
     val rad=if(compact)34.dp else cut.trim.dp
-    val shape=remember(rad,compact,cut.power){if(compact)RoundedCornerShape(percent=50)else ShoreShape(rad,cut.power)}
+    val shape=remember(rad,compact,cut.power,cut.liquid,dockPop){if(compact)RoundedCornerShape(percent=50)else if(dockPop)waterOutline(cut,rad)else ShoreShape(rad,cut.power)}
     val hw=LocalView.current.isHardwareAccelerated;val preview=LocalInspectionMode.current
     val shader=remember(decor!=null,cut.program,compact,hw,preview){if(decor==null||compact||(!hw&&!preview))null else runCatching{RuntimeShader(cut.program)}.getOrNull()}
     var failed by remember(shader){mutableStateOf(false)}
