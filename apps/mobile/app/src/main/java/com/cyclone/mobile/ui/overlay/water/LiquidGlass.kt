@@ -86,7 +86,10 @@ internal data class LiquidLook(val film: Float, val tint: Color, val saturation:
         fun of(tone: GlassSource.Tone?): LiquidLook {
             if (tone == null || tone.luma.isNaN()) return LiquidLook(UNKNOWN, GRAPHITE, SATURATION, 0f)
             val luma = tone.luma.coerceIn(0f, 1f)
-            val t = smooth((luma - .22f) / .66f)
+            // Type must read over the brightest part under the glass (a white search field under half the bar),
+            // so the film follows the mean and the brightest cell together.
+            val readable = ((luma + tone.peak.coerceIn(luma, 1f)) / 2f)
+            val t = smooth((readable - .22f) / .66f)
             val colour = smooth(tone.chroma / .3f)
             val bright = smooth((luma - .5f) / .4f)
             // The background's own hue at a fixed dark brightness; grey backgrounds keep graphite.

@@ -78,7 +78,7 @@ internal fun glassIdleCanAct(context:Context):Boolean{
     Box(Modifier.fillMaxWidth().padding(bottom=8.dp).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).only(WindowInsetsSides.Bottom)),contentAlignment=Alignment.Center){
         GlassTaskMini(decor,route,LocalWaterCut.current,cy,false,true,true,onExpand,idle=true){inlay->
             Box(Modifier.size(48.dp).clickable(role=Role.Button,onClick=onVoice).semantics{contentDescription="Dictate a request"},contentAlignment=Alignment.Center){
-                Spacer(waterRecess(Modifier.size(36.dp),inlay,round=true));Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=Color.White)
+                DockControlWell(inlay);Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=Color.White)
             }
         }
     }
@@ -103,9 +103,13 @@ internal fun glassIdleCanAct(context:Context):Boolean{
     }
 }
 
-/** Exact 36dp round well used by the Working dock, with no hit region, motion or semantics of its own. */
+/** The round face under a Glass control (pause, voice, the idle mic). With Liquid Glass it is the Ask bar's Send face:
+ * 46dp, a faint radial lens and the directional rim whose bright arc follows the phone's tilt ([litRim] / GlassLight),
+ * so Add, Voice, Send, Pause and the dock mic share one face. The previous cut keeps its 36dp refracted recess.
+ * Decoration only: no hit region, motion or semantics of its own. */
 @Composable internal fun DockControlWell(field:WaterDecor?,modifier:Modifier=Modifier) {
-    Spacer(waterRecess(Modifier.size(36.dp).then(modifier),field,round=true))
+    if(LocalWaterCut.current.liquid)com.cyclone.mobile.ui.overlay.glass.AskSendFace(modifier)
+    else Spacer(waterRecess(Modifier.size(36.dp).then(modifier),field,round=true))
 }
 
 internal class AskControlField(val route:WaterRoute,val decor:WaterDecor?,val rear:LayerBackdrop?,

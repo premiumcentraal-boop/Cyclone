@@ -60,7 +60,7 @@ object GlassSource {
     }
 
     /** Mean brightness and colour (sRGB 0..1) of a region. Numbers only; never the picture itself. */
-    data class Tone(val luma: Float, val red: Float, val green: Float, val blue: Float) {
+    data class Tone(val luma: Float, val red: Float, val green: Float, val blue: Float, val peak: Float = luma) {
         /** How colourful the region is: 0 for white, grey or black. */
         val chroma: Float get() = maxOf(red, green, blue) - minOf(red, green, blue)
     }
@@ -74,12 +74,13 @@ object GlassSource {
             if (x + w <= 0f || y + h <= 0f || x >= 1f || y >= 1f) return null
             val c0 = (x * columns).toInt().coerceIn(0, columns - 1); val c1 = ((x + w) * columns).toInt().coerceIn(c0, columns - 1)
             val r0 = (y * rows).toInt().coerceIn(0, rows - 1); val r1 = ((y + h) * rows).toInt().coerceIn(r0, rows - 1)
-            var sum = 0f; var red = 0f; var green = 0f; var blue = 0f; var n = 0
+            var sum = 0f; var red = 0f; var green = 0f; var blue = 0f; var n = 0; var peak = 0f
             for (r in r0..r1) for (c in c0..c1) {
                 val i = r * columns + c
+                peak = maxOf(peak, cells[i])
                 sum += cells[i]; red += colours[i * 3]; green += colours[i * 3 + 1]; blue += colours[i * 3 + 2]; n++
             }
-            return if (n == 0) null else Tone(sum / n, red / n, green / n, blue / n)
+            return if (n == 0) null else Tone(sum / n, red / n, green / n, blue / n, peak)
         }
 
         companion object {

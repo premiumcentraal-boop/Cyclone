@@ -95,4 +95,10 @@ class LiquidGlassTest {
         assertEquals(0x33 / 255f, t.red, 1e-3f); assertEquals(0x66 / 255f, t.green, 1e-3f); assertEquals(1f, t.blue, 1e-3f)
         assertEquals(1f - 0x33 / 255f, t.chroma, 1e-3f)
     }
+
+    @Test fun aWhiteFieldUnderPartOfTheGlassThickensTheFilm() {
+        val even = LiquidLook.of(GlassSource.Tone(.4f, .4f, .4f, .4f, peak = .4f))
+        val split = LiquidLook.of(GlassSource.Tone(.4f, .4f, .4f, .4f, peak = .97f))
+        assertTrue(split.film > even.film + .1f)
+    }
 }

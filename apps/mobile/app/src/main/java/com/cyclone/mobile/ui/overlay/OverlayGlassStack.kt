@@ -830,7 +830,7 @@ internal fun WhisperCapsule(
             Box(Modifier.size(48.dp).then(intentTarget(controlScope to paused,controlEnabled,
                 if(paused)"Resume request"else "Pause request",state+". Hold, then release to stop.",{held=it},
                 {if(!valid())false else {onPause();true}},{if(!valid())false else {onStop();true}})),contentAlignment=Alignment.Center){
-                Spacer(waterRecess(Modifier.size(36.dp),inlay,round=true))
+                DockControlWell(inlay)
                 if(held)Box(Modifier.size(13.dp).background(Color.White,RoundedCornerShape(2.dp)))
                 else Icon(if(paused)com.cyclone.mobile.ui.CycloneIcons.PlayArrow else com.cyclone.mobile.ui.CycloneIcons.Pause,null,Modifier.size(21.dp),tint=Color.White)
             }
