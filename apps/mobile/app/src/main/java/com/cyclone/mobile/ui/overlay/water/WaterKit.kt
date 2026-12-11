@@ -3,6 +3,7 @@ package com.cyclone.mobile.ui.overlay.water
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import com.cyclone.mobile.ui.overlay.glass.GlassLight
@@ -152,14 +153,19 @@ internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{
     }
 }
 /** How dense the no-source smoke is. clarity 0: no blur behind (dense, readable over any app). clarity 1: Android's
- * window blur is behind the panel, so the smoke thins to real frosted glass. Pure, so it is unit tested. */
+ * window blur is behind the panel and the glass is source-lit (B2): the blurred app behind supplies its colour and
+ * light, the tint only keeps white type readable, a little denser under the controls. Pure, so it is unit tested. */
 internal object WaterSmoke{
-    const val DENSE=.93f;const val FROSTED=.50f;const val COMPACT_DENSE=.94f;const val COMPACT_FROSTED=.54f;const val SHEEN=.10f
+    const val DENSE=.93f;const val FROSTED=.16f;const val COMPACT_DENSE=.94f;const val COMPACT_FROSTED=.20f
+    /** The lower part (the controls row) keeps this much more tint than the top. */
+    const val FLOOR=.14f
+    /** The white shoulder: a 1 px rim at the top edge (was a soft band over the top 45%), none outside the glass. */
+    const val RIM=.62f;const val RIM_SIDE=.14f
     fun clarity(lift:Float)=(lift/com.cyclone.mobile.ui.overlay.glass.GlassBlur.VEIL_LIFT).coerceIn(0f,1f)
     fun alpha(clarity:Float,compact:Boolean,top:Boolean):Float{
         val dense=if(compact)COMPACT_DENSE else DENSE;val frost=if(compact)COMPACT_FROSTED else FROSTED
         val a=dense+(frost-dense)*clarity.coerceIn(0f,1f)
-        return if(top)a else (a+.04f).coerceAtMost(1f)
+        return if(top)a else (a+FLOOR).coerceAtMost(1f)
     }
 }
 internal val Paper=Color(0xff101b31);internal val MutedPaper=Color(0xff263a52)
@@ -180,11 +186,20 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
         val base=if(decor==null)modifier.drawBehind{
                 val outline=shape.createOutline(size,layoutDirection,this)
                 val clear=WaterSmoke.clarity(lift())
-                val (top,bottom)=if(compact)Color(0xff35393d) to Color(0xff171a1d) else Color(0xff1a222c) to Color(0xff151b22)
+                // Neutral graphite: a coloured tint would fight the colour the backdrop supplies.
+                val (top,bottom)=if(compact)Color(0xff2c3034) to Color(0xff15181b) else Color(0xff161b21) to Color(0xff10141a)
                 drawOutline(outline,Brush.verticalGradient(listOf(top.copy(alpha=WaterSmoke.alpha(clear,compact,true)),
                     bottom.copy(alpha=WaterSmoke.alpha(clear,compact,false)))))
-                if(clear>0f)drawOutline(outline,Brush.verticalGradient(0f to Color.White.copy(alpha=WaterSmoke.SHEEN*clear),
-                    .45f to Color.Transparent))
+                if(clear>0f){
+                    // The 1 px white shoulder, inset so the blur and the light stay inside the glass (no exterior halo).
+                    val px=1.dp.toPx().coerceAtLeast(1f)
+                    val inset=shape.createOutline(Size(size.width-px,size.height-px),layoutDirection,this)
+                    translate(px/2f,px/2f){
+                        drawOutline(inset,Brush.verticalGradient(0f to Color.White.copy(alpha=WaterSmoke.RIM*clear),
+                            (24.dp.toPx()/size.height).coerceIn(.05f,.5f) to Color.White.copy(alpha=WaterSmoke.RIM_SIDE*clear),
+                            1f to Color.White.copy(alpha=WaterSmoke.RIM_SIDE*.4f*clear)),style=Stroke(px))
+                    }
+                }
             }
             else modifier.background(Color(0xff171c24),shape)
         if(dockPop && !compact)return base.clip(shape)
@@ -192,7 +207,9 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
             val outline=shape.createOutline(size,layoutDirection,this)
             val brush=Brush.linearGradient(listOf(Color.White.copy(alpha=.78f),Color.Transparent,Color.Black.copy(alpha=.22f)),
                 Offset.Zero,Offset(size.width,size.height))
-            onDrawWithContent{drawContent();drawOutline(outline,brush,style=Stroke(1.35.dp.toPx()))}
+            onDrawWithContent{drawContent()
+                // Over other apps with the blur behind, the 1 px shoulder above is the only edge light.
+                if(decor!=null||WaterSmoke.clarity(lift())<=0f)drawOutline(outline,brush,style=Stroke(1.35.dp.toPx()))}
         }
     }
     return modifier.drawBackdrop(backdrop=decor.backdrop,shape={shape},effects={

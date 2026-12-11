@@ -19,7 +19,9 @@ class WaterPolicyTest{
    assertEquals(1f,WaterSmoke.clarity(1f),.0001f)
    for(compact in listOf(false,true)){
      val dense=WaterSmoke.alpha(0f,compact,true);val frosted=WaterSmoke.alpha(1f,compact,true)
-     assertTrue(frosted<dense);assertTrue(frosted<=.6f);assertTrue(dense>=.9f)
+     assertTrue(frosted<dense);assertTrue(dense>=.9f)
+     // Source-lit: the backdrop supplies most of the light; the controls row keeps a little more tint than the top.
+     assertTrue(frosted<=.35f);assertTrue(WaterSmoke.alpha(1f,compact,false)>frosted)
      assertTrue(WaterSmoke.alpha(1f,compact,false)<=1f)
    }
  }
