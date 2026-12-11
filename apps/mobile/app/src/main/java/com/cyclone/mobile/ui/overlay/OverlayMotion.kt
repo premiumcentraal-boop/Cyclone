@@ -26,8 +26,11 @@ import androidx.compose.ui.unit.IntSize
 object OverlayMotion {
     /** Critically damped: the fastest settle with no bounce. */
     const val DAMPING = Spring.DampingRatioNoBouncy
-    /** About 320 ms to settle: quick, but slow enough to read as one gesture. */
-    const val STIFFNESS = 420f
+    /**
+     * About 230 ms to settle (was about 320 ms at 420): the overlay answers a tap at once and still reads as one
+     * gesture. Faster also means fewer frames of window resize while a card grows or folds.
+     */
+    const val STIFFNESS = 800f
 
     val float: FiniteAnimationSpec<Float> = spring(DAMPING, STIFFNESS, visibilityThreshold = 0.001f)
     val size: FiniteAnimationSpec<IntSize> = spring(DAMPING, STIFFNESS, visibilityThreshold = IntSize.VisibilityThreshold)
@@ -49,8 +52,8 @@ object OverlayMotion {
         sizeTransform = SizeTransform(clip = false) { _, _ -> if (OverlayLite.active) snap() else size },
     )
 
-    internal const val SWAP_IN_MS = 160
-    internal const val SWAP_OUT_MS = 120
+    internal const val SWAP_IN_MS = 110
+    internal const val SWAP_OUT_MS = 80
 
     /** A part of a card unfolding below what is already there. Lite fades it in at its full size (no per-frame resize). */
     fun unfold(): EnterTransition = if (OverlayLite.active) fadeIn(fade) else fadeIn(fade) + expandVertically(size, expandFrom = Alignment.Top)

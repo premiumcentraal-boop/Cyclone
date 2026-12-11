@@ -61,6 +61,13 @@ class TheConstantWorkStaysGone(unittest.TestCase):
         self.assertIn("if (com.cyclone.mobile.ui.overlay.OverlayLite.active) {", tilt)
         self.assertRegex(read(OVERLAY / "OverlayMotion.kt"), r"if \(OverlayLite\.active\) snap\(\)")
 
+    def test_the_overlay_moves_quickly(self):
+        motion = read(OVERLAY / "OverlayMotion.kt")
+        stiffness = float(re.search(r"const val STIFFNESS = ([0-9.]+)f", motion).group(1))
+        self.assertGreaterEqual(stiffness, 800, "the overlay's spring settles in about 230 ms or less")
+        swap_in = int(re.search(r"SWAP_IN_MS = (\d+)", motion).group(1))
+        self.assertLessEqual(swap_in, 120)
+
 
 if __name__ == "__main__":
     unittest.main()

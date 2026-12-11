@@ -3,6 +3,9 @@ package com.cyclone.mobile.ui.overlay.water
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
+import android.graphics.Paint
+import android.graphics.Picture
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -116,9 +119,15 @@ object GlassSource {
     /** Each image pixel covers this many screen pixels: the shader blurs anyway, so a third is plenty. */
     const val DOWNSCALE = 3
     /** Quiet time after the screen moves before a new picture is taken. */
-    const val SETTLE_MS = 380L
+    const val SETTLE_MS = 260L
     /** Never two looks-only captures closer than this (Android limits accessibility screenshots). */
     const val MIN_INTERVAL_MS = 900L
+    /** With no picture yet (the glass just appeared) only Android's own spacing applies (333 ms), so the glass gets
+     *  its picture sooner. */
+    const val FIRST_INTERVAL_MS = 350L
+    /** Android said "too soon" (an agent's or another service's screenshot just ran): try again after this. */
+    const val RETRY_MS = 360L
+    private const val MAX_RETRIES = 3
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
@@ -134,6 +143,9 @@ object GlassSource {
     @Volatile private var revision = 0L
     @Volatile private var lastCaptureAt = 0L
     @Volatile private var capturing = false
+    @Volatile private var retries = 0
+    /** Bumped by every clear(): a picture made before it is never shown after it. */
+    @Volatile private var epoch = 0L
     @Volatile private var agentBusy: () -> Boolean = { false }
     @Volatile private var capture: ((AccessibilityService.TakeScreenshotCallback) -> Boolean)? = null
 
@@ -169,18 +181,40 @@ object GlassSource {
 
     private val settle = Runnable { requestCapture() }
 
-    /** A Cyclone observation of the app window (no extra capture): reuse it. Safe from any thread. */
+    /**
+     * A Cyclone observation of the app window (no extra capture): reuse it. Safe from any thread. Only the downscale
+     * runs on the caller's thread (it owns [screen]); the colour grid runs on the glass's own thread and the hand-over
+     * on the main thread, so a run's observation is never held up by looks.
+     */
     fun ingest(screen: Bitmap, left: Int, top: Int) {
         if (!watching || screen.isRecycled) return
-        runCatching {
-            val w = (screen.width / DOWNSCALE).coerceAtLeast(1)
-            val h = (screen.height / DOWNSCALE).coerceAtLeast(1)
-            val source = if (screen.config == Bitmap.Config.HARDWARE) screen.copy(Bitmap.Config.ARGB_8888, false) else screen
-            val small = Bitmap.createScaledBitmap(source, w, h, true)
-            if (source !== screen) source.recycle()
-            publish(small, left, top, screen.width, screen.height)
+        val made = epoch
+        val small = runCatching { shrink(screen) }.getOrNull() ?: return
+        val width = screen.width; val height = screen.height
+        executor.execute {
+            if (!watching || made != epoch) { small.recycle(); return@execute }
+            runCatching { publish(small, left, top, width, height, made) }.onFailure { small.recycle() }
         }
     }
+
+    /** A third-size copy. A window capture (a GPU buffer) shrinks on the GPU: no full-size copy in CPU memory. */
+    private fun shrink(screen: Bitmap): Bitmap {
+        val w = (screen.width / DOWNSCALE).coerceAtLeast(1)
+        val h = (screen.height / DOWNSCALE).coerceAtLeast(1)
+        if (screen.config == Bitmap.Config.HARDWARE) gpuShrink(screen, w, h)?.let { return it }
+        val source = if (screen.config == Bitmap.Config.HARDWARE) screen.copy(Bitmap.Config.ARGB_8888, false) else screen
+        val small = Bitmap.createScaledBitmap(source, w, h, true)
+        if (source !== screen && source !== small) source.recycle()
+        return small
+    }
+
+    private fun gpuShrink(screen: Bitmap, w: Int, h: Int): Bitmap? = runCatching {
+        val picture = Picture()
+        picture.beginRecording(w, h).drawBitmap(screen, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+        picture.endRecording()
+        val gpu = Bitmap.createBitmap(picture, w, h, Bitmap.Config.HARDWARE)
+        try { gpu.copy(Bitmap.Config.ARGB_8888, false) } finally { gpu.recycle() }
+    }.getOrNull()
 
     /** The window under the glass refused capture (FLAG_SECURE). */
     fun refused() {
@@ -190,22 +224,31 @@ object GlassSource {
     }
 
     fun clear() {
+        epoch += 1
+        retries = 0
         main.removeCallbacks(settle)
         _frame.value = null
         _secure.value = false
         _moving.value = false
     }
 
-    private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int) {
-        revision += 1
-        lastCaptureAt = SystemClock.uptimeMillis()
+    /** Off the main thread: the colour grid. The hand-over is on the main thread, in order with clear(). */
+    private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int, made: Long) {
         val pixels = IntArray(small.width * small.height)
         small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
         val brightness = Brightness.of(pixels, small.width, small.height)
-        _frame.value = Frame(small.asImageBitmap(), IntOffset(left, top), IntSize(width, height),
-            width.toFloat() / small.width, revision, SystemClock.uptimeMillis(), brightness)
-        _secure.value = false
-        _moving.value = false
+        val image = small.asImageBitmap()
+        main.post {
+            // The glass left (or the window changed) while this picture was made: it is never shown.
+            if (!watching || made != epoch) { small.recycle(); return@post }
+            revision += 1
+            lastCaptureAt = SystemClock.uptimeMillis()
+            retries = 0
+            _frame.value = Frame(image, IntOffset(left, top), IntSize(width, height),
+                width.toFloat() / small.width, revision, SystemClock.uptimeMillis(), brightness)
+            _secure.value = false
+            _moving.value = false
+        }
     }
 
     private fun requestCapture() {
@@ -213,7 +256,9 @@ object GlassSource {
         val take = capture ?: return
         // A run's own observations feed the glass; looks never compete with the agent for a screenshot.
         if (agentBusy()) return
-        val wait = lastCaptureAt + MIN_INTERVAL_MS - SystemClock.uptimeMillis()
+        // The first picture only waits for Android's own spacing; later ones keep the slower looks-only pace.
+        val spacing = if (_frame.value == null) FIRST_INTERVAL_MS else MIN_INTERVAL_MS
+        val wait = lastCaptureAt + spacing - SystemClock.uptimeMillis()
         if (wait > 0) { main.postDelayed(settle, wait); return }
         capturing = true
         lastCaptureAt = SystemClock.uptimeMillis()
@@ -241,6 +286,13 @@ object GlassSource {
         override fun onFailure(errorCode: Int) {
             capturing = false
             if (Build.VERSION.SDK_INT >= 34 && errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) refused()
+            // Android spaces screenshots and another one just ran: try again shortly instead of waiting for the app
+            // below to move (the glass used to stay without its picture until then).
+            else if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retries < MAX_RETRIES) {
+                retries += 1
+                main.removeCallbacks(settle)
+                main.postDelayed(settle, RETRY_MS)
+            }
         }
     }
 

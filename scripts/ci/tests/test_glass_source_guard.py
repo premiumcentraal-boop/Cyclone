@@ -72,3 +72,19 @@ def test_a_hidden_or_locked_overlay_takes_no_picture():
     locked = controller[controller.index("private fun hideLockedWindows()"):]
     assert "GlassSource.overlayShown(false)" in locked[:locked.index("return true")]
     assert "GlassSource.overlayShown(visible)" in controller
+
+
+def test_a_picture_made_before_the_glass_left_is_never_shown():
+    body = code(SOURCE)
+    clear = body[body.index("fun clear()"):body.index("private fun publish(")]
+    assert "epoch += 1" in clear
+    publish = body[body.index("private fun publish("):body.index("private fun requestCapture()")]
+    # The hand-over happens on the main thread, in order with clear(), and checks nothing changed meanwhile.
+    assert "main.post {" in publish
+    assert "if (!watching || made != epoch) { small.recycle(); return@post }" in publish
+
+
+def test_android_saying_too_soon_retries_a_few_times_only():
+    body = code(SOURCE)
+    assert "ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retries < MAX_RETRIES" in body
+    assert "private const val MAX_RETRIES = 3" in body

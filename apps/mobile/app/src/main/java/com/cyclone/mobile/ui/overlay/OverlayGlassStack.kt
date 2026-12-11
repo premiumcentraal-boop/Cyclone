@@ -386,6 +386,8 @@ internal val DEPTH_ALPHA = floatArrayOf(1f, 0.42f, 0.18f)
 internal fun AppTrailStrip(apps: List<String>, modifier: Modifier = Modifier, currentAccent:Color = GlassTeal, onClose: () -> Unit) {
     val context = LocalContext.current
     val newestFirst = apps.asReversed()
+    // One name lookup per app (a PackageManager call), not two per item on every composition.
+    val names = remember(apps) { apps.associateWith { appLabel(context, it) } }
     Box(
         modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClickLabel = "Fold the apps", onClick = onClose),
@@ -411,7 +413,7 @@ internal fun AppTrailStrip(apps: List<String>, modifier: Modifier = Modifier, cu
             val current = i == 0
             Column(
                 Modifier.width(64.dp).semantics(mergeDescendants = true) {
-                    contentDescription = appLabel(context, pkg) + if (current) ", now" else ""
+                    contentDescription = names.getValue(pkg) + if (current) ", now" else ""
                 },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -419,7 +421,7 @@ internal fun AppTrailStrip(apps: List<String>, modifier: Modifier = Modifier, cu
                 Box(Modifier.size(48.dp).graphicsLayer { alpha = if (current) 1f else 0.72f }, contentAlignment = Alignment.Center) {
                     AppLogo(pkg, if (current) 44.dp else 38.dp, ring = false)
                 }
-                Text(appLabel(context, pkg), color = if (current) GlassInk else GlassMuted, fontSize = 11.5.sp, maxLines = 1,
+                Text(names.getValue(pkg), color = if (current) GlassInk else GlassMuted, fontSize = 11.5.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 Box(Modifier.size(4.dp).clip(CircleShape).background(if (current) currentAccent else Color.Transparent))
             }
