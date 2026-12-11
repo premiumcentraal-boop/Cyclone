@@ -47,7 +47,9 @@ internal class MaterialMemory {
     @Synchronized fun set(value:WaterChoice,write:(String)->Unit){write(value.name);current.value=value;loaded=true}
 }
 internal object WaterLook{
-    private const val FILE="cyclone_ui";private const val KEY="working_material_v1"
+    // v2 (Alpha 10): every phone starts again on Classic, the Alpha 5 look the owner chose to bring back; Glass stays one
+    // tap away in Settings. The v1 value is left unread.
+    private const val FILE="cyclone_ui";private const val KEY="working_material_v2"
     private val memory=MaterialMemory();val choice=memory.choice
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(FILE,Context.MODE_PRIVATE)
     fun stored(c:Context)=WaterChoice.from(prefs(c).getString(KEY,null))

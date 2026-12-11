@@ -533,9 +533,47 @@ private fun ComposerPanel(
                         // Glass over other apps: the run shows the same working card as inside the app (what it checked,
                         // what it does now, what comes next), not only the small capsule. Its grip folds it into the
                         // capsule and Cy opens it again; every button goes through Task Kit.
-                        val runCard = task?.takeIf { com.cyclone.mobile.ui.overlay.water.waterSelected() && ending == null && !instantRun && compactWorking }
-                        val runRoute = runCard?.let { SideRoutes.from(it, null) }
-                        if (runCard != null && runRoute != null) {
+                        val glassChosen = com.cyclone.mobile.ui.overlay.water.waterSelected()
+                        val runCard = task?.takeIf { ending == null && !instantRun && compactWorking }
+                        val runRoute = if (glassChosen) runCard?.let { SideRoutes.from(it, null) } else null
+                        // The same checks the compact control uses, so a stale card or island never acts on another run.
+                        val runCurrent = {
+                            controlBoundary && face == shown && compactWorking &&
+                                compactSnapshotSame(snapshot, compactSnapshot()) &&
+                                compactTaskScope(workspace) == compactTaskScope(WorkspaceTasks.state.value) &&
+                                mindLive?.id == com.cyclone.mobile.mind.mission.MindMissions.live.value?.id &&
+                                com.cyclone.mobile.owner.OwnerMomentsRuntime.current() == null &&
+                                com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible != true &&
+                                OverlayChromeRuntime.gateWait() != OverlayChromeRuntime.GateWait.PENDING &&
+                                !OverlayGesturePassthrough.injectedRecently()
+                        }
+                        if (runCard != null && !glassChosen) {
+                            // Classic (the Alpha 5 look): the working card with its steps stays on screen over other
+                            // apps, as inside the app. Its collapse button folds it into the Alpha 5 island (the app in
+                            // a turning ring, the current step, pause and hold-to-stop); a tap on the island opens it.
+                            var cardFolded by remember(runCard.taskId) { mutableStateOf(false) }
+                            if (!cardFolded) OverlayWorkCard(runCard) { cardFolded = true }
+                            else {
+                                val read = com.cyclone.mobile.runtime.background.TaskPresentationProjector.project(runCard)
+                                WorkIsland(
+                                    appPackage = WorkingApp.forTask(runCard.taskId, runCard.packageName),
+                                    lines = OverlayGlassCopy.island(read.currentMilestone, read.title, read.completedCount, read.totalCount),
+                                    fraction = read.progressFraction,
+                                    working = true,
+                                    paused = if (mindTask != null) mindPaused else snapshot.userPaused,
+                                    taskKey = mindTask ?: runCard.taskId,
+                                    onOpen = { cardFolded = false },
+                                    onPause = {
+                                        if (runCurrent()) {
+                                            if (mindTask != null) com.cyclone.mobile.task.TaskCommands.send(context, mindTask,
+                                                if (mindPaused) com.cyclone.mobile.task.TaskCommand.Unpause else com.cyclone.mobile.task.TaskCommand.Pause)
+                                            else onAction(OverlayUserAction.TAKE_CONTROL)
+                                        }
+                                    },
+                                    onStop = { if (runCurrent()) onAction(OverlayUserAction.STOP_TASK) },
+                                )
+                            }
+                        } else if (runCard != null && runRoute != null) {
                             var cardFolded by remember(runCard.taskId) { mutableStateOf(false) }
                             ActiveSideCard(runCard, runRoute, cardFolded, { cardFolded = !cardFolded }, overlay = true,
                                 current = {

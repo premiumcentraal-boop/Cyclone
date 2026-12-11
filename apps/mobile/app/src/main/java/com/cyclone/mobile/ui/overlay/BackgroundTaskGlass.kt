@@ -49,12 +49,13 @@ import com.cyclone.mobile.ui.v32.CycloneTaskVisualState
 @Composable
 fun BackgroundTaskGlass(task: WorkspaceTaskUi, onAsk: () -> Unit) {
     val outsideCyclone = DeviceState.currentPackage != "com.cyclone.mobile"
+    // Both looks light their rims from the phone's tilt, as the run's own overlay does.
+    com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight()
     // With Glass chosen, a run the overlay shows while it is otherwise idle wears the same Glass working card as the
     // run's own overlay and the app (it used to swap to this older ribbon, so the look flipped mid-run). A handover
     // or other owner step keeps the ribbon below with its explicit buttons.
     val glassRoute = if (com.cyclone.mobile.ui.overlay.water.waterSelected()) SideRoutes.from(task, null) else null
     if (glassRoute != null) {
-        com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight()
         var folded by androidx.compose.runtime.remember(task.taskId) { androidx.compose.runtime.mutableStateOf(false) }
         Box(
             Modifier.fillMaxWidth().navigationBarsPadding()
@@ -74,6 +75,12 @@ fun BackgroundTaskGlass(task: WorkspaceTaskUi, onAsk: () -> Unit) {
     ) {
         if (outsideCyclone && task.phase == TaskPhase.HUMAN) {
             HumanTakeoverRibbon(task)
+        } else if (task.working) {
+            // Classic keeps the Alpha 5 working card on screen while the run works; its collapse button folds it into
+            // the ribbon, and a tap on the ribbon opens the card again.
+            var folded by androidx.compose.runtime.remember(task.taskId) { androidx.compose.runtime.mutableStateOf(false) }
+            if (folded) BackgroundTaskRibbon(task) { folded = false }
+            else Box(Modifier.padding(horizontal = 4.dp)) { OverlayWorkCard(task) { folded = true } }
         } else {
             BackgroundTaskRibbon(task, onAsk)
         }
