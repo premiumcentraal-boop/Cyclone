@@ -145,6 +145,7 @@ jobs:
           FILE="pc-alpha6-draft-only.yml"; WF_PATH=".github/workflows/"+FILE
           HEAD="b455a7f9ece76ec03018067972ddebf7653d9f7b"; TREE="df88beb0122ba10b691926d39f55de54a1ae83cd"
           PARENT="94ca72b315ca812df7372d00bafbd891d32a1add";RUN=48687558674;ATTEMPT=1;JOB=149654192478;AID=16476886127
+          FIRST_UPLOADER="2a60541036160db03b495678cae8e9844f63c0da";FIRST_TREE="293407627e10b9f1082749bddbceb720acc620d6"
           ART="cyclone-pc-package-"+HEAD;OUTER_SHA="769ad1f2bdeb1ac53b7e4de55a39d3bf4a1c6bad5224c332dc64adf68e14956e";OUTER_SIZE=159260707
           Z="Cyclone-PC-"+PRODUCT+".zip";E="Cyclone-Setup-"+PRODUCT+".exe";R="PC-SOURCE-RECEIPT.json"
           LOCK={Z:(79626769,"6e70ee64f553ae660d5f13354c871323b358417299a258598406785d18280567"),
@@ -180,8 +181,11 @@ jobs:
               def get(self,relative):
                   return json.loads(subprocess.check_output(self._cmd("GET",BASE+"/"+relative)))
               def download(self,relative,dest):
-                  need(relative==f"actions/artifacts/{AID}/zip" or re.fullmatch(r"releases/assets/[1-9][0-9]*",relative),"Unknown binary source")
-                  with dest.open("wb") as w:subprocess.run(self._cmd("GET",BASE+"/"+relative,"application/octet-stream"),stdout=w,check=True)
+                  archive=relative==f"actions/artifacts/{AID}/zip"
+                  need(archive or re.fullmatch(r"releases/assets/[1-9][0-9]*",relative),"Unknown binary source")
+                  # Actions negotiates the download redirect as JSON. Release assets require the binary media type.
+                  accept="application/json" if archive else "application/octet-stream"
+                  with dest.open("wb") as w:subprocess.run(self._cmd("GET",BASE+"/"+relative,accept),stdout=w,check=True)
               def create_draft(self):
                   args=self._cmd("POST",BASE+"/releases");args+=["-H","Content-Type: application/json","--input","-"]
                   return json.loads(subprocess.run(args,input=json.dumps(DRAFT).encode(),stdout=subprocess.PIPE,check=True).stdout)
@@ -216,7 +220,10 @@ jobs:
               refs(api,control)
               src=api.get("git/commits/"+HEAD);p=api.get("git/commits/"+control)
               need(src.get("sha")==HEAD and src["tree"]["sha"]==TREE and [a["sha"] for a in src["parents"]]==[PARENT],"Unreviewed PC source")
-              need(p.get("sha")==control and [a["sha"] for a in p["parents"]]==[HEAD],"Uploader must be the immediate workflow-only child")
+              prev=api.get("git/commits/"+FIRST_UPLOADER)
+              need(prev.get("sha")==FIRST_UPLOADER and prev["tree"]["sha"]==FIRST_TREE and [a["sha"] for a in prev["parents"]]==[HEAD],
+                   "First workflow-only uploader is not the reviewed direct child of the compiled source")
+              need(p.get("sha")==control and [a["sha"] for a in p["parents"]]==[FIRST_UPLOADER],"Retry must directly follow that exact uploader")
               compare_workflow_only(api,TREE,p["tree"]["sha"])
               run=api.get(f"actions/runs/{RUN}")
               need(run["id"]==RUN and run["workflow_id"]==425816115 and run["path"]==".github/workflows/pc-ci.yml" and run["run_attempt"]==ATTEMPT
