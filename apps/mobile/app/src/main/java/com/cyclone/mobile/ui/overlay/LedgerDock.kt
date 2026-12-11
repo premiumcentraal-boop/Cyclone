@@ -106,10 +106,11 @@ private fun glyph(label:String):ImageVector {
         else Icon(if(r.paused)CycloneIcons.PlayArrow else CycloneIcons.Pause,null,Modifier.size(21.dp),tint=ink)
     }
 }
-@Composable private fun Mic(trial:DockNotePort?,inlay:WaterDecor?,enabled:Boolean,onClick:()->Unit){
-    if(trial==null)return
-    Box(Modifier.size(48.dp).clickable(enabled=enabled,role=Role.Button,onClickLabel="Add a voice note",onClick=onClick)
-        .semantics{contentDescription="Add a voice note to this run"},contentAlignment=Alignment.Center){
+@Composable private fun Mic(shown:Boolean,inlay:WaterDecor?,enabled:Boolean,action:String="Add a voice note",
+                            description:String="Add a voice note to this run",onClick:()->Unit){
+    if(!shown)return
+    Box(Modifier.size(48.dp).clickable(enabled=enabled,role=Role.Button,onClickLabel=action,onClick=onClick)
+        .semantics{contentDescription=description},contentAlignment=Alignment.Center){
         DockControlWell(inlay,Modifier.printedInk(5));Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=ink)
     }
 }
@@ -133,23 +134,25 @@ private fun glyph(label:String):ImageVector {
 @Composable internal fun DockWorkingPanel(book:LedgerRead,r:SideRoute,id:Any?,enabled:Boolean,allowed:()->Boolean,
     cy:Boolean,quiet:Boolean,cut:WaterCut,route:WaterRoute,decor:WaterDecor?,held:Boolean,setHeld:(Boolean)->Unit,
     tap:()->Boolean,stop:()->Boolean,fold:()->Unit) {
-    val trial:DockNotePort?=null // A live run has no microphone; only the idle Ask drawer has real dictation.
+    val trial:DockNotePort?=null // No recorded notes: a spoken change goes through Live voice, which steers via Task Kit.
     var voice by remember(id,trial){mutableStateOf<DockVoice>(DockVoice.Quiet)}
-    DockWorkingSurface(book,r,id,enabled,allowed,cy,quiet,cut,route,decor,held,setHeld,tap,stop,fold,trial,voice){voice=it}
+    val talk=if(OverlayChromeRuntime.isAttached())({OverlayChromeRuntime.beginLiveVoice();Unit}) else null
+    DockWorkingSurface(book,r,id,enabled,allowed,cy,quiet,cut,route,decor,held,setHeld,tap,stop,fold,trial,voice,talk=talk){voice=it}
 }
 
 /** Stateless actual surface. Runtime controller always starts Quiet. Debug can replay the
  * strict no-audio reducer without introducing a way to prefill or submit a production note. */
 @Composable internal fun DockWorkingSurface(book:LedgerRead,r:SideRoute,id:Any?,enabled:Boolean,allowed:()->Boolean,
     cy:Boolean,quiet:Boolean,cut:WaterCut,route:WaterRoute,decor:WaterDecor?,held:Boolean,setHeld:(Boolean)->Unit,
-    tap:()->Boolean,stop:()->Boolean,fold:()->Unit,trial:DockNotePort?,voice:DockVoice,setVoice:(DockVoice)->Unit) {
+    tap:()->Boolean,stop:()->Boolean,fold:()->Unit,trial:DockNotePort?,voice:DockVoice,talk:(()->Unit)?=null,setVoice:(DockVoice)->Unit) {
     val field=if(decor!=null&&cut.inlaid)rememberLayerBackdrop()else null
     val inlay=if(field!=null)remember(field){WaterDecor(field,false)}else null
     val style=LocalDockArrangement.current
     val declared=if(r.paused)"Paused"else "Working"
     val scope=Modifier.fillMaxWidth()
+    val blur=if(route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cut.trim.dp) else null
     val skin=when(route){WaterRoute.OWNED->scope.clip(remember(cut.trim,cut.power){ShoreShape(cut.trim.dp,cut.power)})
-        else->waterShell(scope,null,cut,night=true,opaque=route==WaterRoute.OPAQUE,dockPop=true)}
+        else->waterShell(scope.then(blur?.modifier?:Modifier),null,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},dockPop=true)}
     val meter=remember(book,voice,style,trial){DockInkMeter()}
     CompositionLocalProvider(LocalDockInkMeter provides meter){
     BoxWithConstraints(skin.onGloballyPositioned{val a=it.positionInRoot();if(meter.origin!=a)meter.origin=a}.semantics{stateDescription=declared+". "+book.goal}){
@@ -163,9 +166,12 @@ private fun glyph(label:String):ImageVector {
         val main=if(r.paused)LedgerRow(LedgerRole.PAUSED,"Paused")else book.rows.firstOrNull{it.role==LedgerRole.CURRENT}
         val after=book.rows.firstOrNull{it.role==LedgerRole.NEXT||it.role==LedgerRole.PAUSED}
         val canVoice=if(!r.paused)trial else null
+        val canTalk=if(!r.paused&&trial==null)talk else null
         val pause=@Composable{CommandPause(r,id,enabled,held,setHeld,inlay,tap,stop)}
         val grip=@Composable{Grip(id,enabled,fold)}
-        val mic=@Composable{Mic(canVoice,inlay,enabled){if(allowed())setVoice(DockNotes.begin(r,canVoice))}}
+        val mic=@Composable{
+            if(canTalk!=null)Mic(true,inlay,enabled,"Say a change","Talk to Cyclone. Say how this task should change"){if(allowed())canTalk()}
+            else Mic(canVoice!=null,inlay,enabled){if(allowed())setVoice(DockNotes.begin(r,canVoice))}}
         val face=@Composable{Character(cy,r.paused,quiet||!enabled||route==WaterRoute.OPAQUE)}
         if(voice!=DockVoice.Quiet&&enabled){
             Column(Modifier.fillMaxWidth().padding(end=7.dp)){
@@ -175,7 +181,7 @@ private fun glyph(label:String):ImageVector {
             }
         }
         else if(style==DockArrangement.MARGIN){
-            Column(Modifier.fillMaxWidth().padding(start=if(large)12.dp else 16.dp,end=8.dp,top=1.dp,bottom=if(canVoice!=null)1.dp else 10.dp)){
+            Column(Modifier.fillMaxWidth().padding(start=if(large)12.dp else 16.dp,end=8.dp,top=1.dp,bottom=if(canVoice!=null||canTalk!=null)1.dp else 10.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     face();Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f)){if(checked!=null&&!large)Step(checked)}
@@ -183,8 +189,8 @@ private fun glyph(label:String):ImageVector {
                 }
                 if(checked!=null&&large){Step(checked);Spacer(Modifier.height(6.dp))}
                 main?.let{Step(it,Modifier.fillMaxWidth().padding(end=7.dp))}
-                if(after!=null||canVoice!=null){
-                    Row(Modifier.fillMaxWidth().heightIn(min=if(canVoice!=null)43.dp else 24.dp),verticalAlignment=Alignment.CenterVertically){
+                if(after!=null||canVoice!=null||canTalk!=null){
+                    Row(Modifier.fillMaxWidth().heightIn(min=if(canVoice!=null||canTalk!=null)43.dp else 24.dp),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){after?.let{Step(it)}}
                         mic()
                     }

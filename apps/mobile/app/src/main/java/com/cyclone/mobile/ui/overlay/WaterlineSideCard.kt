@@ -110,9 +110,12 @@ private val smoke=GlassPalette.VEIL
     val id=listOf(r,folded,focus,incarnation,disclose,config.orientation,config.screenWidthDp,config.screenHeightDp)
     val radius=OverlayStackGeometry.CARD_RADIUS_DP.dp
     val selected=waterSelected();val access=if(selected)waterAccess()else WaterAccess()
-    val eligible=disclose && diversion==null && !r.takeOver
+    // The look follows the owner's choice and the card's structure only. A passing privacy moment (Cyclone's own
+    // screenshot, a picker, the keyboard) withholds the owned texture and the controls, never swaps in Classic.
+    val structural=diversion==null && !r.takeOver
+    val eligible=disclose && structural
     val supplied=if(eligible&&selected)LocalWaterDecor.current else null
-    val route=WaterPolicy.choose(selected,eligible,supplied!=null,!OverlayLite.active&&com.cyclone.mobile.ui.v32.ask.LocalGlassQuality.current==com.cyclone.mobile.ui.v32.ask.GlassQuality.FULL,access.noMotion,access.extendedContrast)
+    val route=WaterPolicy.choose(selected,structural,supplied!=null,!OverlayLite.active&&com.cyclone.mobile.ui.v32.ask.LocalGlassQuality.current==com.cyclone.mobile.ui.v32.ask.GlassQuality.FULL,access.noMotion,access.extendedContrast)
     val premium=route!=WaterRoute.ORIGINAL
     val decor=if(route==WaterRoute.OWNED)supplied else null
     val cut=LocalWaterCut.current

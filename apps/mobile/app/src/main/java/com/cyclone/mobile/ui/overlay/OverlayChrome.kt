@@ -590,8 +590,9 @@ private fun ComposerPanel(
                     }
                     OverlayAppleComposerBar(
                         text = snapshot.composerText,
-                        premiumIdle = controlBoundary && snapshot.state==OverlayChromeState.ANALYSIS && !activeWork &&
-                            mindTask==null && !snapshot.userPaused && !needsYou && sharing.phase==ScreenSharePhase.OFF,
+                        // The owner's material holds while a run works or is paused too (it used to drop to Classic
+                        // the moment a task started); only an owner question, a card or a screen share keep the original.
+                        premiumIdle = controlBoundary && !needsYou && sharing.phase==ScreenSharePhase.OFF,
                         onTextChanged = onComposerChanged,
                         focusRequester = focusRequester,
                         onFocusChanged = { focused -> if (focused) askOptions = null },

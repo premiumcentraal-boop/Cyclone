@@ -123,4 +123,19 @@ class MissionForegroundHandoffTest {
         var promoted=false;assertNull(h.receive(t.sequence,{promoted=true;true}){fail("no stale work");false})
         assertTrue(promoted)
     }
+
+    /** The overlay shows a front run before Android answers; the phone is still handed over only on READY. */
+    @Test fun frontRunIsShownBeforeTheAnswerButThePhoneWaitsForReady() {
+        val order=mutableListOf<String>()
+        assertTrue(MissionForegroundEntry.check(true,true,{false},{order+="request";Result.READY},{order+="shown"}){order+="phone"})
+        assertEquals(listOf("shown","request","phone"),order)
+        order.clear()
+        assertThrows(IllegalStateException::class.java) {
+            MissionForegroundEntry.check(true,true,{false},{order+="request";Result.TIMED_OUT},{order+="shown"}){order+="phone"}
+        }
+        assertEquals(listOf("shown","request"),order)
+        order.clear()
+        assertTrue(MissionForegroundEntry.check(true,false,{false},{error("behind")},{order+="shown"}){order+="phone"})
+        assertTrue(order.isEmpty())
+    }
 }

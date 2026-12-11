@@ -37,9 +37,11 @@ import com.kyant.backdrop.backdrops.*
     val rear=if(source!=null)rememberLayerBackdrop()else null
     val inlay=rear?.let{ remember(it){WaterDecor(it,false)} }
     val shape=remember(cut){ShoreShape(cut.trim.dp,cut.power)}
-    Box(Modifier.clip(shape)){
+    // No owned source (over other apps): Android's window blur sits behind the pill and the smoke thins over it.
+    val blur=if(source==null&&route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cut.trim.dp) else null
+    Box(Modifier.then(blur?.modifier?:Modifier).clip(shape)){
         Spacer(waterShell(Modifier.matchParentSize().then(if(rear!=null)Modifier.layerBackdrop(rear)else Modifier),
-            source,cut,night=true,opaque=route==WaterRoute.OPAQUE,readEnd=118f,paused=true,dockPop=true))
+            source,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},readEnd=118f,paused=true,dockPop=true))
         Row(Modifier.padding(horizontal=7.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(3.dp)){
             Box(Modifier.size(48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onExpand)
@@ -122,11 +124,13 @@ internal class AskControlField(val route:WaterRoute,val decor:WaterDecor?,val re
 
 /** Decoration only. The existing editor and all actual actions remain above this layer. */
 @Composable internal fun AskWaterShell(owned:Boolean,modifier:Modifier=Modifier,field:AskControlField=rememberAskControlField(owned)) {
-    val blur=if(!owned && field.route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(32.dp).modifier else Modifier
+    val panel=if(!owned && field.route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(32.dp) else null
+    val blur=panel?.modifier?:Modifier
+    val blurLift=panel?.lift?:{0f}
     val rear=field.rear
     val meter=field.meter
     val origin=if(meter==null)Modifier else Modifier.onGloballyPositioned {p->val a=p.positionInRoot();if(meter.origin!=a)meter.origin=a}
     val coat=modifier.then(origin).then(if(rear==null)Modifier else Modifier.layerBackdrop(rear)).then(blur)
     Spacer(waterShell(coat,field.decor,LocalWaterCut.current,night=true,
-        opaque=field.route==WaterRoute.OPAQUE,readEnd=300f,paused=true,dockPop=true,meter=meter))
+        opaque=field.route==WaterRoute.OPAQUE,lift=blurLift,readEnd=300f,paused=true,dockPop=true,meter=meter))
 }

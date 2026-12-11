@@ -68,11 +68,14 @@ internal class MissionForegroundHandoff {
 /** The exact first-request gate called by MindMissions.execute. Local configuration is tested before
  * requesting any system service. Only an acknowledged foreground run can claim the phone. */
 internal object MissionForegroundEntry {
+    /** [announce] shows the run on the overlay while Android starts the service (up to several seconds). It must
+     * not hand Cyclone the phone: only [takeFront], after the acknowledgement, does that. */
     fun check(configured:Boolean,front:Boolean,stopping:()->Boolean,request:()->MissionForegroundHandoff.Result,
-              takeFront:()->Unit):Boolean {
+              announce:()->Unit={},takeFront:()->Unit):Boolean {
         require(configured) { "Add your OpenRouter API key in Cyclone's AI settings first." }
         if(stopping())return false
         if(!front)return true
+        announce()
         val status=request()
         if(stopping())return false
         check(status==MissionForegroundHandoff.Result.READY) { message(status) }

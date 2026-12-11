@@ -18,6 +18,6 @@ class GlassReleaseTest {
     assertFalse(ok(m=true));assertFalse(ok(b=true));assertFalse(ok(o=true));assertFalse(ok(i=true));assertFalse(ok(a=true));assertFalse(ok(s="a draft"));assertFalse(ok(v=true))
  }
  @Test fun largeSmallAndExternalObeySameFallback(){for(source in listOf(false,true))for(reduced in listOf(false,true))for(high in listOf(false,true)){
-    val r=WaterPolicy.choose(true,true,source,true,reduced,high);assertEquals(if(high||reduced)WaterRoute.OPAQUE else if(source)WaterRoute.OWNED else WaterRoute.SMOKED,r)
+    val r=WaterPolicy.choose(true,true,source,true,reduced,high);assertEquals(if(high)WaterRoute.OPAQUE else if(source)WaterRoute.OWNED else WaterRoute.SMOKED,r)
  }}
 }

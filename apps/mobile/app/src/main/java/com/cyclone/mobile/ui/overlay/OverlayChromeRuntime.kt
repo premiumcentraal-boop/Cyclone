@@ -594,6 +594,9 @@ object OverlayChromeRuntime {
         synchronized(lock) { controller?.beginVoiceInput() }
     }
 
+    /** Live voice from a working card: the owner says a change and Live voice steers the running task (Task Kit). */
+    fun beginLiveVoice(): Boolean = synchronized(lock) { controller?.let { it.beginLiveVoice(); true } ?: false }
+
     private fun runAiRequest(request: String, launchPackage: String? = null,
                              onModes: ((com.cyclone.mobile.mind.modes.ModeResult) -> Unit)? = null) {
         val handedOn = { onModes?.invoke(com.cyclone.mobile.mind.modes.ModeResult(com.cyclone.mobile.mind.modes.Mode.MIND, null, true, promoted = true)); Unit }

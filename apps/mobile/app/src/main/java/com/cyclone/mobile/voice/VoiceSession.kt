@@ -492,6 +492,7 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
             is VoiceAnswer.Approve -> TaskCommand.Approve
             VoiceAnswer.Decline -> TaskCommand.Decline
             VoiceAnswer.Stop -> TaskCommand.Stop
+            is VoiceAnswer.Steer -> TaskCommand.Steer(answer.text.take(2_000))
         }
         TaskCommands.send(app, taskId, command)
     }

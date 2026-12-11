@@ -656,6 +656,8 @@ object MindMissions {
             failForeground(run,"Add your OpenRouter API key in Cyclone's AI settings first.")
             return false
         }
+        // Seen on the overlay while Android starts the service; the phone is taken only once it is READY.
+        OverlayChromeRuntime.missionWorking(run.taskId, "Starting")
         val status=foregroundStatus(context,run)
         if(status!=MissionForegroundHandoff.Result.READY || run.stopRequested){
             if(!run.stopRequested)failForeground(run,MissionForegroundEntry.message(status))
@@ -685,7 +687,9 @@ object MindMissions {
             if(run.front)publishTask(context,taskId,mission0)
             else card(context,run){it.copy(message="Starting behind your screen.")}
             val key = OpenRouterSecretStore.read(context)
-            val admitted=MissionForegroundEntry.check(key.isNotBlank(),run.front,{run.stopRequested},{foregroundStatus(context,run)}) {
+            // The overlay shows the run at once; the phone stays the owner's until Android acknowledges the service.
+            val admitted=MissionForegroundEntry.check(key.isNotBlank(),run.front,{run.stopRequested},{foregroundStatus(context,run)},
+                announce={OverlayChromeRuntime.missionWorking(taskId,"Starting",fold=run.flash)}) {
                 DeviceState.setController(DeviceState.Controller.AGENT)
                 OverlayChromeRuntime.missionWorking(taskId, "Thinking", fold = run.flash)
             }

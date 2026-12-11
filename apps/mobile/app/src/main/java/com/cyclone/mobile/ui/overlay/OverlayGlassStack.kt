@@ -128,6 +128,9 @@ object OverlayStackGeometry {
  */
 @Composable
 internal fun PlaneRow(taskId: String, modifier: Modifier = Modifier) {
+    // Glass has no Screen / Background button: the owner steers a run by voice, and the work moves on its own.
+    // Classic keeps the pill it always had.
+    if (waterSelected()) return
     val state by MissionPlanes.ui.collectAsState()
     val ui = state?.takeIf { TaskEngines.MIND_TASK_PREFIX + it.missionId == taskId } ?: return
     val context = LocalContext.current
@@ -812,7 +815,8 @@ internal fun WhisperCapsule(
     // Never supply someone else's window as a texture, even if an app environment leaks down the composition.
     val selected=waterSelected()
     val access=if(selected)waterAccess()else WaterAccess()
-    val route=WaterPolicy.choose(selected,ending==null&&notice==null&&controlEnabled,false,!OverlayLite.active,access.noMotion,access.extendedContrast)
+    // Endings, notices and a briefly disabled control keep the Glass the owner chose; only their content changes.
+    val route=WaterPolicy.choose(selected,true,false,!OverlayLite.active,access.noMotion,access.extendedContrast)
     val premium=route!=WaterRoute.ORIGINAL
     if(!side && premium && ending==null && notice==null && onOpenAsk!=null){
         val cy by com.cyclone.mobile.ui.overlay.cy.CyLook.enabled.collectAsState()

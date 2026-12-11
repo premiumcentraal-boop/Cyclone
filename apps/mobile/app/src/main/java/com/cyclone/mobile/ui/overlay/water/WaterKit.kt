@@ -2,6 +2,7 @@ package com.cyclone.mobile.ui.overlay.water
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import com.cyclone.mobile.ui.overlay.glass.GlassLight
@@ -72,12 +73,17 @@ internal val LocalWaterHigh=staticCompositionLocalOf<Boolean?>{null}
 }
 internal enum class WaterRoute { ORIGINAL, OWNED, SMOKED, OPAQUE }
 internal object WaterPolicy{
+    /** Only extended contrast (or Lite) makes Glass solid. Remove animations stills the glass; it never turns it into
+     * a black slab (Apple's split: Reduce Motion stops movement, only Reduce Transparency removes see-through). */
     fun choose(on:Boolean,ordinary:Boolean,source:Boolean,largeQuality:Boolean,reduced:Boolean,high:Boolean)=when{
         !on||!ordinary->WaterRoute.ORIGINAL
-        high||reduced||!largeQuality->WaterRoute.OPAQUE
+        high||!largeQuality->WaterRoute.OPAQUE
         source->WaterRoute.OWNED
         else->WaterRoute.SMOKED
     }
+    /** Android's contrast is -1..1 (Standard 0, Medium 0.5, High 1). Only High counts as extended contrast. */
+    fun highContrast(contrast:Float)=contrast>=HIGH_CONTRAST
+    const val HIGH_CONTRAST=.75f
 }
 internal data class WaterAccess(val extendedContrast:Boolean=false,val noMotion:Boolean=false)
 /** Android delivers these accessibility and animator callbacks on the main thread. An already
@@ -97,11 +103,12 @@ internal val LocalWaterReduced=staticCompositionLocalOf<Boolean?>{null}
     if(hp!=null||rp!=null)return WaterAccess(hp?:false,rp?:false)
     val context=LocalContext.current
     fun current():WaterAccess{
+        // A setting that cannot be read is not evidence that it is on: unreadable means the Glass the owner chose.
         val highText=runCatching{if(Build.VERSION.SDK_INT>=36)
             context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isHighContrastTextEnabled==true
-            else android.provider.Settings.Secure.getInt(context.contentResolver,"high_text_contrast_enabled",0)!=0}.getOrDefault(true)
-        val contrast=if(Build.VERSION.SDK_INT>=34)runCatching{(context.getSystemService(UiModeManager::class.java)?.contrast?:0f)>=.5f}.getOrDefault(true) else false
-        val stop=runCatching{android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f}.getOrDefault(true)
+            else android.provider.Settings.Secure.getInt(context.contentResolver,"high_text_contrast_enabled",0)!=0}.getOrDefault(false)
+        val contrast=if(Build.VERSION.SDK_INT>=34)runCatching{WaterPolicy.highContrast(context.getSystemService(UiModeManager::class.java)?.contrast?:0f)}.getOrDefault(false) else false
+        val stop=runCatching{android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f}.getOrDefault(false)
         return WaterAccess(highText||contrast,stop)
     }
     val access = remember(context) { mutableStateOf(current()) }
@@ -144,6 +151,17 @@ internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{
         return Outline.Generic(p)
     }
 }
+/** How dense the no-source smoke is. clarity 0: no blur behind (dense, readable over any app). clarity 1: Android's
+ * window blur is behind the panel, so the smoke thins to real frosted glass. Pure, so it is unit tested. */
+internal object WaterSmoke{
+    const val DENSE=.93f;const val FROSTED=.50f;const val COMPACT_DENSE=.94f;const val COMPACT_FROSTED=.54f;const val SHEEN=.10f
+    fun clarity(lift:Float)=(lift/com.cyclone.mobile.ui.overlay.glass.GlassBlur.VEIL_LIFT).coerceIn(0f,1f)
+    fun alpha(clarity:Float,compact:Boolean,top:Boolean):Float{
+        val dense=if(compact)COMPACT_DENSE else DENSE;val frost=if(compact)COMPACT_FROSTED else FROSTED
+        val a=dense+(frost-dense)*clarity.coerceIn(0f,1f)
+        return if(top)a else (a+.04f).coerceAtMost(1f)
+    }
+}
 internal val Paper=Color(0xff101b31);internal val MutedPaper=Color(0xff263a52)
 internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
 
@@ -157,8 +175,17 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
     if(opaque)return modifier.clip(shape).background(Color(0xff171c24),shape).border(.9.dp,Color(0xff8193a6),shape)
     if(shader==null||decor==null||failed||compact){
         // No texture or simulated cross-window refraction. Explicit graphite/luminous fallback controls have single filled ink.
-        val base=if(compact)modifier.background(Brush.verticalGradient(listOf(Color(0xf035393d),Color(0xed171a1d))),shape)
-            else if(decor==null)modifier.background(Color(0xed151b22),shape)
+        // Over other apps there is no owned source: the glass is Android's own cross-window blur behind the panel
+        // (GlassBlur/BlurHost), and the smoke thins while that blur is really there. Without it the smoke stays dense.
+        val base=if(decor==null)modifier.drawBehind{
+                val outline=shape.createOutline(size,layoutDirection,this)
+                val clear=WaterSmoke.clarity(lift())
+                val (top,bottom)=if(compact)Color(0xff35393d) to Color(0xff171a1d) else Color(0xff1a222c) to Color(0xff151b22)
+                drawOutline(outline,Brush.verticalGradient(listOf(top.copy(alpha=WaterSmoke.alpha(clear,compact,true)),
+                    bottom.copy(alpha=WaterSmoke.alpha(clear,compact,false)))))
+                if(clear>0f)drawOutline(outline,Brush.verticalGradient(0f to Color.White.copy(alpha=WaterSmoke.SHEEN*clear),
+                    .45f to Color.Transparent))
+            }
             else modifier.background(Color(0xff171c24),shape)
         if(dockPop && !compact)return base.clip(shape)
         return base.clip(shape).drawWithCache{

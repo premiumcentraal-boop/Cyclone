@@ -56,6 +56,7 @@ object PortableSettings {
         mine("cyclone_ai", "AI settings go once at setup (ProfileBootstrapContract.aiKeys); the key is sealed separately"),
         mine("cyclone_openrouter_catalog", "A model list cache, fetched again"),
         mine("cyclone_carry", "This profile's carry state"),
+        mine("cyclone_ask_shortcut", "The idle shortcut choice rests on this phone's assistant gesture, proved per profile"),
         mine("cyclone_connectors", "Connector approvals are given per profile"),
         mine("cyclone_instagram_cold_dm_leads", "Progress of this profile's own account"),
         mine("cyclone_stock_skill_checkpoints", "Progress of this profile's own accounts"),
