@@ -188,6 +188,17 @@ fun Modifier.pressGlow(interaction: MutableInteractionSource, cornerRadius: Dp? 
     }
 }
 
+// The reference is the existing external Send face. Reuse its actual two light arcs and radial
+// transmission, not a second border, icon scale or hit region. It sits above the unchanged B2 sheet.
+internal val AskSendDiameter=46.dp
+internal fun Modifier.askSendFace():Modifier=clip(CircleShape)
+    .background(Brush.radialGradient(listOf(Color.White.copy(alpha=.07f),Color.White.copy(alpha=.02f))))
+    .litRim()
+
+@Composable internal fun AskSendFace(modifier:Modifier=Modifier){
+    Box(Modifier.size(AskSendDiameter).then(modifier).askSendFace())
+}
+
 /** A soft round control: dim glass, a lit rim and the press glow. */
 @Composable
 fun GlassRoundButton(

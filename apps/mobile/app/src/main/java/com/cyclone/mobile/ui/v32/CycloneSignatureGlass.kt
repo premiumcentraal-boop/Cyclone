@@ -339,7 +339,7 @@ internal fun SignatureAction(
     ) {
         if(dockWell!=null){
             dockWell()
-            if(selected)Box(Modifier.size(36.dp).background(Color.White.copy(alpha=.14f),CircleShape))
+            if(selected)Box(Modifier.size(com.cyclone.mobile.ui.overlay.glass.AskSendDiameter).background(Color.White.copy(alpha=.14f),CircleShape))
         }
         SignatureIcon(glyph, color = (if(dockWell!=null)Color.White else SignatureInk).copy(alpha = if (enabled) 1f else .45f))
     }

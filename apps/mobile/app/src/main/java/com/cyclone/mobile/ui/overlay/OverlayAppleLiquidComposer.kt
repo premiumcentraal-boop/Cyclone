@@ -1,5 +1,7 @@
 package com.cyclone.mobile.ui.overlay
 
+import com.cyclone.mobile.ui.overlay.glass.AskSendFace
+import com.cyclone.mobile.ui.overlay.glass.askSendFace
 import com.cyclone.mobile.ui.CycloneIcons
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -117,7 +119,7 @@ internal fun OverlayAppleComposerBar(
     val lite = OverlayLite.active
     val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
     val controlField=if(selectedGlass)rememberAskControlField(owned=false)else null
-    val dockWell:(@Composable ()->Unit)?=if(controlField==null)null else { { DockControlWell(controlField.inlay) } }
+    val dockWell:(@Composable ()->Unit)?=if(controlField==null)null else { { AskSendFace() } }
     val capture by com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.collectAsState()
     val receipt=LocalAskAudio.current
     val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
@@ -175,7 +177,7 @@ internal fun OverlayAppleComposerBar(
                 dockWell=dockWell, wellStatus=status,
             ) { tint -> SignatureIcon(SignatureGlyph.MIC, color = tint) }
             OverlayRequestAction(working, paused, taskKey, text.isNotBlank(), onPrimary, onPause, onStop, onSendWhileWorking,
-                onLive = onLive?.takeIf { !voiceListening })
+                premiumSendInk=selectedGlass, onLive = onLive?.takeIf { !voiceListening })
         }
     }
 }
@@ -270,13 +272,12 @@ internal fun OverlayRequestAction(
     onSend: () -> Unit, onPauseOrResume: () -> Unit, onStop: () -> Unit,
     onSendWhileWorking: (() -> Unit)? = null,
     onLive: (() -> Unit)? = null,
+    premiumSendInk:Boolean=false,
 ) {
     // Plan 38: with typed text the button is Send even while working (it opens the options); empty, it is pause and
     // the two-tap stop.
     if (working && canSend && onSendWhileWorking != null) {
-        Box(Modifier.size(46.dp).clip(CircleShape)
-            .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = .07f), Color.White.copy(alpha = .02f))))
-            .litRim()
+        Box(Modifier.size(46.dp).askSendFace()
             .clickable(role = Role.Button, onClick = onSendWhileWorking)
             .semantics { contentDescription = "Send. Choose steer, queue or parallel" }, contentAlignment = Alignment.Center) {
             SignatureIcon(SignatureGlyph.SEND, color = SignatureInk)
@@ -341,14 +342,13 @@ internal fun OverlayRequestAction(
         .semantics { contentDescription = "Live voice. Talk with Cyclone" }
     else Modifier.clickable(enabled = canSend, role = Role.Button, onClick = onSend)
         .semantics { contentDescription = "Send request" }
-    Box(Modifier.size(46.dp).clip(CircleShape)
-        .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = .07f), Color.White.copy(alpha = .02f))))
-        .litRim()
+    Box(Modifier.size(46.dp).askSendFace()
         .then(action), contentAlignment = Alignment.Center) {
         val glyph = if (working) { if (paused) SignatureGlyph.PLAY else SignatureGlyph.PAUSE }
             else if (!canSend && onLive != null) SignatureGlyph.LIVE else SignatureGlyph.SEND
         androidx.compose.animation.Crossfade(glyph, animationSpec = androidx.compose.animation.core.tween(160), label = "RequestGlyph") { g ->
-            SignatureIcon(g, color = SignatureInk.copy(alpha = if (working || canSend || g == SignatureGlyph.LIVE) 1f else .50f))
+            val ink=if(premiumSendInk && g==SignatureGlyph.SEND && canSend)Color.White else SignatureInk
+            SignatureIcon(g, color = ink.copy(alpha = if (working || canSend || g == SignatureGlyph.LIVE) 1f else .50f))
         }
         if (progress > 0f) Canvas(Modifier.size(48.dp)) {
             drawArc(OverlayBlue, -90f, progress * 360f, false,

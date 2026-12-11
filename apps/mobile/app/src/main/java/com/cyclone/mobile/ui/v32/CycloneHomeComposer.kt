@@ -203,7 +203,7 @@ internal fun GlassComposerBar(
     val askBackdrop = com.cyclone.mobile.ui.v32.ask.LocalAskBackdrop.current
     val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
     val controlField=if(selectedGlass)com.cyclone.mobile.ui.overlay.rememberAskControlField(owned=true)else null
-    fun well(slot:Int):(@Composable ()->Unit)?=if(controlField==null)null else { { com.cyclone.mobile.ui.overlay.DockControlWell(controlField.inlay,Modifier.printedInk(slot)) } }
+    fun well(slot:Int):(@Composable ()->Unit)?=if(controlField==null)null else { { com.cyclone.mobile.ui.overlay.glass.AskSendFace(Modifier.printedInk(slot)) } }
     val capsule: @Composable (@Composable () -> Unit) -> Unit = { inner ->
         if(controlField!=null){
             Box(modifier.fillMaxWidth().heightIn(min=64.dp),contentAlignment=Alignment.Center){
@@ -281,7 +281,8 @@ internal fun GlassComposerBar(
                     dockWell = well(5),
                 )
             } else {
-                SignatureAction(SignatureGlyph.SEND, "Send request", onClick = onSend, enabled = sendEnabled, selected = sendEnabled)
+                SignatureAction(SignatureGlyph.SEND, "Send request", onClick = onSend, enabled = sendEnabled,
+                    selected = sendEnabled && controlField==null, dockWell=well(5))
             }
             onExpand?.let { expand ->
                 Box(
