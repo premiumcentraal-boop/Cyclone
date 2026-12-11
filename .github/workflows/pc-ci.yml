@@ -62,14 +62,22 @@ jobs:
       - name: Check release metadata
         shell: pwsh
         run: python scripts/ci/release_versions.py --check
-      - name: Test gateway, MCP and Ports on Windows
+      # One native process per step: its exit code cannot be masked by a later passing suite.
+      - name: Install Windows test dependencies
         shell: pwsh
-        run: |
-          python -m pip install --disable-pip-version-check -e 'apps/device-gateway[test]' -e 'tools/cyclone-agent-mcp[test]' -e tools/codex-phone-mcp -e tools/cyclone-ports-sdk
-          python -m pytest -q apps/device-gateway/tests
-          python -m pytest -q tools/cyclone-agent-mcp/tests
-          python -m unittest discover -s tools/codex-phone-mcp/tests -v
-          python -m pytest -q -p no:cacheprovider tools/cyclone-ports-sdk/tests
+        run: python -m pip install --disable-pip-version-check -e 'apps/device-gateway[test]' -e 'tools/cyclone-agent-mcp[test]' -e tools/codex-phone-mcp -e tools/cyclone-ports-sdk
+      - name: Test gateway on Windows
+        shell: pwsh
+        run: python -m pytest -q apps/device-gateway/tests
+      - name: Test agent MCP on Windows
+        shell: pwsh
+        run: python -m pytest -q tools/cyclone-agent-mcp/tests
+      - name: Test phone MCP on Windows
+        shell: pwsh
+        run: python -m unittest discover -s tools/codex-phone-mcp/tests -v
+      - name: Test Ports SDK on Windows
+        shell: pwsh
+        run: python -m pytest -q -p no:cacheprovider tools/cyclone-ports-sdk/tests
       - name: Guard and exercise Alpha 6 PC candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/release/pc-v5.0.0-alpha.6'
         shell: pwsh
@@ -78,9 +86,9 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $head = (git rev-parse HEAD).Trim()
           if ($head -ne $env:GITHUB_SHA) { throw 'Checkout does not match the candidate push.' }
-          # Only the workflow changed since this candidate was reviewed. A different product tree requires review.
+          # Pin the reviewed product and acceptance-test inputs. Any change requires new review.
           $expected = @{
-            'apps' = '181ef9bf5330ef15dc234b0cdbf966b7d2c3dc8d'
+            'apps' = 'bde5a30ca221b6c1f6f16cd0bb44f48ad335d967'
             'tools' = 'a958aca7bc32b0a9b845bd62e393d0ebd1ddc2db'
             'scripts' = '659009681af08b44ac533d5831ca925a2f368afe'
             'packaging' = '5dce7ee1c695e2fb0c09d5de10e9734df0386ed5'
@@ -102,7 +110,10 @@ jobs:
           $env:GLASS_QA_DIR = Join-Path $env:RUNNER_TEMP 'cyclone-candidate-project-desk-proof'
           python apps/glass/tests/browser/project_desk_smoke.py
           $checks = @(Get-Content (Join-Path $env:GLASS_QA_DIR 'browser-checks.json') -Raw | ConvertFrom-Json)
-          if ($checks.Count -ne 34) { throw "Expected 34 project/Notebook browser assertions, got $($checks.Count)." }
+          if ($checks.Count -ne 37 -or @($checks | Sort-Object -Unique).Count -ne 37) { throw "Expected 37 distinct project/Notebook browser assertions, got $($checks.Count)." }
+          foreach ($critical in @('future import is refused without authority','import requires explicit local confirmation','cancel leaves both records absent','confirmation imports exactly the two approved projects','no unauthorized run or send requests')) {
+            if ($checks -notcontains $critical) { throw "Missing browser acceptance gate: $critical" }
+          }
           $product = (python -c "import tomllib; print(tomllib.load(open('release/version.toml','rb'))['product_version'])").Trim()
           "Source: $head · manifest product: $product · project/Notebook browser checks: $($checks.Count). Scratch runner only; not a public release." >> $env:GITHUB_STEP_SUMMARY
       - name: Parse the PowerShell setup scripts

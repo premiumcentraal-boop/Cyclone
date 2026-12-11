@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -213,6 +214,23 @@ def center_at(path: Path, phones: list[dict]) -> CommandCenter:
     return CommandCenter(path, FakeContract(), lambda: phones)
 
 
+def center_before_notebook(path: Path, phones, monkeypatch, through: int) -> CommandCenter:
+    """Only build the recorded historical migrations. Never erase today's Notebook data to fake old input."""
+    from cyclone_device_gateway.command import store as store_module
+    assert through in (3, 5)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(store_module, "MIGRATIONS", MIGRATIONS[:through])
+        center = center_at(path, phones)
+    assert center.store.user_version() == through
+    assert not center.store.query("SELECT name FROM sqlite_master WHERE name GLOB 'nb_*'")
+    return center
+
+
+def logical_rows(db, tables):
+    # Constant table names supplied by these fixtures; keep exact values, IDs and ordering, not only counts.
+    return {table: [tuple(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
+
+
 def test_a_new_command_center_records_its_schema(tmp_path: Path) -> None:
     phones = seed.devices(2)
     center = center_at(tmp_path / "cc.db", phones)
@@ -222,13 +240,14 @@ def test_a_new_command_center_records_its_schema(tmp_path: Path) -> None:
         center.stop()
 
 
-def test_an_alpha_155_file_upgrades_with_every_record_kept(tmp_path: Path) -> None:
-    """The upgrade test on a production-shaped file: made by today's stores, then wound back to the alpha 155 shape
-    (no migration table, user_version 0), copied, and opened by this build."""
+def test_an_alpha_155_file_upgrades_with_every_record_kept(tmp_path: Path, monkeypatch) -> None:
+    """Seed with the historical ledger/workspace migration set, then remove that test-only ledger/history.
+    A supposed alpha-155 file with schema-6 Notebook objects is not valid legacy input."""
     phones = seed.devices(seed.SMALL.phones)
     original = tmp_path / "old" / "command.db"
-    center = center_at(original, phones)
+    center = center_before_notebook(original, phones, monkeypatch, through=3)
     made = seed.seed(center, seed.SMALL, phones)
+    preserved = logical_rows(center._db, ("account", "task", "cc_table", "cc_property", "cc_row", "cc_view", "audit"))
     counts = {"accounts": len(center.list_accounts()), "tasks": len(center.list_tasks(limit=1000)),
               "rows": len(center.tables.all_rows(made["tableId"])), "pages": len(center.pages.tree())}
     wind_back_to_alpha_155(center._db)
@@ -241,6 +260,7 @@ def test_an_alpha_155_file_upgrades_with_every_record_kept(tmp_path: Path) -> No
         assert upgraded.schema["version"] == len(MIGRATIONS) and upgraded.schema["ran"] == [m.id for m in MIGRATIONS]
         assert {"accounts": len(upgraded.list_accounts()), "tasks": len(upgraded.list_tasks(limit=1000)),
                 "rows": len(upgraded.tables.all_rows(made["tableId"])), "pages": len(upgraded.pages.tree())} == counts
+        assert logical_rows(upgraded._db, preserved) == preserved
         assert upgraded.verify_audit()
         # Migration 2's backfill: every row of the old file is in the ledger, and the projections match the tables.
         assert upgraded.ledger.reconcile()["ok"], upgraded.ledger.reconcile()
@@ -248,6 +268,73 @@ def test_an_alpha_155_file_upgrades_with_every_record_kept(tmp_path: Path) -> No
         assert upgraded.ledger.verify()["intact"]
     finally:
         upgraded.stop()
+
+
+def test_schema5_backup_and_populated_notebook_reopen_without_loss(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "live" / "command.db"
+    phones = seed.devices(seed.SMALL.phones)
+    old = center_before_notebook(path, phones, monkeypatch, through=5)
+    try:
+        seed.seed(old, seed.SMALL, phones)
+        page = old.pages.create({"title": "Original field notes", "blocks": [{"type": "p", "text": [{"t": "Keep me."}]}]})
+        owner = logical_rows(old._db, ("account", "task", "page", "cc_table", "cc_property", "cc_row", "cc_view", "audit"))
+        history = logical_rows(old._db, (TABLE,))[TABLE]
+    finally:
+        old.stop()
+
+    upgraded = center_at(path, phones)
+    try:
+        assert upgraded.schema["ran"] == [6] and logical_rows(upgraded._db, owner) == owner
+        assert logical_rows(upgraded._db, (TABLE,))[TABLE][:5] == history
+        upgraded.notebook.enable(page["id"], {})
+        visit = upgraded.notebook.visit(page["id"], {})
+        saved = logical_rows(upgraded._db, ("nb_page", "nb_actor", "nb_visit", "nb_change"))
+        assert saved["nb_page"] and saved["nb_actor"] and saved["nb_visit"]
+    finally:
+        upgraded.stop()
+    reopened = center_at(path, phones)
+    try:
+        assert not reopened.schema["ran"] and logical_rows(reopened._db, saved) == saved
+        assert reopened.notebook.attached(visit["conversationId"]) and reopened.verify_audit()
+    finally:
+        reopened.stop()
+
+    # Real SQLite backup from before migration 6. Restore a COPY, never open the original for writing.
+    backups = list((path.parent / "backups").glob("command-schema-5-*.db"))
+    assert len(backups) == 1
+    backup = backups[0]
+    before = backup.read_bytes()
+    with closing(sqlite3.connect(backup.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name GLOB 'nb_*'").fetchall()
+        assert logical_rows(db, owner) == owner and logical_rows(db, (TABLE,))[TABLE] == history
+    restore = tmp_path / "restored" / "command.db"
+    restore.parent.mkdir()
+    shutil.copyfile(backup, restore)
+    restored = center_at(restore, phones)
+    try:
+        assert restored.schema["ran"] == [6] and logical_rows(restored._db, owner) == owner
+        assert restored.verify_audit() and restored._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        restored.stop()
+    assert backup.read_bytes() == before
+
+
+def test_schema5_collision_is_not_adopted_or_erased(tmp_path: Path, monkeypatch) -> None:
+    old = center_before_notebook(tmp_path / "conflict.db", [], monkeypatch, through=5)
+    try:
+        # A foreign table at the *third* CREATE must roll back two earlier CREATEs and preserve its row.
+        old.store.execute("CREATE TABLE nb_visit (legacy_note TEXT)")
+        old.store.execute("INSERT INTO nb_visit VALUES ('Keep this original record')")
+        before = logical_rows(old._db, (TABLE, "nb_visit"))
+        with pytest.raises(sqlite3.OperationalError, match="nb_visit already exists"):
+            Migrator(old.store, MIGRATIONS, backups=tmp_path / "backups", connection=old._db).apply()
+        assert old.store.user_version() == 5 and logical_rows(old._db, before) == before
+        assert not old.store.columns("nb_actor") and not old.store.columns("nb_page")
+        assert old.store.scalar("PRAGMA integrity_check") == "ok"
+    finally:
+        old.stop()
 
 
 def test_a_file_from_a_newer_cyclone_is_refused_at_start(tmp_path: Path) -> None:

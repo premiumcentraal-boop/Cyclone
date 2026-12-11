@@ -2,6 +2,7 @@
 Run after npm ci && npm run build in apps/glass. Requires Python deps from the gateway + playwright + uvicorn.
 Set GLASS_TEST_CHROMIUM to a known Chromium binary (or install Playwright's browser), GLASS_QA_DIR optionally.
 """
+from datetime import datetime, timezone
 from pathlib import Path
 import json, os, socket, sys, tempfile, threading, time
 from types import SimpleNamespace
@@ -35,6 +36,8 @@ def main():
     time.sleep(.025)
    assert srv.started
    initial={"id":"project-proof","revision":4,"title":"Native project proof","workspace":"Synthetic local PC","phase":"Pilot review","worker":"Design reviewer","workerRef":"visual-test-03","route":"resume","state":"needs-owner","source":"owner-note","observedAt":"2026-12-10T16:20:00Z","checkpoint":"Narrow and wide views preserve the retry.","need":"Choose the approved slice.","nextAt":"2026-12-11T09:30:00Z","pageId":key,"outcomes":[{"title":"Responsive render","kind":"render","at":"2026-12-10T14:00:00Z","note":"390 and 1280 fixture views."},{"title":"Focus repair patch","kind":"patch","at":"2026-12-09T15:00:00Z","note":"The invalid input kept focus."}]}
+   # These documented sample dates belong to one test clock, not the hosted runner's wall clock.
+   fixture_now=datetime(2026,12,10,18,0,tzinfo=timezone.utc)
    def filedata(rows):return {"name":"synthetic-approved-snapshot.json","mimeType":"application/json","buffer":json.dumps({"schema":"cyclone-projects/1","audience":"this-owners-local-glass","projects":rows}).encode()}
    checks=[]
    def ck(what,ok):assert ok,what;checks.append(what)
@@ -44,6 +47,7 @@ def main():
     b=pw.chromium.launch(**args)
     for width,height,keyname in [(1440,1000,"desktop"),(390,844,"phone")]:
      ctx=b.new_context(viewport={"width":width,"height":height},timezone_id=ZONE,color_scheme="light",reduced_motion="reduce");p=ctx.new_page();p.set_default_timeout(12000);errors=[];p.on("pageerror",lambda e: errors.append(str(e)));req=[]
+     p.clock.set_fixed_time(fixture_now)  # Date only: timers, fetches and real DOM updates still run.
      p.on("request",lambda r:req.append((r.method,urlparse(r.url).path)))
      p.goto(origin+"/glass/#code="+codes.issue());p.wait_for_url("**/#/devices",timeout=20000);nav=p.locator('a[href="#/runs"]').first
      if not nav.is_visible():p.locator('button[aria-controls="cyclone-navigation"]').first.click()
@@ -63,7 +67,20 @@ def main():
      desk.get_by_role("button",name="Exit example",exact=True).click();ck(keyname+" sample never queried a Notebook",not any("/pages/" in v for _,v in req))
      if keyname=="desktop":
       stale={**initial,"id":"older-project","title":"Stale missing project","revision":1,"observedAt":"2026-12-06T16:20:00Z","pageId":"pg_missing001","outcomes":[],"state":"blocked"}
-      desk.locator('input[type="file"]').set_input_files(filedata([initial,stale]));ck("import requires explicit local confirmation",desk.get_by_text("Use in this tab").is_visible() and not desk.locator("[data-open='project-proof']").count());desk.get_by_role("button",name="Use in this tab").click()
+      upload=desk.locator('input[type="file"]');confirm=desk.get_by_role("button",name="Use in this tab",exact=True)
+      current=desk.locator("[data-open='project-proof']");older=desk.locator("[data-open='older-project']")
+      # File.text() and validation are asynchronous. Wait for the real user-visible outcome, not a sleep.
+      upload.set_input_files(filedata([{**initial,"observedAt":"2026-12-10T18:05:00Z"}]))
+      desk.get_by_text("Could not import: The observation is in the future.",exact=True).wait_for()
+      ck("future import is refused without authority",not confirm.count() and not current.count())
+      upload.set_input_files(filedata([initial,stale]));confirm.wait_for(state="visible")
+      ck("import requires explicit local confirmation",not current.count() and not older.count())
+      desk.get_by_role("button",name="Cancel import",exact=True).click()
+      desk.get_by_text("Import canceled.",exact=True).wait_for()
+      ck("cancel leaves both records absent",not confirm.count() and not current.count() and not older.count())
+      upload.set_input_files(filedata([initial,stale]));confirm.wait_for(state="visible");confirm.click()
+      current.wait_for(state="visible");older.wait_for(state="visible")
+      ck("confirmation imports exactly the two approved projects",not confirm.count() and desk.locator(".pd-card").count()==2)
       desk.locator("[data-open='older-project']").click();ck("true missing PageStore ID yields named fallback",desk.get_by_text("Notebook page missing or archived.",exact=False).wait_for() is None);ck("missing never silently creates or links",not desk.get_by_role("button",name="Open Field Notebook").count())
       desk.locator("[data-open='project-proof']").click();link=desk.get_by_role("button",name="Open Field Notebook");link.wait_for()
       ck("Runs reads no Notebook state, actors or grants",not any("/notebooks/" in v for _,v in req))
