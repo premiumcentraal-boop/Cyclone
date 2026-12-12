@@ -19,8 +19,11 @@ val LocalGlassQuality = staticCompositionLocalOf { GlassQuality.FULL }
 @Composable
 internal fun resolvedVisualQuality(): GlassQuality {
     val context = LocalContext.current
-    remember(context) { VisualQuality.load(context) }
-    return VisualQuality.resolved.collectAsState().value
+    val profile = remember(context) {
+        VisualQuality.load(context)
+        VisualQuality.resolved
+    }
+    return profile.collectAsState().value
 }
 
 /** The owner's selected mode is portable. The bounded slowdown count is versioned and local to this phone. */

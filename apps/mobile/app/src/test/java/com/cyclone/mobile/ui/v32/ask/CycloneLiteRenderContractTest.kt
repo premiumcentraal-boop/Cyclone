@@ -26,6 +26,11 @@ class CycloneLiteRenderContractTest {
         before(overlay, "if (nativeBlurMount) {", "blurWindows.prepare()")
         before(overlay, "blurWindows.prepare()", "ComposeView(service)")
         assertTrue(overlay.contains("GlassBlur.lite(lite || !nativeBlurMount)"))
+        val resolver = src("ui/v32/ask/AskQuality.kt").substringAfter("internal fun resolvedVisualQuality()")
+            .substringBefore("object VisualQuality")
+        before(resolver, "VisualQuality.load(context)", "VisualQuality.resolved")
+        before(resolver, "VisualQuality.resolved", "profile.collectAsState()")
+        assertFalse(resolver.contains("LaunchedEffect"))
         val world = src("ui/v32/ask/AskGlassWorld.kt")
         before(world, "previewQuality ?: resolvedVisualQuality()", "if (rich) rememberLayerBackdrop()")
     }
