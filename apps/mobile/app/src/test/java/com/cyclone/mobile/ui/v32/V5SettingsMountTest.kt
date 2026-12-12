@@ -9,9 +9,9 @@ class V5SettingsMountTest {
     @Test fun appMapsAndVaultHaveRootSettingsRoutes() {
         val root = source("ui/v32/CycloneSettings426.kt")
         assertTrue(root.contains("Settings426Row(\"App Maps\""))
-        assertTrue(root.contains("\"App Maps\" -> item { AppMapsSettingsSection(context, refreshTick) }"))
+        assertTrue(root.contains("\"App Maps\" -> item { Settings426Surface { AppMapsSettingsSection(context, refreshTick) } }"))
         assertTrue(root.contains("Settings426Row(\"Vault\""))
-        assertTrue(root.contains("\"Vault\" -> item { VaultSettingsPanel() }"))
+        assertTrue(root.contains("\"Vault\" -> item { Settings426Surface { VaultSettingsPanel() } }"))
     }
 
     @Test fun appMapsDoesNotOfferAnUnwiredAction() {

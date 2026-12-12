@@ -137,7 +137,7 @@ object MissionPlanes {
      * background screens of its own, and waits to come to the front ([onPromote]) before it ever needs the owner's.
      */
     fun beginBehind(context: Context, missionId: String, goal: String, traceId: String?,
-                    onPromote: (MissionPlaneSession) -> Unit, onWaiting: (String?) -> Unit): MissionPlaneSession {
+                    onPromote: (MissionPlaneSession) -> Boolean, onWaiting: (String?) -> Unit): MissionPlaneSession {
         val app = context.applicationContext
         return MissionPlaneSession(app, missionId, goal, traceId, PlaneMode.BACKGROUND, publisher(app, missionId),
             behindStart = true, onPromote = onPromote, onWaiting = onWaiting)
@@ -229,7 +229,7 @@ class MissionPlaneSession internal constructor(
     private val publish: (PlaneUi?) -> Unit,
     /** Plan 26 §6: this mission works behind the front one (no owner's screen until it comes to the front). */
     behindStart: Boolean = false,
-    private val onPromote: ((MissionPlaneSession) -> Unit)? = null,
+    private val onPromote: ((MissionPlaneSession) -> Boolean)? = null,
     /** The behind mission waits for something (the owner's screen, an app another task uses); null when it goes on. */
     private val onWaiting: ((String?) -> Unit)? = null,
 ) : MindPlanes {
@@ -933,10 +933,12 @@ class MissionPlaneSession internal constructor(
         try {
             while (!ended && !stopping) {
                 if (MissionPlanes.claimFront(this)) {
+                    // Do not grant the next foreground action until its own visible service lease is ready.
+                    if(!runCatching { onPromote?.invoke(this) == true }.getOrDefault(false) || ended || stopping)
+                        return false
                     behind = false
                     trace("CREW_FRONT", "The task came to the front")
                     runCatching { onWaiting?.invoke(null) }
-                    runCatching { onPromote?.invoke(this) }
                     refresh()
                     return true
                 }

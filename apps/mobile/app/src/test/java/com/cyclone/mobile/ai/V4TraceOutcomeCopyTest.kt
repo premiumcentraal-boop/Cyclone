@@ -19,6 +19,25 @@ class V4TraceOutcomeCopyTest {
         assertEquals("Task completed", V4TraceOutcomeCopy.title("COMPLETED"))
     }
 
+    @Test fun resultContextKeepsPendingAndMissingRecordsReadOnly() {
+        assertEquals("This task record couldn’t be opened.", V4TraceOutcomeCopy.context(null, false))
+        assertEquals("A final result hasn’t been recorded yet.", V4TraceOutcomeCopy.context("RUNNING", false))
+        assertTrue(V4TraceOutcomeCopy.context("SUSPENDED", true)!!.contains("only shows the record"))
+        assertEquals(V4TraceOutcomeCopy.context("SUSPENDED", true), V4TraceOutcomeCopy.context("HUMAN_OR_GATE", false))
+        assertEquals("No result summary was recorded.", V4TraceOutcomeCopy.context("COMPLETED", false))
+        assertNull(V4TraceOutcomeCopy.context("FAILED", true))
+    }
+
+    @Test fun evidenceAndTerminalEventLabelsReflectTheSavedRecord() {
+        assertEquals("Recorded result", V4TraceOutcomeCopy.eventHeading("RESULT", true, "RUNNING"))
+        assertEquals("Check passed", V4TraceOutcomeCopy.eventHeading("VERIFICATION", true, "RUNNING"))
+        assertEquals("Check didn’t pass", V4TraceOutcomeCopy.eventHeading("VERIFICATION", false, "COMPLETED"))
+        assertEquals("Verification", V4TraceOutcomeCopy.eventHeading("VERIFICATION", null, "RUNNING"))
+        assertEquals("Task cancelled", V4TraceOutcomeCopy.eventHeading("STOPPED", false, "CANCELLED"))
+        assertEquals("Task failed", V4TraceOutcomeCopy.eventHeading("STOPPED", false, "FAILED"))
+        assertEquals("Run ended", V4TraceOutcomeCopy.eventHeading("STOPPED", null, "UNRECOGNIZED"))
+    }
+
     @Test fun exactLookupAndProtectedWorkspaceRulesRemainInPlace() {
         val result = source("ai/TaskResultActivityV292.kt")
         assertTrue(result.contains("AgentTraceRuntime.store.session(sessionId)"))

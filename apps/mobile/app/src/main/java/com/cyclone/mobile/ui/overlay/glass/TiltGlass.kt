@@ -86,7 +86,12 @@ object GlassLight {
 fun FollowPhoneLight() {
     val context = LocalContext.current
     // Alpha.134: Lite keeps the light still (no gravity sensor, no glass clock, no redraw while the phone moves).
+    // Alpha 10: so does Standard; only Premium follows the tilt.
     if (com.cyclone.mobile.ui.overlay.OverlayLite.active) {
+        DisposableEffect(Unit) { GlassLight.rest(); onDispose { } }
+        return
+    }
+    if (!com.cyclone.mobile.ui.overlay.OverlayEffects.profile.tiltLight) {
         DisposableEffect(Unit) { GlassLight.rest(); onDispose { } }
         return
     }

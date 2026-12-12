@@ -55,21 +55,15 @@ internal fun CycloneQuickSetup(context: Context, refresh: () -> Unit, openPermis
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Set up Cyclone with root", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Enable the phone access Cyclone needs in one guided pass. You can review every permission afterward.",
+                "Set up phone access with root. Review permissions any time.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ContinuousRoundedRectangle(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-        ) {
+        Settings426Surface(focus = true) {
             Column(
-                Modifier.fillMaxWidth().padding(16.dp),
+                Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -80,7 +74,7 @@ internal fun CycloneQuickSetup(context: Context, refresh: () -> Unit, openPermis
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Independent phone autonomy", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Routine actions can continue without repeated prompts. Sensitive actions still require confirmation.",
+                            "Routine actions need fewer prompts. Sensitive actions still ask.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -119,15 +113,9 @@ internal fun CycloneQuickSetup(context: Context, refresh: () -> Unit, openPermis
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ContinuousRoundedRectangle(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-        ) {
+        Settings426Surface {
             Column(
-                Modifier.fillMaxWidth().padding(16.dp),
+                Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

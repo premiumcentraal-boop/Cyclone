@@ -1,15 +1,22 @@
 package com.cyclone.mobile.ui.v32.ask
 
 /**
- * How much optical work the glass does (R5). [FULL] is the designed look: every panel blurs and lenses the rain.
- * [LITE] keeps the same look with less work: one shared blur for all content panels, the lens only on navigation
- * glass, no cast shadow on content cards, and the rain at 20 instead of 30 frames a second. Words, layout, colours,
- * rims and the shine are the same in both.
+ * How much optical work the glass does (R5), as three presets the owner can pick (Settings › Visual quality).
+ * - [FULL] is Premium, the designed look: every panel blurs and lenses, the light follows the phone's tilt, the dots
+ *   breathe, the overlay's glass bends a live picture of the app below and the Trace Field fills the screen.
+ * - [STANDARD] keeps the same look and drops the work that runs all the time: the light rests (no gravity sensor and
+ *   no glass clock), the overlay's picture of the app below refreshes half as often, the Trace Field stays at the edge
+ *   and the rain runs at 20 frames a second. Blur, lens, motion and sizes stay.
+ * - [LITE] keeps the words, layout, colours, rims and shine with the least work: one shared blur, the lens only on
+ *   navigation glass, no cross-window blur, still spinners and sizes that snap (see OverlayLite).
  */
-enum class GlassQuality { FULL, LITE }
+enum class GlassQuality(val label: String) { FULL("Premium"), STANDARD("Standard"), LITE("Lite");
+    /** One preset down (Premium → Standard → Lite). */
+    fun lower(): GlassQuality = entries[(ordinal + 1).coerceAtMost(entries.lastIndex)]
+}
 
-/** The owner's choice in Settings › Appearance › Visual quality. */
-enum class QualityMode(val label: String) { AUTO("Auto"), FULL("Full"), LITE("Lite") }
+/** The owner's choice in Settings › Appearance › Visual quality. FULL keeps its stored name; it reads "Premium". */
+enum class QualityMode(val label: String) { AUTO("Auto"), FULL("Premium"), STANDARD("Standard"), LITE("Lite") }
 
 /** The phone facts Auto decides on. Pure, so the choice is tested without a device. */
 data class DeviceClass(
@@ -22,31 +29,46 @@ data class DeviceClass(
 
 object QualityPolicy {
     /**
-     * Auto picks LITE on phones that are clearly older or budget: Android's low-RAM flag, under 4.5 GB of RAM, fewer
-     * than 6 cores, or no declared performance class together with under 6 GB. Everything else starts FULL, and
-     * [JankWindow] can still step it down while it runs.
+     * Auto picks by what the phone can do:
+     * - LITE on phones that are clearly older or budget: Android's low-RAM flag, under 4.5 GB of RAM, fewer than 6
+     *   cores, or no declared performance class together with under 6 GB;
+     * - PREMIUM (FULL) on phones Android itself rates as recent high-end (media performance class 33 or later, e.g.
+     *   Pixel 8) or with 7.5 GB or more and 8 cores;
+     * - STANDARD in between.
+     * [JankWindow] can still step it down one preset at a time while it runs.
      */
     fun autoTier(device: DeviceClass): GlassQuality = when {
         device.lowRam -> GlassQuality.LITE
         device.totalRamGb < 4.5 -> GlassQuality.LITE
         device.cores < 6 -> GlassQuality.LITE
         device.performanceClass == 0 && device.totalRamGb < 6.0 -> GlassQuality.LITE
-        else -> GlassQuality.FULL
+        device.performanceClass >= 33 -> GlassQuality.FULL
+        device.totalRamGb >= 7.5 && device.cores >= 8 -> GlassQuality.FULL
+        else -> GlassQuality.STANDARD
     }
 
-    /** The owner's choice wins; Auto uses the device and, once this session stepped down, stays LITE. */
-    fun resolve(mode: QualityMode, device: DeviceClass, steppedDown: Boolean): GlassQuality = when (mode) {
+    /** The owner's choice wins; Auto uses the device, lowered by each step down this phone has taken (0..2). */
+    fun resolve(mode: QualityMode, device: DeviceClass, steps: Int): GlassQuality = when (mode) {
         QualityMode.FULL -> GlassQuality.FULL
+        QualityMode.STANDARD -> GlassQuality.STANDARD
         QualityMode.LITE -> GlassQuality.LITE
-        QualityMode.AUTO -> if (steppedDown) GlassQuality.LITE else autoTier(device)
+        QualityMode.AUTO -> {
+            var tier = autoTier(device)
+            repeat(steps.coerceIn(0, 2)) { tier = tier.lower() }
+            tier
+        }
     }
 
-    /** The line Settings shows under Auto. */
-    fun explain(mode: QualityMode, resolved: GlassQuality, device: DeviceClass, steppedDown: Boolean): String = when {
-        mode != QualityMode.AUTO -> if (resolved == GlassQuality.FULL) "Full glass on every panel." else "Lite: the same look with less work."
-        steppedDown -> "Auto switched to Lite after some slow frames on this phone."
-        resolved == GlassQuality.LITE -> "Auto chose Lite for this phone (${"%.1f".format(device.totalRamGb)} GB, ${device.cores} cores)."
-        else -> "Auto chose Full for this phone."
+    /** The line Settings shows under Visual quality. */
+    fun explain(mode: QualityMode, resolved: GlassQuality, device: DeviceClass, steps: Int): String = when {
+        mode != QualityMode.AUTO -> when (resolved) {
+            GlassQuality.FULL -> "Premium: full glass, tilt light and live effects."
+            GlassQuality.STANDARD -> "Standard: the same look, without the effects that run all the time."
+            GlassQuality.LITE -> "Lite: the same look with less work."
+        }
+        steps > 0 -> "Auto moved to ${resolved.label} after some slow frames on this phone."
+        resolved == GlassQuality.FULL -> "Auto chose Premium for this phone."
+        else -> "Auto chose ${resolved.label} for this phone (${"%.1f".format(device.totalRamGb)} GB, ${device.cores} cores)."
     }
 }
 

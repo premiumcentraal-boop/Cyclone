@@ -154,14 +154,22 @@ class VoiceTurnTest {
         assertEquals(null, r.turn.followUp)
     }
 
-    @Test fun `a second request while one runs is refused`() {
+    @Test fun `words said while a task runs steer it instead of starting a second one`() {
         val r = working()
-        r.on(VoiceEvent.Tap); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("open maps"))
-        r.on(understood(VoiceKind.TASK, "Open Maps.", "Opening Maps."))
+        r.on(VoiceEvent.Tap); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("no, use the blue one"))
+        r.on(understood(VoiceKind.TASK, "Use the blue one instead.", "Okay."))
         assertEquals(1, r.effects.count { it is VoiceEffect.Submit })
-        assertEquals(VoiceCopy.BUSY, r.said.last())
+        assertTrue(r.effects.contains(VoiceEffect.Send(VoiceAnswer.Steer("Use the blue one instead."))))
+        assertEquals(VoiceCopy.STEERING, r.said.last())
         r.on(VoiceEvent.SpeechEnded)
         assertEquals(VoicePhase.WORKING, r.turn.phase)
+    }
+
+    @Test fun `a correction never approves anything`() {
+        val r = working()
+        r.on(VoiceEvent.Tap); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("yes go ahead and pay"))
+        r.on(understood(VoiceKind.TASK, "Go ahead and pay.", "Okay."))
+        assertTrue(r.effects.none { it is VoiceEffect.Send && it.answer is VoiceAnswer.Approve })
     }
 
     @Test fun `a task that ends while the owner talks is said afterwards`() {

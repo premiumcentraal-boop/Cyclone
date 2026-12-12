@@ -162,8 +162,12 @@ class MainActivity : ComponentActivity() {
                     })
         }.getOrDefault(false) else false
         android.util.Log.d("CycloneAssistant", if (trustedSystem) "System gesture confirmed" else "Opening typed assistant only")
-        if (!trustedSystem || ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        val entry=com.cyclone.mobile.ui.overlay.IdleLauncherChoice
+        if (entry.shouldOpenTyped(entry.opensTyped(this),trustedSystem,
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)) {
+            assistantVoicePending=false
             OverlayChromeRuntime.dispatch(OverlayUserAction.ASK_CYCLONE)
+            if(trustedSystem)OverlayChromeRuntime.whenTypedAskShown { entry.verifiedAssistant(this,typedShown=true) }
             return
         }
         assistantVoicePending = true
@@ -188,7 +192,11 @@ class MainActivity : ComponentActivity() {
             val held = withTimeoutOrNull(1_800) {
                 com.cyclone.mobile.voice.VoiceService.foreground.first { it }
             } == true
-            if (held && hasWindowFocus() && !isFinishing) moveTaskToBack(true)
+            if (held && hasWindowFocus() && !isFinishing) {
+                if(com.cyclone.mobile.ui.overlay.DriverOverlay.panelOpen.value && getSystemService(KeyguardManager::class.java)?.isDeviceLocked==false)
+                    com.cyclone.mobile.ui.overlay.IdleLauncherChoice.verifiedAssistant(this@MainActivity,typedShown=false)
+                moveTaskToBack(true)
+            }
         }
     }
 

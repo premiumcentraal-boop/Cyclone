@@ -26,6 +26,7 @@ internal object SafeManifest {
         prefs("cyclone_cornerstones", Kind.SAFE, "Essential applications"),
         prefs("cyclone_profile_inventory", Kind.SAFE, "Profile inventory"),
         prefs("cyclone_ai", Kind.SAFE, "AI preferences without provider key"),
+        prefs("cyclone_ask_shortcut", Kind.NEVER, "Assistant shortcut verification belongs to the current phone"),
         prefs("cyclone_openrouter_catalog", Kind.NEVER, "Rebuilt model cache"),
         prefs("cyclone_carry", Kind.NEVER, "Transient transfer state"),
         prefs("cyclone_connectors", Kind.SAFE, "Per-profile connector configuration"),

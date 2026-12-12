@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import com.cyclone.mobile.ui.overlay.water.printedInk
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -162,6 +163,7 @@ fun CycloneHomeComposer(
             voiceActive = false,
             addSelected = tools,
             fieldDescription = "Home request composer",
+            premiumIdle = !presentationOnly,
             focusRequester = focusRequester,
         )
 
@@ -191,6 +193,7 @@ internal fun GlassComposerBar(
     voiceActive: Boolean,
     modifier: Modifier = Modifier,
     fieldDescription: String = "Ask Cyclone composer",
+    premiumIdle: Boolean = false,
     maxLines: Int = 2,
     onExpand: (() -> Unit)? = null,
     addSelected: Boolean = false,
@@ -198,8 +201,16 @@ internal fun GlassComposerBar(
 ) {
     var focused by remember { mutableStateOf(false) }
     val askBackdrop = com.cyclone.mobile.ui.v32.ask.LocalAskBackdrop.current
+    val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()
+    val controlField=if(selectedGlass)com.cyclone.mobile.ui.overlay.rememberAskControlField(owned=true)else null
+    fun well(slot:Int):(@Composable ()->Unit)?=if(controlField==null)null else { { com.cyclone.mobile.ui.overlay.glass.AskSendFace(Modifier.printedInk(slot)) } }
     val capsule: @Composable (@Composable () -> Unit) -> Unit = { inner ->
-        if (askBackdrop != null) {
+        if(controlField!=null){
+            Box(modifier.fillMaxWidth().heightIn(min=64.dp),contentAlignment=Alignment.Center){
+                com.cyclone.mobile.ui.overlay.AskWaterShell(owned=true,Modifier.matchParentSize(),controlField)
+                androidx.compose.runtime.CompositionLocalProvider(com.cyclone.mobile.ui.overlay.water.LocalDockInkMeter provides controlField.meter){inner()}
+            }
+        } else if (askBackdrop != null) {
             Box(
                 modifier.fillMaxWidth().heightIn(min = 64.dp)
                     .askGlass(33.dp, GlassTier.CHROME, 0.7f, com.kyant.capsule.ContinuousCapsule)
@@ -225,6 +236,7 @@ internal fun GlassComposerBar(
                 onClick = onAdd,
                 enabled = !busy,
                 selected = addSelected,
+                dockWell = well(4),
             )
 
             BasicTextField(
@@ -234,11 +246,12 @@ internal fun GlassComposerBar(
                     .weight(1f)
                     .heightIn(min = 48.dp, max = 72.dp)
                     .padding(horizontal = 8.dp, vertical = 12.dp)
+                    .then(if(controlField!=null)Modifier.printedInk(7)else Modifier)
                     .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = fieldDescription },
                 cursorBrush = SolidColor(if (askBackdrop != null) Color.White else SignatureTeal),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (askBackdrop != null) Color.White else SignatureInk),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (selectedGlass || askBackdrop != null) Color.White else SignatureInk),
                 maxLines = maxLines,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank() && sendEnabled) onSend() }),
@@ -247,7 +260,7 @@ internal fun GlassComposerBar(
                         if (text.isEmpty()) {
                             Text(
                                 placeholder,
-                                color = if (askBackdrop != null) com.cyclone.mobile.ui.v32.ask.AskGlass.Muted else SignatureMuted,
+                                color = if (selectedGlass) Color.White else if (askBackdrop != null) com.cyclone.mobile.ui.v32.ask.AskGlass.Muted else SignatureMuted,
                                 style = MaterialTheme.typography.bodyLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -265,9 +278,11 @@ internal fun GlassComposerBar(
                     onClick = if (voiceActive) onVoiceStop else onVoice,
                     enabled = !busy,
                     selected = voiceActive,
+                    dockWell = well(5),
                 )
             } else {
-                SignatureAction(SignatureGlyph.SEND, "Send request", onClick = onSend, enabled = sendEnabled, selected = sendEnabled)
+                SignatureAction(SignatureGlyph.SEND, "Send request", onClick = onSend, enabled = sendEnabled,
+                    selected = sendEnabled && controlField==null, dockWell=well(5))
             }
             onExpand?.let { expand ->
                 Box(

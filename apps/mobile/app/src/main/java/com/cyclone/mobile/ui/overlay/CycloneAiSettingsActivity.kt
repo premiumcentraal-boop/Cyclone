@@ -1,6 +1,5 @@
 package com.cyclone.mobile.ui.overlay
 
-import com.cyclone.mobile.ui.overlay.glass.GlassPalette
 import com.cyclone.mobile.ui.CycloneIcons
 import android.app.role.RoleManager
 import android.content.Context
@@ -10,7 +9,27 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import com.cyclone.mobile.ui.v32.CycloneLiquidToggle
+import com.cyclone.mobile.ui.v32.CycloneLiquidTextAction
+import com.cyclone.mobile.ui.v32.CycloneSettingsReadableChoices
+import com.cyclone.mobile.ui.v32.Settings426Footer
+import com.cyclone.mobile.ui.v32.Settings426Heading
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -52,7 +71,7 @@ import com.cyclone.mobile.ai.model.ModelQualificationOutcome
 import com.cyclone.mobile.ai.model.ModelQualificationRunner
 import com.cyclone.mobile.ui.v32.CycloneReasoningSelector
 import com.cyclone.mobile.ui.v32.CycloneV32Theme
-import com.cyclone.mobile.ui.v32.CycloneV32TopBar
+import com.cyclone.mobile.ui.v32.CycloneSettingsChrome
 import com.cyclone.mobile.ui.v32.CycloneSignatureSystemBars
 import com.cyclone.mobile.ui.v32.CycloneSettingsPage426
 import com.cyclone.mobile.ui.v32.Settings426Surface
@@ -88,9 +107,9 @@ class CycloneAiSettingsActivity : ComponentActivity() {
                 AskGlassWorld(aiStage = false) {
                     Scaffold(
                         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
-                        containerColor = GlassPalette.ASK_COBALT.body.third.copy(alpha = 0.95f),
+                        containerColor = Color.Transparent,
                         topBar = {
-                            CycloneV32TopBar("Settings", settingsOpen = true, ready = true, onSettings = {}, onBack = ::back)
+                            CycloneSettingsChrome(onBack = ::back)
                         },
                     ) { insets ->
                         Column(Modifier.fillMaxSize().padding(insets)) {
@@ -810,85 +829,117 @@ private fun AiSettingsContent(context: Context) {
 
 /** Shared by the AI settings screen and the main Settings → Appearance → Working indicator page. */
 @Composable
-internal fun ColumnScope.WorkingIndicatorSettings(context: Context) {
+internal fun ColumnScope.WorkingIndicatorSettings(context: Context, showBackgroundCheck: Boolean = false) {
     var mode by remember { mutableStateOf(TraceFieldPrefs.mode(context)) }
     var style by remember { mutableStateOf(TraceFieldPrefs.style(context)) }
     var previewMessage by remember { mutableStateOf<String?>(null) }
-    // Alpha.139: Cy, Cyclone's character, in the overlay (first concept). Off brings back Cyclone's mark.
     var cy by remember { mutableStateOf(com.cyclone.mobile.ui.overlay.cy.CyLook.also { it.load(context) }.enabled.value) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Cy", fontWeight = FontWeight.Bold)
-            Text(
-                "Cyclone’s character in the overlay: it waits in the bubble, shows when Cyclone is working and looks up when it needs you.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(checked = cy, onCheckedChange = {
-            cy = it
-            com.cyclone.mobile.ui.overlay.cy.CyLook.set(context, it)
-        })
-    }
-    Text("Working indicator", fontWeight = FontWeight.Bold)
-    Text(
-        "Trace Field shows tiny digits under a soft lens that follows what Cyclone is looking at and tapping. It never covers your screen and is hidden from Cyclone's own screenshots.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val modes = listOf(TraceFieldMode.FIELD, TraceFieldMode.EDGE, TraceFieldMode.OFF)
+    CycloneSettingsReadableChoices(
+        options = listOf("Trace Field", "Edge only", "Off"),
+        selectedIndex = modes.indexOf(mode),
+        onSelect = { index ->
+            val option = modes[index]
+            TraceFieldPrefs.setMode(context, option)
+            mode = option
+            previewMessage = null
+        },
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            TraceFieldMode.FIELD to "Trace Field",
-            TraceFieldMode.EDGE to "Edge only",
-            TraceFieldMode.OFF to "Off",
-        ).forEach { (option, label) ->
-            FilterChip(
-                selected = mode == option,
-                onClick = {
-                    TraceFieldPrefs.setMode(context, option)
-                    mode = option
-                    previewMessage = null
-                },
-                label = { Text(label) },
-            )
-        }
-    }
     if (mode == TraceFieldMode.FIELD) {
-        Text("Style", fontWeight = FontWeight.Bold)
-        TraceFieldStyle.entries.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { option ->
-                    FilterChip(
-                        selected = style == option,
-                        onClick = {
+        Settings426Heading("Style")
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TraceFieldStyle.entries.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { option ->
+                        IndicatorStyleSwatch(option, selected = style == option, Modifier.weight(1f)) {
                             TraceFieldPrefs.setStyle(context, option)
                             style = option
                             previewMessage = null
-                        },
-                        label = { Text(option.label) },
-                    )
+                        }
+                    }
                 }
             }
         }
-        Text(style.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Settings426Footer("It follows Cyclone’s focus without covering the screen. Battery Saver uses Edge only; reduced motion uses a still field.")
     }
-    OutlinedButton(
+
+    CycloneLiquidTextAction(
+        label = "Preview on this screen",
+        prominent = true,
         enabled = mode != TraceFieldMode.OFF,
         onClick = {
-            previewMessage = if (TraceFieldRuntime.preview()) {
-                "Playing preview over this screen."
-            } else {
-                "Turn on Cyclone's accessibility service to preview."
-            }
+            previewMessage = if (TraceFieldRuntime.preview()) "Playing preview over this screen."
+                else "Turn on Cyclone in Android Accessibility to preview."
         },
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text("Preview") }
-    previewMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    Text(
-        "Battery Saver switches Trace Field to Edge only. Remove animations shows a still field.",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    previewMessage?.let { Settings426Footer(it) }
+
+    Settings426Surface {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Cy mascot", style = MaterialTheme.typography.titleSmall)
+                Text("Show Cyclone’s mascot in the overlay.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            CycloneLiquidToggle(cy, { enabled ->
+                cy = enabled
+                com.cyclone.mobile.ui.overlay.cy.CyLook.set(context, enabled)
+            }, modifier = Modifier.semantics { contentDescription = "Show Cy mascot" })
+        }
+    }
+
+    Settings426Heading("Working card material")
+    WorkingCardMaterialChoice(context)
+
+    if (showBackgroundCheck) {
+        Settings426Heading("Check")
+        Settings426Surface {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BackgroundCheckSection(onDone = {}, compact = true)
+            }
+        }
+    }
+}
+
+@Composable internal fun WorkingCardMaterialChoice(context:Context){
+    val store=com.cyclone.mobile.ui.overlay.water.WaterLook
+    val current=com.cyclone.mobile.ui.overlay.water.rememberWaterChoice(context)
+    CycloneSettingsReadableChoices(options=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.map{it.label},
+        selectedIndex=com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.indexOf(current),
+        onSelect={index->com.cyclone.mobile.ui.overlay.water.WaterChoice.entries.getOrNull(index)?.let{store.set(context,it)}})
+    com.cyclone.mobile.ui.overlay.WorkingMaterialSample(current)
+    Settings426Footer("Classic keeps the previous Ask and working surfaces. Glass refracts what is behind it, inside Cyclone and over other apps. Over another app it bends a small picture of that app kept only in memory and never saved; apps that block screenshots get plain frosted glass.")
+}
+
+@Composable
+private fun IndicatorStyleSwatch(style: TraceFieldStyle, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    // These are static samples, not a second copy of the running overlay shader.
+    val (base, glow, ink) = when (style) {
+        TraceFieldStyle.OBSIDIAN -> Triple(Color(0xFF10132B), Color(0xFF68619E), Color(0xFFE2E5FF))
+        TraceFieldStyle.FORGE -> Triple(Color(0xFF260F12), Color(0xFF795064), Color(0xFFFFCC9C))
+        TraceFieldStyle.CHAMELEON -> Triple(Color(0xFF092C30), Color(0xFF366C86), Color(0xFFB2FFDE))
+        TraceFieldStyle.SIGNAL -> Triple(Color(0xFF121937), Color(0xFF515EAF), Color(0xFFD8E5FF))
+    }
+    val shape = ContinuousRoundedRectangle(20.dp)
+    Surface(
+        modifier = modifier.clip(shape).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        color = Color.White.copy(alpha = if (selected) .16f else .09f),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, Color.White.copy(alpha = if (selected) .90f else .18f)),
+        shape = shape,
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                    .clip(ContinuousRoundedRectangle(12.dp))
+                    .background(Brush.horizontalGradient(listOf(base, glow, base))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("0 1 7 4 9", color = ink, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            Text(style.label, style = MaterialTheme.typography.titleSmall)
+        }
+    }
 }
 
 /**
@@ -896,7 +947,7 @@ internal fun ColumnScope.WorkingIndicatorSettings(context: Context) {
  * failed step names what to do. The same result decides whether Automatic uses the background.
  */
 @Composable
-private fun ColumnScope.BackgroundCheckSection(onDone: () -> Unit) {
+private fun ColumnScope.BackgroundCheckSection(onDone: () -> Unit, compact: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val check = com.cyclone.mobile.runtime.plane.BackgroundCheck
     remember { check.last(context) }
@@ -909,7 +960,7 @@ private fun ColumnScope.BackgroundCheckSection(onDone: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Background check", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Text(report?.headline ?: "Opens a harmless app on a hidden screen, reads it and scrolls it once. About 10 seconds.",
+            Text(report?.headline ?: if (compact) "About 10 seconds" else "Opens a harmless app on a hidden screen, reads it and scrolls it once. About 10 seconds.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         OutlinedButton(enabled = !running, onClick = { if (check.start(context)) running = true }) {

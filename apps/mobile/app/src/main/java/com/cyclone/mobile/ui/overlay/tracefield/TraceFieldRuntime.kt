@@ -139,7 +139,8 @@ object TraceFieldRuntime {
         val field = view ?: return
         val powerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         val chosen = TraceFieldPrefs.mode(context)
-        field.mode = TraceFieldPolicy.resolveMode(chosen, powerSave, com.cyclone.mobile.ui.overlay.OverlayLite.active)
+        field.mode = TraceFieldPolicy.resolveMode(chosen, powerSave, com.cyclone.mobile.ui.overlay.OverlayLite.active,
+            edgeOnly = !com.cyclone.mobile.ui.overlay.OverlayEffects.profile.fullTraceField)
         field.style = TraceFieldPrefs.style(context)
         field.reduceMotion = runCatching {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

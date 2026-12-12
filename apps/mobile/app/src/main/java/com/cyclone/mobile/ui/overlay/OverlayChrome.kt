@@ -178,6 +178,8 @@ fun OverlayChrome(
     onIdleTap: () -> Unit = {},
     onIdleSemanticActivate: () -> Unit = { onAction(OverlayUserAction.ASK_CYCLONE) },
     modifier: Modifier = Modifier,
+    // A snapshot-fed preview is its own inert owner. The service supplies its current authoritative snapshot.
+    compactSnapshot:()->OverlayChromeSnapshot={snapshot},
 ) {
     com.cyclone.mobile.ui.v32.CycloneSignatureTheme {
         val presentation = when {
@@ -232,6 +234,9 @@ fun OverlayChrome(
                 else -> { com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight(); ComposerPanel(
                     snapshot = snapshot,
                     minimized = snapshot.minimized,
+                    compactSnapshot = compactSnapshot,
+                    controlBoundary = presentation=="composer" && ownerMoment==null && secretCardState?.visible!=true,
+                    pocketBoundary = presentation=="composer" && ownerMoment==null && secretCardState?.visible!=true && snapshot.state==OverlayChromeState.WORKING,
                     onAction = onAction,
                     onComposerChanged = onComposerChanged,
                     onRequestSubmitted = onRequestSubmitted,
@@ -335,6 +340,9 @@ internal fun OverlayIdleHalo(
 @Composable
 private fun ComposerPanel(
     snapshot: OverlayChromeSnapshot,
+    pocketBoundary:Boolean,
+    controlBoundary:Boolean,
+    compactSnapshot:()->OverlayChromeSnapshot,
     minimized: Boolean,
     onAction: (OverlayUserAction) -> Unit,
     onComposerChanged: (String) -> Unit,
@@ -517,6 +525,64 @@ private fun ComposerPanel(
                 val done = finishedIsland
                 if (shown == BarFace.WHISPER) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                        com.cyclone.mobile.ui.overlay.cy.PocketSurface(task,ordinary=pocketBoundary&&
+                            com.cyclone.mobile.ui.overlay.cy.PocketRead.ownsCompact(task,mindTask ?: task?.taskId ?: snapshot.sessionId,snapshot.sessionId)&&compactWorking&&ending==null&&
+                            !snapshot.userPaused&&!mindPaused&&!needsYou&&!upperVisible&&!attached&&keyboardHeightDp==0&&
+                            !snapshot.voiceListening&&snapshot.composerText.isBlank()&&face==BarFace.WHISPER&&
+                            !instantRun&&!minimized&&!explicitComposer&&sharing.phase==ScreenSharePhase.OFF) {
+                        // Glass over other apps: the run shows the same working card as inside the app (what it checked,
+                        // what it does now, what comes next), not only the small capsule. Its grip folds it into the
+                        // capsule and Cy opens it again; every button goes through Task Kit.
+                        val glassChosen = com.cyclone.mobile.ui.overlay.water.waterSelected()
+                        val runCard = task?.takeIf { ending == null && !instantRun && compactWorking }
+                        val runRoute = if (glassChosen) runCard?.let { SideRoutes.from(it, null) } else null
+                        // The same checks the compact control uses, so a stale card or island never acts on another run.
+                        val runCurrent = {
+                            controlBoundary && face == shown && compactWorking &&
+                                compactSnapshotSame(snapshot, compactSnapshot()) &&
+                                compactTaskScope(workspace) == compactTaskScope(WorkspaceTasks.state.value) &&
+                                mindLive?.id == com.cyclone.mobile.mind.mission.MindMissions.live.value?.id &&
+                                com.cyclone.mobile.owner.OwnerMomentsRuntime.current() == null &&
+                                com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible != true &&
+                                OverlayChromeRuntime.gateWait() != OverlayChromeRuntime.GateWait.PENDING &&
+                                !OverlayGesturePassthrough.injectedRecently()
+                        }
+                        if (runCard != null && !glassChosen) {
+                            // Classic (the Alpha 5 look): the working card with its steps stays on screen over other
+                            // apps, as inside the app. Its collapse button folds it into the Alpha 5 island (the app in
+                            // a turning ring, the current step, pause and hold-to-stop); a tap on the island opens it.
+                            var cardFolded by remember(runCard.taskId) { mutableStateOf(false) }
+                            if (!cardFolded) OverlayWorkCard(runCard) { cardFolded = true }
+                            else {
+                                val read = com.cyclone.mobile.runtime.background.TaskPresentationProjector.project(runCard)
+                                WorkIsland(
+                                    appPackage = WorkingApp.forTask(runCard.taskId, runCard.packageName),
+                                    lines = OverlayGlassCopy.island(read.currentMilestone, read.title, read.completedCount, read.totalCount),
+                                    fraction = read.progressFraction,
+                                    working = true,
+                                    paused = if (mindTask != null) mindPaused else snapshot.userPaused,
+                                    taskKey = mindTask ?: runCard.taskId,
+                                    onOpen = { cardFolded = false },
+                                    onPause = {
+                                        if (runCurrent()) {
+                                            if (mindTask != null) com.cyclone.mobile.task.TaskCommands.send(context, mindTask,
+                                                if (mindPaused) com.cyclone.mobile.task.TaskCommand.Unpause else com.cyclone.mobile.task.TaskCommand.Pause)
+                                            else onAction(OverlayUserAction.TAKE_CONTROL)
+                                        }
+                                    },
+                                    onStop = { if (runCurrent()) onAction(OverlayUserAction.STOP_TASK) },
+                                )
+                            }
+                        } else if (runCard != null && runRoute != null) {
+                            var cardFolded by remember(runCard.taskId) { mutableStateOf(false) }
+                            ActiveSideCard(runCard, runRoute, cardFolded, { cardFolded = !cardFolded }, overlay = true,
+                                current = {
+                                    controlBoundary && face == shown && compactWorking &&
+                                        compactTaskScope(workspace) == compactTaskScope(WorkspaceTasks.state.value) &&
+                                        com.cyclone.mobile.owner.OwnerMomentsRuntime.current() == null &&
+                                        com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible != true
+                                })
+                        } else
                         WhisperCapsule(
                             appPackage = task?.let { WorkingApp.forTask(it.taskId, it.packageName) } ?: foregroundApp,
                             ending = ending,
@@ -525,6 +591,16 @@ private fun ComposerPanel(
                             // An Instant call's explicit cancel window must still show its short warning.
                             notice = snapshot.statusMessage?.takeIf { compactWorking && instantRun && !snapshot.whisper },
                             onOpenAsk = ::openComposer,
+                            controlScope = listOf(snapshot.sessionId,snapshot.state,snapshot.minimized,mindTask,compactTaskScope(workspace)),
+                            controlEnabled = controlBoundary && face==shown && compactWorking && ending==null,
+                            controlCurrent = {
+                                compactSnapshotSame(snapshot,compactSnapshot()) &&
+                                    compactTaskScope(workspace)==compactTaskScope(WorkspaceTasks.state.value) &&
+                                    mindLive?.id==com.cyclone.mobile.mind.mission.MindMissions.live.value?.id &&
+                                    com.cyclone.mobile.owner.OwnerMomentsRuntime.current()==null &&
+                                    com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible!=true &&
+                                    OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING
+                            },
                             onPause = pause@{
                                 if (OverlayGesturePassthrough.injectedRecently()) return@pause
                                 if (mindTask != null) com.cyclone.mobile.task.TaskCommands.send(context, mindTask,
@@ -533,6 +609,7 @@ private fun ComposerPanel(
                             },
                             onStop = { if (!OverlayGesturePassthrough.injectedRecently()) onAction(OverlayUserAction.STOP_TASK) },
                         )
+                        }
                     }
                 } else if (showIsland && done != null) {
                     WorkIsland(
@@ -566,6 +643,9 @@ private fun ComposerPanel(
                     }
                     OverlayAppleComposerBar(
                         text = snapshot.composerText,
+                        // The owner's material holds while a run works or is paused too (it used to drop to Classic
+                        // the moment a task started); only an owner question, a card or a screen share keep the original.
+                        premiumIdle = controlBoundary && !needsYou && sharing.phase==ScreenSharePhase.OFF,
                         onTextChanged = onComposerChanged,
                         focusRequester = focusRequester,
                         onFocusChanged = { focused -> if (focused) askOptions = null },

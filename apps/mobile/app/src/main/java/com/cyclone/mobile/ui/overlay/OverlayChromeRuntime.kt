@@ -222,6 +222,8 @@ object OverlayChromeRuntime {
         synchronized(lock) { controller?.render(machine.snapshot()) }
     }
 
+    internal fun whenTypedAskShown(onShown:()->Unit){ synchronized(lock){controller?.whenTypedAskShown(onShown)} }
+
     fun attach(service: CycloneAccessibilityService) {
         synchronized(lock) {
             if (controller != null && this.service === service) {
@@ -591,6 +593,9 @@ object OverlayChromeRuntime {
     fun beginVoiceInput() {
         synchronized(lock) { controller?.beginVoiceInput() }
     }
+
+    /** Live voice from a working card: the owner says a change and Live voice steers the running task (Task Kit). */
+    fun beginLiveVoice(): Boolean = synchronized(lock) { controller?.let { it.beginLiveVoice(); true } ?: false }
 
     private fun runAiRequest(request: String, launchPackage: String? = null,
                              onModes: ((com.cyclone.mobile.mind.modes.ModeResult) -> Unit)? = null) {

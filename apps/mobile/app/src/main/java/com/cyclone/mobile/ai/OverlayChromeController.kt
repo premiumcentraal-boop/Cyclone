@@ -1,5 +1,6 @@
 package com.cyclone.mobile.ai
 
+import androidx.core.view.doOnPreDraw
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -179,6 +180,15 @@ internal object OverlayChromeWindowPolicy {
  * A minimized current run uses a separate content-height Ask Cyclone pill; it never turns the
  * rest of the host app into a touch target.
  */
+/** When the overlay's own watchdog must put the working overlay back. Pure, so it is unit tested. */
+internal object OverlayChromeHealth {
+    fun needsRepair(live: Boolean, hasRoot: Boolean, wasOnScreen: Boolean, attached: Boolean, hostStroke: Boolean): Boolean =
+        live && !hostStroke && (!hasRoot || (wasOnScreen && !attached))
+}
+
+/** Every this many lock checks (500 ms each) the overlay checks its own windows. */
+private const val HEALTH_EVERY_TICKS = 4
+
 class OverlayChromeController(
     private val service: CycloneAccessibilityService,
     private val onAction: (OverlayUserAction) -> Unit,
@@ -199,8 +209,10 @@ class OverlayChromeController(
     private fun hideLockedWindows(): Boolean {
         if (!lockScreenBlocked()) return false
         val attached = listOfNotNull(root, haloRoot, shareRoot, sheetRoot, touchLayer)
-        if (attached.any { it.visibility == View.VISIBLE }) { speechRecognizer?.cancel(); voiceSession = false }
+        if (attached.any { it.visibility == View.VISIBLE }) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false }
         attached.forEach { it.visibility = View.GONE }
+        // Locked: no picture of the app below is kept or taken.
+        com.cyclone.mobile.ui.overlay.water.GlassSource.overlayShown(false)
         blurWindows.sync(emptyList(), 0, 0, visible = false)
         return true
     }
@@ -221,10 +233,29 @@ class OverlayChromeController(
             if (blocked != lastLockBlocked) {
                 lastLockBlocked = blocked
                 render(latest)
-            }
+            } else if (!blocked && ++healthTicks % HEALTH_EVERY_TICKS == 0) checkHealth()
             main.postDelayed(this, 500)
         }
     }
+    private var healthTicks = 0
+
+    /**
+     * Alpha 10: while a run or the background glass is live, the working overlay must be on screen. Android can take
+     * an overlay window away without telling Cyclone (a system UI restart, a display change, low memory); nothing else
+     * would bring it back until the next task update. Every 2 s (on the lock check that already runs, so no new
+     * timer) a window that was on screen and is gone is re-created, and a run with no window gets one. It never
+     * shows anything the owner hid, and costs nothing while the window is fine.
+     */
+    private fun checkHealth() {
+        if (OverlayChromeHealth.needsRepair(
+                live = latest.state != OverlayChromeState.IDLE || glass(),
+                hasRoot = root != null,
+                wasOnScreen = rootAttachedOnce,
+                attached = root?.isAttachedToWindow == true,
+                hostStroke = hostGestureYielded == 2,
+            )) render(latest)
+    }
+
     private fun watchLockScreen() {
         if (lockReceiverRegistered) return
         ContextCompat.registerReceiver(service, lockReceiver, IntentFilter().apply {
@@ -298,6 +329,7 @@ class OverlayChromeController(
     private var reportedImeBottomPx = 0
     private var speechRecognizer: SpeechRecognizer? = null
     /** A recognition session is running; a second start must not restart it (a restart ends it with an error). */
+    private val glassAudio = com.cyclone.mobile.voice.GlassAudioEvidence()
     private var voiceSession = false
     private var voiceSessionAt = 0L
     /** The last layout pass changed a window's params or visibility (alpha.134): only then must a yield wait. */
@@ -316,6 +348,8 @@ class OverlayChromeController(
             latest = snapshot
             watchLockScreen()
             if (hideLockedWindows()) return@onMain
+            if(root==null && idleSuppressed(snapshot) &&
+                com.cyclone.mobile.capture.LiveCaptureSessionManager.state.value.phase==com.cyclone.mobile.capture.ScreenSharePhase.OFF)return@onMain
             aiSettings = getAiSettings()
             if (root != null) {
                 applyLayout(snapshot)
@@ -324,6 +358,7 @@ class OverlayChromeController(
             lifecycle = OverlayComposeLifecycle()
             lifecycle.start()
             com.cyclone.mobile.ui.overlay.glass.GlassBlur.start(service)
+            com.cyclone.mobile.ui.overlay.PhoneLoad.start(service)
             // Opened before the overlay window so the blur always sits under the glass, never over it.
             blurWindows.prepare()
             val halo = ComposeView(service).apply {
@@ -345,12 +380,24 @@ class OverlayChromeController(
                 setContent {
                     // Alpha.134 (plan 60): the overlay follows the owner's Visual quality; Lite drops the per-frame work.
                     val quality by com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.collectAsState()
-                    val lite = quality == com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
-                    LaunchedEffect(lite) { com.cyclone.mobile.ui.overlay.OverlayLite.set(lite) }
+                    val qualityMode by com.cyclone.mobile.ui.v32.ask.VisualQuality.mode.collectAsState()
+                    // Alpha 10: Premium, Standard or Lite, lowered while the phone is hot or in Battery Saver
+                    // (OverlayEffectsPolicy.adapt); the overlay follows within a frame and comes back when it cools.
+                    val tier = com.cyclone.mobile.ui.overlay.OverlayEffectsPolicy.adapt(quality,
+                        qualityMode == com.cyclone.mobile.ui.v32.ask.QualityMode.AUTO,
+                        com.cyclone.mobile.ui.overlay.PhoneLoad.thermalStatus, com.cyclone.mobile.ui.overlay.PhoneLoad.powerSave)
+                    val lite = tier == com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
+                    LaunchedEffect(tier) { com.cyclone.mobile.ui.overlay.OverlayEffects.set(tier) }
                     val blurOn by com.cyclone.mobile.ui.overlay.glass.GlassBlur.on.collectAsState()
                     // Each panel fades its own smoke with its blur (rememberBlurPanel); here the windows follow the switch.
                     LaunchedEffect(blurOn) { syncBlur() }
-                    CompositionLocalProvider(com.cyclone.mobile.ui.overlay.glass.LocalBlurHost provides blurHost) {
+                    // Glass over other apps bends a memory-only picture of the app below (GlassSource); none while
+                    // Classic or Lite is chosen, and none for a window that refuses capture.
+                    val screenGlass = com.cyclone.mobile.ui.overlay.water.GlassSource.rememberDecor(
+                        com.cyclone.mobile.ui.overlay.water.waterSelected() && !lite &&
+                            com.cyclone.mobile.ui.overlay.OverlayEffectsPolicy.profile(tier).screenPicture)
+                    CompositionLocalProvider(com.cyclone.mobile.ui.overlay.glass.LocalBlurHost provides blurHost,
+                        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides screenGlass) {
                     val externalActive by OverlayExternalInteraction.active.collectAsState()
                     val secretCardState by com.cyclone.mobile.secrets.SecretsCardRuntime.state.collectAsState()
                     val ownerMoment = com.cyclone.mobile.owner.rememberOwnerMoment()
@@ -365,9 +412,11 @@ class OverlayChromeController(
                             com.cyclone.mobile.ui.overlay.BackgroundTaskGlass(backgroundTask!!) { onAction(OverlayUserAction.ASK_CYCLONE) }
                         }
                     } else {
-                        CompositionLocalProvider(LocalOverlayImeBottomPx provides imeBottomPx) {
+                        val evidence by glassAudio.state.collectAsState()
+                        CompositionLocalProvider(LocalOverlayImeBottomPx provides imeBottomPx, com.cyclone.mobile.ui.overlay.LocalAskAudio provides evidence) {
                             OverlayChrome(
                                 snapshot = latest,
+                                compactSnapshot = com.cyclone.mobile.ui.overlay.OverlayChromeRuntime::snapshot,
                                 onAction = onAction,
                                 onComposerChanged = onComposerChanged,
                                 onRequestSubmitted = onRequestSubmitted,
@@ -461,6 +510,23 @@ class OverlayChromeController(
     private fun cardVisible(): Boolean = com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible == true ||
         com.cyclone.mobile.owner.OwnerMoments.overlayCard(com.cyclone.mobile.owner.OwnerMomentsRuntime.current())
 
+    /** A role assignment alone is not proof of a working alternative. For the owner's optional
+     * bolt preference, acknowledge the trusted typed shortcut only after its real window is shown. */
+    private fun idleSuppressed(s:OverlayChromeSnapshot,protected:Boolean=cardVisible()):Boolean =
+        isCompact(s) && com.cyclone.mobile.ui.overlay.IdleLauncherChoice.hidden(service) &&
+        com.cyclone.mobile.ui.overlay.IdleLauncherChoice.suppress(true,s,
+            backgroundTask?.working==true || com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value?.working==true ||
+            com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live==true,protected,glass())
+
+    fun whenTypedAskShown(onShown:()->Unit) = onMain {
+        val view=root ?: return@onMain
+        view.doOnPreDraw {
+            if(root===view && view.isAttachedToWindow && view.isShown && view.width>0 && view.height>0 &&
+                !lockScreenBlocked() && !cardVisible() && !OverlayExternalInteraction.active.value &&
+                latest.state==OverlayChromeState.ANALYSIS && !latest.minimized && !latest.launcherCollapsed)onShown()
+        }
+    }
+
     fun render(snapshot: OverlayChromeSnapshot) {
         onMain {
             latest = snapshot
@@ -485,6 +551,7 @@ class OverlayChromeController(
     fun dismiss() {
         onMain {
             generation++
+            com.cyclone.mobile.ui.overlay.water.GlassSource.overlayShown(false)
             if (lockReceiverRegistered) service.unregisterReceiver(lockReceiver)
             lockReceiverRegistered = false
             main.removeCallbacksAndMessages(null)
@@ -497,6 +564,7 @@ class OverlayChromeController(
             liftTarget = null
             blurWindows.clear()
             com.cyclone.mobile.ui.overlay.glass.GlassBlur.stop(service)
+            com.cyclone.mobile.ui.overlay.PhoneLoad.stop(service)
             listOfNotNull(root, haloRoot, shareRoot, sheetCompose).forEach { it.disposeComposition() }
             sheetCompose = null
             com.cyclone.mobile.ui.overlay.OverlayToolsSheetState.close()
@@ -513,6 +581,7 @@ class OverlayChromeController(
             hostGestureYielded = 0
             rootAttachedOnce = false
             resetIdleActivation()
+            glassAudio.clear()
             speechRecognizer?.destroy()
             voiceSession = false
             speechRecognizer = null
@@ -598,13 +667,17 @@ class OverlayChromeController(
         // Driver mode (plan 32): the AI button replaces the idle bubble; everything else (task, cards) stays.
         val driverIdle = com.cyclone.mobile.voice.DriverMode.settings.value.enabled && compact && !minimizedComposer &&
             (snapshot.state == OverlayChromeState.IDLE || snapshot.launcherCollapsed) && !glass()
-        val shown = (secretVisible || !compact || snapshot.idleChipVisible || glass()) &&
+        // This preference hides the actual idle input window and the decorative halo together.
+        // Never place an invisible touch target where the owner disabled the shortcut.
+        val hideIdle=compact && idleSuppressed(snapshot,secretVisible)
+        val shown = !hideIdle && (secretVisible || !compact || snapshot.idleChipVisible || glass()) &&
             !OverlayExternalInteraction.active.value && !driverIdle &&
             // Live voice's panel has the bottom of the screen; the Ask overlay comes back as it was when it closes.
             !com.cyclone.mobile.ui.overlay.DriverOverlay.panelOpen.value
         // Alpha.134: a stroke on Cyclone's glass never hides what the owner sees. The drawn card never takes a touch
         // (only its empty touch layer steps aside); in idle the window is the empty hotspot and its halo stays.
         val visible = shown && !(hideHost && compact)
+        com.cyclone.mobile.ui.overlay.water.GlassSource.overlayShown(visible)
 
         view.importantForAccessibility =
             if (yieldHost) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -1082,11 +1155,12 @@ class OverlayChromeController(
             val now = android.os.SystemClock.uptimeMillis()
             if (voiceSession && now - voiceSessionAt < 60_000L) return@onMain
             val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(service).also {
-                it.setRecognitionListener(OverlayRecognitionListener())
                 speechRecognizer = it
             }
             // Clear any session the recognizer still holds, so starting never fails as busy.
+            val epoch=glassAudio.begin()
             recognizer.cancel()
+            recognizer.setRecognitionListener(OverlayRecognitionListener(epoch))
             voiceSession = true
             voiceSessionAt = now
             onVoiceStateChanged(true, null, OverlayCopy.LISTENING)
@@ -1115,7 +1189,7 @@ class OverlayChromeController(
                 )
                 return@onMain
             }
-            if (voiceSession) { speechRecognizer?.cancel(); voiceSession = false; onVoiceStateChanged(false, null, null) }
+            if (voiceSession) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false; onVoiceStateChanged(false, null, null) }
             // The keyboard leaves with the Ask bar.
             root?.let { v -> runCatching { service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0) } }
             com.cyclone.mobile.ui.overlay.DriverOverlay.live(service)
@@ -1133,21 +1207,25 @@ class OverlayChromeController(
                 onVoiceStateChanged(false, null, null)
                 return@onMain
             }
+            glassAudio.finish()
             speechRecognizer?.stopListening() ?: run {
+                glassAudio.clear()
                 voiceSession = false
                 onVoiceStateChanged(false, null, null)
             }
         }
     }
 
-    private inner class OverlayRecognitionListener : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+    private inner class OverlayRecognitionListener(private val epoch:Long) : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) { if(voiceSession) glassAudio.ready(epoch) }
+        override fun onBeginningOfSpeech() { if(voiceSession) glassAudio.input(epoch) }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() { glassAudio.finish(epoch) }
 
         override fun onError(error: Int) {
+            if(!glassAudio.current(epoch)) return
+            glassAudio.clear(epoch)
             voiceSession = false
             val message = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Try speaking again."
@@ -1159,6 +1237,8 @@ class OverlayChromeController(
         }
 
         override fun onResults(results: Bundle?) {
+            if(!glassAudio.current(epoch)) return
+            glassAudio.clear(epoch)
             voiceSession = false
             val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             // Plan 65 R1: the words wait in the field for Send; their decision can be ready by then.
@@ -1167,6 +1247,7 @@ class OverlayChromeController(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if(!glassAudio.current(epoch)) return
             val transcript = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             if (!transcript.isNullOrBlank()) {
                 // Plan 65 R1: decide while they speak, once the words have held still for a moment.

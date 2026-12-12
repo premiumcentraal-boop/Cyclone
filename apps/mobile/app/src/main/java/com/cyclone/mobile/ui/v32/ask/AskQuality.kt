@@ -14,7 +14,9 @@ val LocalGlassQuality = staticCompositionLocalOf { GlassQuality.FULL }
 object VisualQuality {
     private const val PREFS = "cyclone_ui"
     private const val KEY_MODE = "visual_quality"
+    /** Before Alpha 10 a step down went straight to Lite; it reads as two steps. */
     private const val KEY_STEPPED = "visual_quality_auto_stepped_down"
+    private const val KEY_STEPS = "visual_quality_auto_steps"
 
     private val _mode = MutableStateFlow(QualityMode.AUTO)
     val mode: StateFlow<QualityMode> = _mode
@@ -22,15 +24,17 @@ object VisualQuality {
     val resolved: StateFlow<GlassQuality> = _resolved
     @Volatile var device: DeviceClass = DeviceClass(lowRam = false, totalRamGb = 8.0, cores = 8, performanceClass = 31)
         private set
-    @Volatile var steppedDown = false
+    /** How many presets Auto has stepped down on this phone after slow frames (0..2). */
+    @Volatile var steps = 0
         private set
+    val steppedDown: Boolean get() = steps > 0
     @Volatile private var loaded = false
 
     fun load(context: Context) {
         if (loaded) return
         val prefs = prefs(context)
         _mode.value = runCatching { QualityMode.valueOf(prefs.getString(KEY_MODE, QualityMode.AUTO.name)!!) }.getOrDefault(QualityMode.AUTO)
-        steppedDown = prefs.getBoolean(KEY_STEPPED, false)
+        steps = prefs.getInt(KEY_STEPS, if (prefs.getBoolean(KEY_STEPPED, false)) 2 else 0).coerceIn(0, 2)
         device = readDevice(context)
         loaded = true
         publish()
@@ -39,27 +43,30 @@ object VisualQuality {
     fun setMode(context: Context, mode: QualityMode) {
         load(context)
         _mode.value = mode
-        // Choosing Auto again gives the phone a fresh chance at Full.
+        // Choosing Auto again gives the phone a fresh chance at its best preset.
         if (mode == QualityMode.AUTO) {
-            steppedDown = false
-            prefs(context).edit().putBoolean(KEY_STEPPED, false).apply()
+            steps = 0
+            prefs(context).edit().putInt(KEY_STEPS, 0).putBoolean(KEY_STEPPED, false).apply()
         }
         prefs(context).edit().putString(KEY_MODE, mode.name).apply()
         publish()
     }
 
-    /** Called by the frame watch: in Auto, a slow phone moves to LITE and stays there until the owner picks again. */
+    /**
+     * Called by the frame watch: in Auto, a slow phone moves one preset down (Premium → Standard → Lite) and stays
+     * there until the owner picks again.
+     */
     fun stepDown(context: Context) {
-        if (_mode.value != QualityMode.AUTO || steppedDown) return
-        steppedDown = true
-        prefs(context).edit().putBoolean(KEY_STEPPED, true).apply()
+        if (_mode.value != QualityMode.AUTO || _resolved.value == GlassQuality.LITE || steps >= 2) return
+        steps += 1
+        prefs(context).edit().putInt(KEY_STEPS, steps).apply()
         publish()
     }
 
-    fun explain(): String = QualityPolicy.explain(_mode.value, _resolved.value, device, steppedDown)
+    fun explain(): String = QualityPolicy.explain(_mode.value, _resolved.value, device, steps)
 
     private fun publish() {
-        _resolved.value = QualityPolicy.resolve(_mode.value, device, steppedDown)
+        _resolved.value = QualityPolicy.resolve(_mode.value, device, steps)
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

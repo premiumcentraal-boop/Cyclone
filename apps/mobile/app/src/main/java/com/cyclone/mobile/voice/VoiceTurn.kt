@@ -23,6 +23,8 @@ sealed interface VoiceAnswer {
     data class Approve(val momentId: String) : VoiceAnswer
     data object Decline : VoiceAnswer
     data object Stop : VoiceAnswer
+    /** "No, do it this way": a correction to the task that is running. Task Kit's Steer, never an approval. */
+    data class Steer(val text: String) : VoiceAnswer
 }
 
 enum class VoiceFailure {
@@ -247,6 +249,8 @@ data class VoiceTurn(
             VoiceKind.TASK, VoiceKind.REPLY -> when {
                 // A new request while a question is open is most likely the answer said differently.
                 open != null -> answer(open, u.goal)
+                // Said while it works: change the running task instead of refusing (plan 38's Steer, by voice).
+                taskLive && u.goal.isNotBlank() -> sendAnswer(VoiceAnswer.Steer(u.goal), VoiceCopy.STEERING)
                 taskLive -> sayClosing(VoiceCopy.BUSY)
                 else -> {
                     val s = say(VoiceCopy.ack(u.ack), AfterSpeech.WORK, VoicePhase.ACKING)

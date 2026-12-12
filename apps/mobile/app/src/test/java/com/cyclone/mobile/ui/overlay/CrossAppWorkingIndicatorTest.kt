@@ -36,7 +36,12 @@ class CrossAppWorkingIndicatorTest {
         assertTrue(source("ui/overlay/cy/Cy.kt").contains("CobaltBody"))
         assertTrue(whisper.contains("GlassRoundButton(\"Open Ask Cyclone\""))
         assertTrue(whisper.contains("paused = paused"))
-        assertTrue(whisper.contains("onPauseOrResume = onPause, onStop = onStop"))
+        // A 48dp target can be requested without substituting the external pause/stop owner.
+        val ordinaryCall = "CompactIntentButton(controlScope,paused,controlEnabled,controlCurrent,onPause,onStop,"
+        assertTrue(whisper.contains("if(sideCommand!=null)" + ordinaryCall + "sideCommand)"))
+        assertTrue(whisper.contains("else " + ordinaryCall + "fullTarget=premium)"))
+        val intent=source("ui/overlay/WaterlineSideCard.kt")
+        assertTrue(intent.contains("CustomAccessibilityAction(\"Stop request\")"));assertTrue(intent.contains("SideRelease.STOP->doStop()"))
         assertTrue(chrome.contains("onAction(OverlayUserAction.STOP_TASK)"))
         assertTrue(chrome.contains("OverlayGesturePassthrough.injectedRecently()"))
         assertTrue(composer.contains("CustomAccessibilityAction(\"Stop request\""))

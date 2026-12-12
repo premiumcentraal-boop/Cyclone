@@ -77,18 +77,18 @@ class AppR5ContractTest {
 
     @Test fun autoWatchesFramesAndTheOwnerCanChoose() {
         val world = ask("AskGlassWorld.kt")
-        assertTrue(world.contains("if (mode != QualityMode.AUTO || quality != GlassQuality.FULL || AskRain.animationsOff(context)) return"))
+        assertTrue(world.contains("if (mode != QualityMode.AUTO || quality == GlassQuality.LITE || AskRain.animationsOff(context)) return"))
         assertTrue(world.contains("VisualQuality.stepDown(context)"))
         assertTrue(world.contains("frameMs in 0.1..AskWorld.IDLE_GAP_MS"))
         val settings = v32("CycloneSettings426.kt")
         assertTrue(settings.contains("Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, visualQualityValue())"))
         assertTrue(settings.contains("onSelect = { index -> com.cyclone.mobile.ui.v32.ask.VisualQuality.setMode(context, modes[index]) }"))
-        assertEquals(listOf("Auto", "Full", "Lite"), QualityMode.entries.map { it.label })
+        assertEquals(listOf("Auto", "Premium", "Standard", "Lite"), QualityMode.entries.map { it.label })
         // Only the choice is stored: a plain preference, nothing about the phone or the frames.
         val quality = ask("AskQuality.kt")
         assertTrue(quality.contains("private const val KEY_MODE = \"visual_quality\""))
-        val keys = Regex("\\.put(?:String|Boolean)\\((\\w+)").findAll(quality).map { it.groupValues[1] }.toSet()
-        assertEquals(setOf("KEY_MODE", "KEY_STEPPED"), keys)
+        val keys = Regex("\\.put(?:String|Boolean|Int)\\((\\w+)").findAll(quality).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("KEY_MODE", "KEY_STEPPED", "KEY_STEPS"), keys)
     }
 
     @Test fun pagesFollowThroughTheSharedPrimitivesWithoutTeal() {

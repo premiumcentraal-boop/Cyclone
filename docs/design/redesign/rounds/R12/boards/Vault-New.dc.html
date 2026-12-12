@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vault proposal</title>
+
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#fff;text-decoration:none}a:hover{color:#dfe6ff}
+input::placeholder,textarea::placeholder{color:rgba(255,255,255,.66)}
+.ph{font-family:Roboto,system-ui,sans-serif;color:#fff;box-sizing:border-box;position:relative;overflow:hidden;display:flex;flex-direction:column;text-shadow:0 1px 2px rgba(0,0,20,.18)}
+/* AskCalm field, exact Alpha 4 stops + top glow + violet side light */
+.now,.new{background:radial-gradient(ellipse 80% 42% at 50% -2%,rgba(90,108,255,.45),rgba(90,108,255,0) 72%),radial-gradient(circle at 105% 55%,rgba(58,31,184,.22),rgba(58,31,184,0) 50%),linear-gradient(180deg,#2B3BF2 0,#1B28C9 22%,#111A86 48%,#0C1150 74%,#090C2B 100%)}
+.now{padding:14px 20px 24px;gap:16px}
+.new{padding:14px 20px 32px;gap:26px}
+.i{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.cv{width:16px;height:16px;fill:none;stroke:rgba(255,255,255,.6);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ck{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* Chrome glass (both): smoke .58 on the calm blue, 26dp blur, 1.2dp highlight, deep shadow, top sheen */
+.sm,.chrome{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,0) 45%),rgba(0,0,0,.58);backdrop-filter:blur(26px) saturate(150%);-webkit-backdrop-filter:blur(26px) saturate(150%);border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1.2px 0 rgba(255,255,255,.34),0 10px 26px rgba(0,0,0,.45)}
+.sm{width:48px;height:48px;border-radius:24px;display:grid;place-items:center;flex:none;color:#fff}
+/* ---------- Alpha 4 (Now) ---------- */
+/* Detail cards: CycloneSurface signature glass, frosted indigo with layered inner rim */
+.nc{background:linear-gradient(180deg,rgba(64,78,230,.34),rgba(20,24,120,.46) 60%,rgba(14,16,90,.52));border:1px solid rgba(170,188,255,.36);box-shadow:inset 0 1px 0 rgba(255,255,255,.26),inset 0 0 0 4px rgba(160,180,255,.05),inset 0 0 14px rgba(150,170,255,.10);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px}
+/* Home lists: content glass is painted graphite in Alpha 4 */
+.ng{background:linear-gradient(180deg,rgba(32,39,54,.93),rgba(14,21,33,.96) 48%,rgba(12,18,27,.96));border:.8px solid rgba(255,255,255,.22);border-radius:24px}
+.nt1{margin:0;font-size:24px;font-weight:500}.ns{margin:4px 0 0;font-size:13px;line-height:1.4;color:rgba(255,255,255,.66)}
+.n1{margin:0;font-size:15px;font-weight:500}.nb{margin:0;font-size:13px;line-height:1.4;color:rgba(255,255,255,.66)}
+.nl{margin:0;font-size:11px;font-weight:500;letter-spacing:.08em;color:rgba(255,255,255,.66)}
+.nbtn{height:40px;padding:0 18px;border-radius:20px;border:1px solid rgba(170,188,255,.36);background:rgba(110,130,255,.18);color:#fff;font:500 14px Roboto,sans-serif;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
+.chip{height:34px;padding:0 14px;border-radius:17px;border:1px solid rgba(170,188,255,.3);background:transparent;color:#fff;font:500 13px Roboto,sans-serif}
+.chip.on{background:rgba(120,140,255,.38);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+.fld{min-height:48px;border-radius:24px;border:1px solid rgba(170,188,255,.4);background:rgba(10,14,70,.25);color:#fff;padding:12px 16px;font:14px Roboto,sans-serif;box-sizing:border-box;width:100%;resize:none}
+textarea.fld{border-radius:16px}
+.nrow{display:flex;gap:12px;align-items:flex-start}
+.nt{width:36px;height:36px;border-radius:11px;background:#223452;display:grid;place-items:center;flex:none}
+.nsw{width:52px;height:32px;box-sizing:border-box;border-radius:16px;background:#24272D;border:2px solid #5E626A;position:relative;flex:none}.nsw::after{content:"";position:absolute;left:6px;top:6px;width:16px;height:16px;border-radius:8px;background:#B3B7BF}
+.nsw.on{background:#F5F7FA;border-color:#F5F7FA}.nsw.on::after{left:auto;right:2px;top:2px;width:24px;height:24px;border-radius:12px;background:#0B0C0F}
+/* ---------- R12 v2 (proposal): glass first ---------- */
+.bt1{margin:0;font-size:34px;line-height:1.1;font-weight:700}
+.bs{margin:8px 0 0;font-size:15px;line-height:1.35;color:rgba(255,255,255,.76)}
+.bg{margin:0 0 10px 6px;font-size:15px;font-weight:500;color:rgba(255,255,255,.78)}
+/* Content glass: smoke over the blur, a white rim that catches light at the top, the sheen, a soft shadow */
+.bc{background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.02) 42%,rgba(255,255,255,0)),rgba(6,10,52,.42);backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%);border:1px solid rgba(255,255,255,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.30),inset 0 -1px 0 rgba(255,255,255,.05),0 12px 28px rgba(2,4,28,.28);border-radius:24px}
+.hero{padding:22px 20px 20px;display:flex;flex-direction:column;gap:16px}
+/* Focus card: the one bright frost per page */
+.hero.focus{background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.12));border:1px solid rgba(255,255,255,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 16px 36px rgba(2,4,28,.34);border-radius:26px}
+.br{display:flex;align-items:center;gap:14px;padding:10px 16px;min-height:60px;box-sizing:border-box;width:100%;border:0;background:transparent;color:#fff;font:17px Roboto,sans-serif;text-align:left}
+.bh{height:1px;margin-left:16px;background:rgba(255,255,255,.10)}
+.bt{width:36px;height:36px;border-radius:11px;background:rgba(255,255,255,.12);display:grid;place-items:center;flex:none}
+.bx{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.b1{font-size:17px}.b3{font-size:13px;line-height:1.35;color:rgba(255,255,255,.66)}
+.b2{font-size:15px;color:rgba(255,255,255,.70);display:flex;align-items:center;gap:8px;flex:none}
+.bf{margin:8px 16px 0;font-size:13px;line-height:1.4;color:rgba(255,255,255,.62)}
+.sw{width:52px;height:32px;border:0;padding:0;border-radius:16px;background:#34C759;position:relative;flex:none}.sw::after{content:"";position:absolute;right:4px;top:4px;width:24px;height:24px;border-radius:12px;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.25)}
+.sw.off{background:rgba(255,255,255,.22)}.sw.off::after{right:auto;left:4px}
+/* Segmented: a chrome tray with a white veil lens, as Alpha 4's choice bar */
+.segw{display:flex;padding:4px;border-radius:24px;background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+.seg{flex:1;height:40px;border:0;border-radius:20px;background:transparent;color:rgba(255,255,255,.78);font:500 15px Roboto,sans-serif}
+.seg[aria-checked=true]{background:rgba(255,255,255,.22);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 2px 8px rgba(0,0,0,.2)}
+.dot{width:8px;height:8px;border-radius:4px;background:#34C759;flex:none}.dot.w{background:#FFB340}.dot.o{background:rgba(255,255,255,.5)}
+.pw{height:48px;padding:0 24px;border-radius:24px;border:0;background:#fff;color:#1B28C9;font:500 16px Roboto,sans-serif;box-shadow:0 6px 16px rgba(2,4,28,.25)}
+.pt{height:48px;padding:0 24px;border-radius:24px;border:.8px solid rgba(255,255,255,.22);background:rgba(255,255,255,.15);color:#fff;font:500 16px Roboto,sans-serif;box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+/* AskCalm.Veil round actions */
+.rd{width:58px;height:58px;border-radius:29px;background:rgba(255,255,255,.15);border:.8px solid rgba(255,255,255,.20);display:grid;place-items:center;flex:none;box-sizing:border-box}
+.big{margin:0;font-size:28px;font-weight:700;line-height:1.15}.cap{margin:0;font-size:13px;color:rgba(255,255,255,.76)}
+.gtile{background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.02) 42%,rgba(255,255,255,0)),rgba(6,10,52,.42);border:1px solid rgba(255,255,255,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.30)}
+</style>
+</helmet>
+<div class="ph new" style="width: 412px; height: 915px">
+<div style="display: flex; align-items: center; height: 52px"><button type="button" aria-label="Back" class="sm"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button></div>
+<div><h1 class="bt1">Vault</h1><p class="bs">Secrets Cyclone may use, never show.</p></div><div class="bc hero"><span class="rd"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><p style="margin: 0; font-size: 20px; font-weight: 700">Nothing saved yet</p><p style="margin: 0; font-size: 15px; line-height: 1.4; color: rgba(255,255,255,.82)">When a task needs a secret, it asks for a slot here.</p></div><section><div class="bc"><a href="#" class="br"><span class="bt"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/></svg></span><span class="bx"><span class="b1">Command Center key</span></span><span class="b2">Not on this phone</span></a></div></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

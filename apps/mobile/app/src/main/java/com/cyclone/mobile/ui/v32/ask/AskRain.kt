@@ -76,7 +76,7 @@ fun AskRainField(modifier: Modifier = Modifier, withScene: Boolean = true, quali
     if (rain != null && !still) {
         // R5: Lite draws 20 frames a second instead of 30; while a list scrolls the rain holds still (AskMotion) and
         // picks up where it stopped, so the glass above it keeps its cached blur.
-        val frameNs = if (quality == GlassQuality.LITE) AskRain.LITE_FRAME_NS else AskRain.FRAME_NS
+        val frameNs = if (quality != GlassQuality.FULL) AskRain.LITE_FRAME_NS else AskRain.FRAME_NS
         LaunchedEffect(rain, frameNs) {
             var previous = -1L
             var elapsed = 0L
