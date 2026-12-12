@@ -21,14 +21,12 @@ import androidx.compose.runtime.setValue
  * [active] is Compose state: every overlay window's composition and drawing code that reads it follows a change.
  */
 object OverlayLite {
-    var active by mutableStateOf(false)
+    var active by mutableStateOf(true)
         private set
 
-    /** Called from the overlay's root composition when Visual quality resolves (main thread). */
+    /** Published by VisualQuality before any host draws. No service is initialized from the app. */
     fun set(lite: Boolean) {
         if (active == lite) return
         active = lite
-        com.cyclone.mobile.ui.overlay.glass.GlassBlur.lite(lite)
-        com.cyclone.mobile.ui.overlay.tracefield.TraceFieldRuntime.refresh()
     }
 }

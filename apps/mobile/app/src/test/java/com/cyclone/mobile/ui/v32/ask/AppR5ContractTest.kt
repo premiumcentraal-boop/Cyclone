@@ -30,7 +30,7 @@ class AppR5ContractTest {
         val page = v32("CycloneV39AiChatPage.kt")
         assertTrue(page.contains("val world = LocalAskWorld.current"))
         assertFalse(page.contains("AskGreetingPool("))
-        val shade = world.indexOf("if (aiStage) AskStageShade(Modifier.matchParentSize(), customVideo = stageVideo != null)")
+        val shade = world.indexOf("if (aiStage && rich) AskStageShade(Modifier.matchParentSize(), customVideo = stageVideo != null)")
         assertTrue(shade in 0 until world.indexOf("            content()", startIndex = shade.coerceAtLeast(0)))
         // The teal theme draws no canvas under the glass world.
         val theme = v32("CycloneV32DesignSystem.kt").substringAfter("if (glass) {").substringBefore("return")
@@ -70,16 +70,17 @@ class AppR5ContractTest {
         assertTrue(glass.indexOf("return drawBackdrop(", end) > end)
         val world = ask("AskGlassWorld.kt")
         val rain = ask("AskRain.kt")
-        assertTrue(rain.contains("const val LITE_FRAME_NS = 50_000_000L"))
+        assertTrue(rain.indexOf("if (quality == GlassQuality.LITE) return") in 0 until rain.indexOf("AskRain.create(density)"))
         assertTrue(rain.contains("if (AskMotion.holding(android.os.SystemClock.uptimeMillis())) return@withFrameNanos"))
         assertTrue(world.contains("AskMotion.scrolled(SystemClock.uptimeMillis())"))
     }
 
     @Test fun autoWatchesFramesAndTheOwnerCanChoose() {
-        val world = ask("AskGlassWorld.kt")
-        assertTrue(world.contains("if (mode != QualityMode.AUTO || quality == GlassQuality.LITE || AskRain.animationsOff(context)) return"))
-        assertTrue(world.contains("VisualQuality.stepDown(context)"))
-        assertTrue(world.contains("frameMs in 0.1..AskWorld.IDLE_GAP_MS"))
+        val watch = ask("AskFrameWatch.kt")
+        assertTrue(watch.contains("if (mode != QualityMode.AUTO || quality == GlassQuality.LITE) return"))
+        assertTrue(watch.contains("VisualQuality.stepDown(context)"))
+        assertTrue(watch.contains("window.removeOnFrameMetricsAvailableListener(listener)"))
+        assertFalse(watch.contains("withFrameNanos"))
         val settings = v32("CycloneSettings426.kt")
         assertTrue(settings.contains("Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, visualQualityValue())"))
         assertTrue(settings.contains("onSelect = { index -> com.cyclone.mobile.ui.v32.ask.VisualQuality.setMode(context, modes[index]) }"))
@@ -88,7 +89,7 @@ class AppR5ContractTest {
         val quality = ask("AskQuality.kt")
         assertTrue(quality.contains("private const val KEY_MODE = \"visual_quality\""))
         val keys = Regex("\\.put(?:String|Boolean|Int)\\((\\w+)").findAll(quality).map { it.groupValues[1] }.toSet()
-        assertEquals(setOf("KEY_MODE", "KEY_STEPPED", "KEY_STEPS"), keys)
+        assertEquals(setOf("KEY_MODE", "KEY_STEPS"), keys)
     }
 
     @Test fun pagesFollowThroughTheSharedPrimitivesWithoutTeal() {

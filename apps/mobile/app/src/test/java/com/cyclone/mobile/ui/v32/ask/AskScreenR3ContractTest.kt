@@ -23,7 +23,7 @@ class AskScreenR3ContractTest {
 
     @Test fun rainIsTheBackdropEveryGlassSurfaceBlurs() {
         val page = page
-        assertTrue(page.contains("val backdrop = rememberLayerBackdrop()"))
+        assertTrue(page.contains("val backdrop = if (standaloneScene) rememberLayerBackdrop() else null"))
         assertTrue(page.contains("AskRainField(Modifier.matchParentSize().layerBackdrop(backdrop))"))
         assertTrue(page.contains("AskStageShade(Modifier.matchParentSize(), customVideo = video != null)"))
         // R5: inside the app the glass world's backdrop and shine are used; standing alone the page records its own.

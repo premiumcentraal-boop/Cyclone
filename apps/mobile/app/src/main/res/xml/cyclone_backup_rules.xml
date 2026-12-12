@@ -8,6 +8,8 @@
         <exclude domain="sharedpref" path="live_phone.xml" />
         <!-- A verified Assistant launch is handset-specific; never hide a new phone’s recovery shortcut. -->
         <exclude domain="sharedpref" path="cyclone_ask_shortcut.xml" />
+        <!-- An automatic visual slowdown is measured on this handset, not the next one. -->
+        <exclude domain="sharedpref" path="cyclone_visual_auto_v2.xml" />
         <exclude domain="sharedpref" path="cyclone_ai_secrets.xml" />
         <exclude domain="sharedpref" path="cyclone_vault_secrets_v1.xml" />
         <exclude domain="sharedpref" path="cyclone_identities_v1.xml" />

@@ -82,6 +82,7 @@ object AskBackground {
  */
 @Composable
 fun AskVideoField(uri: String, modifier: Modifier = Modifier) {
+    if (LocalGlassQuality.current == GlassQuality.LITE) return
     val context = LocalContext.current
     // The same lifecycle lookup as the app shell (CycloneV32App): the hosting activity.
     val lifecycle = remember(context) { (context as? LifecycleOwner)?.lifecycle }

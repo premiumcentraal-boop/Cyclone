@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -55,6 +57,8 @@ object TraceFieldRuntime {
     @Volatile private var view: TraceFieldView? = null
     private var windowManager: WindowManager? = null
     private var appContext: Context? = null
+    // Owned by the connected accessibility service. Re-enabling Full needs its window token, not an app context.
+    private var qualityJob: Job? = null
     private var stateJob: Job? = null
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
@@ -64,7 +68,20 @@ object TraceFieldRuntime {
     fun isShowing(): Boolean = view?.visibility == android.view.View.VISIBLE
 
     fun attach(context: Context) {
-        main.post { attachOnMain(context) }
+        main.post {
+            if (qualityJob?.isActive == true) return@post
+            val quality = com.cyclone.mobile.ui.v32.ask.VisualQuality
+            quality.load(context)
+            qualityJob = scope.launch {
+                com.cyclone.mobile.ui.overlay.OverlayEffects.tier.collectLatest { profile ->
+                    if (profile != com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE) {
+                        // Do not insert a new field in the middle of an existing capture exclusion.
+                        TraceFieldCaptureGate.exclusion.first { !it.held }
+                        if (isAttached()) applySettings(context) else attachOnMain(context)
+                    } else releaseField()
+                }
+            }
+        }
     }
 
     private fun attachOnMain(context: Context) {
@@ -115,25 +132,29 @@ object TraceFieldRuntime {
 
     fun detach() {
         main.post {
-            stateJob?.cancel(); stateJob = null
-            val context = appContext
-            prefsListener?.let { listener -> context?.let { TraceFieldPrefs.prefs(it).unregisterOnSharedPreferenceChangeListener(listener) } }
-            prefsListener = null
-            TraceFieldCaptureGate.surface = null
-            TraceFieldBackdrop.clear()
-            view?.let { field ->
-                field.release()
-                runCatching { windowManager?.removeViewImmediate(field) }
-            }
-            view = null
-            windowManager = null
-            appContext = null
+            qualityJob?.cancel()
+            qualityJob = null
+            releaseField()
         }
     }
 
-    /** Visual quality changed (alpha.134): the field follows it. Main thread. */
-    fun refresh() { appContext?.let(::applySettings) }
-
+    /** Lite doesn't merely hide a full-screen window: no shader, atlas, capture surface, stream or bitmap grid. */
+    private fun releaseField() {
+        stateJob?.cancel(); stateJob = null
+        val context = appContext
+        prefsListener?.let { listener -> context?.let { TraceFieldPrefs.prefs(it).unregisterOnSharedPreferenceChangeListener(listener) } }
+        prefsListener = null
+        TraceFieldCaptureGate.surface = null
+        val field = view
+        view = null
+        if (field != null) TraceFieldBackdrop.clear()
+        if (field != null) {
+            field.release()
+            runCatching { windowManager?.removeViewImmediate(field) }
+        }
+        windowManager = null
+        appContext = null
+    }
 
     private fun applySettings(context: Context) {
         val field = view ?: return
@@ -149,33 +170,35 @@ object TraceFieldRuntime {
 
     // ---- Signals from the action path (any thread). ----
 
-    fun observed(fingerprint: String) = publish(TraceEvent.Observe(fingerprint))
+    fun observed(fingerprint: String) = publish { TraceEvent.Observe(fingerprint) }
 
-    fun targeted(bounds: UiBounds, key: String) = publish(
-        TraceEvent.Target(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(), key),
-    )
+    fun targeted(bounds: UiBounds, key: String) = publish {
+        TraceEvent.Target(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(), key)
+    }
 
     fun acted(kind: TraceActKind, x: Float, y: Float, dx: Float = 0f, dy: Float = 0f) =
-        publish(TraceEvent.Act(kind, x, y, dx, dy))
+        publish { TraceEvent.Act(kind, x, y, dx, dy) }
 
     /** The verified, one-shot Instant acknowledgement never changes task or overlay state. */
-    fun instantVerified() = publish(TraceEvent.InstantVerified)
+    fun instantVerified() = publish { TraceEvent.InstantVerified }
 
-    fun recovering() = publish(TraceEvent.Recover)
+    fun recovering() = publish { TraceEvent.Recover }
 
     /** Opened an app or went back/home: the field draws First light. */
-    fun navigated() = publish(TraceEvent.Navigate)
+    fun navigated() = publish { TraceEvent.Navigate }
 
     /**
      * Screen bounds of Cyclone's own Ask bar and work panel (null when hidden). The field keeps a soft
      * cut-out there, so its digits never show through Cyclone's translucent glass.
      */
     fun chromeBounds(bounds: android.graphics.RectF?) {
+        if (view == null) return
         main.post { view?.chromeBounds = bounds }
     }
 
-    private fun publish(event: TraceEvent) {
-        runCatching { view?.publish(event) }
+    private inline fun publish(event: () -> TraceEvent) {
+        val field = view ?: return
+        runCatching { field.publish(event()) }
     }
 
     /**

@@ -22,6 +22,20 @@ def test_all_preferences_are_in_safe_manifest():
     assert not (set(used_files()) - classified)
 
 
+def test_visual_slowdown_stays_on_the_phone_but_the_owners_choice_is_portable():
+    rows = {(storage, name): kind for storage, name, kind, _ in inventory()}
+    assert rows[("prefs", "cyclone_visual_auto_v2")] == "NEVER"
+    assert rows[("prefs", "cyclone_ui")] == "SAFE"
+    cache = "cyclone_visual_auto_v2.xml"
+    resources = APP / "res/xml"
+    backups = ET.parse(resources / "cyclone_backup_rules.xml").getroot()
+    transfers = ET.parse(resources / "cyclone_data_extraction_rules.xml").getroot()
+    for entry in (backups, transfers.find("cloud-backup"), transfers.find("device-transfer")):
+        assert entry is not None
+        excluded = {item.attrib.get("path") for item in entry.findall("exclude") if item.attrib.get("domain") == "sharedpref"}
+        assert cache in excluded
+        assert "cyclone_ui.xml" not in excluded
+
 def test_all_sqlite_names_are_classified():
     names = set()
     for path, body in sources().items():

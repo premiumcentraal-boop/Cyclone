@@ -342,9 +342,9 @@ class OverlayChromeController(
     @Volatile private var hostGestureYielded = 0
 
     fun show(snapshot: OverlayChromeSnapshot) {
-        runCatching { com.cyclone.mobile.ui.v32.ask.VisualQuality.load(service) }
         runCatching { com.cyclone.mobile.ui.overlay.cy.CyLook.load(service) }
         onMain {
+            com.cyclone.mobile.ui.v32.ask.VisualQuality.load(service)
             latest = snapshot
             watchLockScreen()
             if (hideLockedWindows()) return@onMain
@@ -357,10 +357,19 @@ class OverlayChromeController(
             }
             lifecycle = OverlayComposeLifecycle()
             lifecycle.start()
-            com.cyclone.mobile.ui.overlay.glass.GlassBlur.start(service)
             com.cyclone.mobile.ui.overlay.PhoneLoad.start(service)
-            // Opened before the overlay window so the blur always sits under the glass, never over it.
-            blurWindows.prepare()
+            com.cyclone.mobile.ui.overlay.OverlayEffects.applyCurrentLoad(
+                com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.value,
+                com.cyclone.mobile.ui.v32.ask.VisualQuality.mode.value == com.cyclone.mobile.ui.v32.ask.QualityMode.AUTO)
+            // Android orders these accessibility windows by attachment time. Do not construct four hidden
+            // native blur windows or install their listeners on a Lite start. Never reorder live controls
+            // to upgrade the optics: a currently open Lite host uses smoke until its next natural mount.
+            val nativeBlurMount = !com.cyclone.mobile.ui.overlay.OverlayLite.active
+            com.cyclone.mobile.ui.overlay.glass.GlassBlur.lite(!nativeBlurMount)
+            if (nativeBlurMount) {
+                com.cyclone.mobile.ui.overlay.glass.GlassBlur.start(service)
+                blurWindows.prepare()
+            }
             val halo = ComposeView(service).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -387,7 +396,10 @@ class OverlayChromeController(
                         qualityMode == com.cyclone.mobile.ui.v32.ask.QualityMode.AUTO,
                         com.cyclone.mobile.ui.overlay.PhoneLoad.thermalStatus, com.cyclone.mobile.ui.overlay.PhoneLoad.powerSave)
                     val lite = tier == com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
-                    LaunchedEffect(tier) { com.cyclone.mobile.ui.overlay.OverlayEffects.set(tier) }
+                    LaunchedEffect(tier) {
+                        com.cyclone.mobile.ui.overlay.OverlayEffects.set(tier)
+                        com.cyclone.mobile.ui.overlay.glass.GlassBlur.lite(lite || !nativeBlurMount)
+                    }
                     val blurOn by com.cyclone.mobile.ui.overlay.glass.GlassBlur.on.collectAsState()
                     // Each panel fades its own smoke with its blur (rememberBlurPanel); here the windows follow the switch.
                     LaunchedEffect(blurOn) { syncBlur() }

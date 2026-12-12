@@ -3,26 +3,42 @@ package com.cyclone.mobile.ui.v32.ask
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import com.cyclone.mobile.ui.overlay.OverlayEffects
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** The glass quality the current page draws with; FULL outside the glass world. */
 val LocalGlassQuality = staticCompositionLocalOf { GlassQuality.FULL }
 
-/** The owner's choice and what it resolves to, app-wide. The choice is a plain preference; nothing else is kept. */
+/** Hosts also call load before setContent. Previews and standalone hosts resolve before their first composition. */
+@Composable
+internal fun resolvedVisualQuality(): GlassQuality {
+    val context = LocalContext.current
+    val profile = remember(context) {
+        VisualQuality.load(context)
+        VisualQuality.resolved
+    }
+    return profile.collectAsState().value
+}
+
+/** The owner's selected mode is portable. The bounded slowdown count is versioned and local to this phone. */
 object VisualQuality {
     private const val PREFS = "cyclone_ui"
     private const val KEY_MODE = "visual_quality"
-    /** Before Alpha 10 a step down went straight to Lite; it reads as two steps. */
-    private const val KEY_STEPPED = "visual_quality_auto_stepped_down"
-    private const val KEY_STEPS = "visual_quality_auto_steps"
+    // Do not import the old, backed-up bit: it may describe another handset. Reassess once on migration.
+    private const val AUTO_CACHE = "cyclone_visual_auto_v2"
+    private const val KEY_STEPS = "steps"
 
     private val _mode = MutableStateFlow(QualityMode.AUTO)
     val mode: StateFlow<QualityMode> = _mode
-    private val _resolved = MutableStateFlow(GlassQuality.FULL)
+    private val _resolved = MutableStateFlow(GlassQuality.LITE)
     val resolved: StateFlow<GlassQuality> = _resolved
-    @Volatile var device: DeviceClass = DeviceClass(lowRam = false, totalRamGb = 8.0, cores = 8, performanceClass = 31)
+    @Volatile var device: DeviceClass = DeviceClass(lowRam = false, totalRamGb = 0.0, cores = 0, performanceClass = 0)
         private set
     /** How many presets Auto has stepped down on this phone after slow frames (0..2). */
     @Volatile var steps = 0
@@ -30,49 +46,56 @@ object VisualQuality {
     val steppedDown: Boolean get() = steps > 0
     @Volatile private var loaded = false
 
+    /** Main activity, Settings, overlay-only or service-first process starts never guess Full. */
     fun load(context: Context) {
         if (loaded) return
-        val prefs = prefs(context)
-        _mode.value = runCatching { QualityMode.valueOf(prefs.getString(KEY_MODE, QualityMode.AUTO.name)!!) }.getOrDefault(QualityMode.AUTO)
-        steps = prefs.getInt(KEY_STEPS, if (prefs.getBoolean(KEY_STEPPED, false)) 2 else 0).coerceIn(0, 2)
-        device = readDevice(context)
-        loaded = true
-        publish()
+        synchronized(this) {
+            if (loaded) return
+            _mode.value = runCatching { QualityMode.valueOf(prefs(context).getString(KEY_MODE, null).orEmpty()) }
+                .getOrDefault(QualityMode.AUTO)
+            steps = runCatching { localCache(context).getInt(KEY_STEPS, 0) }.getOrDefault(0).coerceIn(0, 2)
+            // Manual modes need no device query. Auto samples capabilities once, not on every composition or launch.
+            if (_mode.value == QualityMode.AUTO) device = readDevice(context)
+            publish()
+            loaded = true
+        }
     }
 
-    fun setMode(context: Context, mode: QualityMode) {
+    @Synchronized fun setMode(context: Context, mode: QualityMode) {
         load(context)
-        _mode.value = mode
-        // Choosing Auto again gives the phone a fresh chance at its best preset.
         if (mode == QualityMode.AUTO) {
+            if (_mode.value != QualityMode.AUTO) device = readDevice(context)
+            localCache(context).edit().remove(KEY_STEPS).apply()
             steps = 0
-            prefs(context).edit().putInt(KEY_STEPS, 0).putBoolean(KEY_STEPPED, false).apply()
         }
+        _mode.value = mode
         prefs(context).edit().putString(KEY_MODE, mode.name).apply()
         publish()
     }
 
-    /**
-     * Called by the frame watch: in Auto, a slow phone moves one preset down (Premium → Standard → Lite) and stays
-     * there until the owner picks again.
-     */
-    fun stepDown(context: Context) {
+    /** Only Auto can downgrade, one preset at a time (Premium → Standard → Lite). No individual frames are stored. */
+    @Synchronized fun stepDown(context: Context) {
         if (_mode.value != QualityMode.AUTO || _resolved.value == GlassQuality.LITE || steps >= 2) return
-        steps += 1
-        prefs(context).edit().putInt(KEY_STEPS, steps).apply()
+        steps++
+        localCache(context).edit().putInt(KEY_STEPS, steps).apply()
         publish()
     }
 
     fun explain(): String = QualityPolicy.explain(_mode.value, _resolved.value, device, steps)
 
     private fun publish() {
-        _resolved.value = QualityPolicy.resolve(_mode.value, device, steps)
+        val next = QualityPolicy.resolve(_mode.value, device, steps)
+        // The global overlay includes in-app surfaces; it must not wait for a service window to compose.
+        OverlayEffects.applyCurrentLoad(next, _mode.value == QualityMode.AUTO)
+        _resolved.value = next
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    private fun localCache(context: Context) = context.applicationContext.getSharedPreferences(AUTO_CACHE, Context.MODE_PRIVATE)
+
     private fun readDevice(context: Context): DeviceClass {
-        val am = context.getSystemService(ActivityManager::class.java)
+        val am = runCatching { context.getSystemService(ActivityManager::class.java) }.getOrNull()
         val info = ActivityManager.MemoryInfo().also { runCatching { am?.getMemoryInfo(it) } }
         return DeviceClass(
             lowRam = runCatching { am?.isLowRamDevice == true }.getOrDefault(false),

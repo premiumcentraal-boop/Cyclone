@@ -90,6 +90,7 @@ class CycloneAiSettingsActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        com.cyclone.mobile.ui.v32.ask.VisualQuality.load(this)
         setContent {
             CycloneV32Theme(glass = true) {
                 val context = this
