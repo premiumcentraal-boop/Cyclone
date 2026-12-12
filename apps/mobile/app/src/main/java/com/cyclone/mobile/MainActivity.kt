@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private var assistantVoicePending = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.cyclone.mobile.ui.v32.ask.VisualQuality.load(this)
         if (com.cyclone.mobile.runtime.safe.SafeRuntime(this).needsStartupCheck()) {
             rescueRedirect = true
             startActivity(Intent(this, com.cyclone.mobile.runtime.safe.SafeActivity::class.java).putExtra("startup", true))

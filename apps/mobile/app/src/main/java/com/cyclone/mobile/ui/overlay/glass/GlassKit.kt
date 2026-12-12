@@ -265,7 +265,7 @@ fun VoiceOrbButton(
             VoicePress.Action.NONE -> Unit
         }
     }
-    val motion = if (listening && dockWell==null) rememberInfiniteTransition(label = "Voice orb") else null
+    val motion = if (listening && dockWell==null && !com.cyclone.mobile.ui.overlay.OverlayLite.active) rememberInfiniteTransition(label = "Voice orb") else null
     val swirl = motion?.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl")
     val breath = motion?.animateFloat(0f, 1f, infiniteRepeatable(tween(2_400), RepeatMode.Reverse), label = "Breath")
     Box(

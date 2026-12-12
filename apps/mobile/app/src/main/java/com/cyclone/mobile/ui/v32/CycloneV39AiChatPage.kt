@@ -417,15 +417,16 @@ internal fun V39AiChatPage(
         }
     }
 
-    // R3 (docs/design/redesign/rounds/R3-ai-screen.md): the Cyclone rain behind smoked glass. The rain is recorded
-    // once as the backdrop every glass surface on the page blurs; the shine crosses them every six seconds.
-    val backdrop = rememberLayerBackdrop()
-    val shine = rememberInfiniteTransition(label = "Ask shine").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+    // Inside the app the parent already owns decoration. Only a standalone Full host creates a local layer/clock.
+    val world = LocalAskWorld.current
+    val quality = if (world) com.cyclone.mobile.ui.v32.ask.LocalGlassQuality.current else com.cyclone.mobile.ui.v32.ask.resolvedVisualQuality()
+    val standaloneScene = !world && quality != com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
+    val backdrop = if (standaloneScene) rememberLayerBackdrop() else null
+    val shine = if (standaloneScene && quality == com.cyclone.mobile.ui.v32.ask.GlassQuality.FULL) rememberInfiniteTransition(label = "Ask shine").animateFloat(
+        initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(AskGlass.SHINE_MS, easing = LinearEasing), RepeatMode.Restart),
         label = "Ask shine phase",
-    )
+    ) else null
     val modelLabel = remember(catalogRevision, selectedModelId) {
         AskCopy.modelLabel(com.cyclone.mobile.ai.OpenRouterCatalogStore.activeId(context).takeIf(String::isNotBlank)
             ?.let { com.cyclone.mobile.ai.OpenRouterCatalogStore.preset(context, it).label })
@@ -442,16 +443,18 @@ internal fun V39AiChatPage(
         (liveMission==null || current.taskId=="mission-${liveMission?.id}")
     }
     val pinned = dockSeatEligible(dockTask)
-    val backgroundVideo by AskBackground.video.collectAsState()
-    LaunchedEffect(Unit) { AskBackground.load(context) }
+    val backgroundVideo = if (standaloneScene) {
+        LaunchedEffect(context) { AskBackground.load(context) }
+        AskBackground.video.collectAsState().value
+    } else null
 
     // R5: inside the app the glass world owns the rain (with the scene while this page is in front), the backdrop,
     // the shade, shine and quality. Standing alone it still draws its own.
-    val world = LocalAskWorld.current
     CompositionLocalProvider(
+        com.cyclone.mobile.ui.v32.ask.LocalGlassQuality provides quality,
         LocalAskBackdrop provides if (world) LocalAskBackdrop.current else backdrop,
         com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides if(world)com.cyclone.mobile.ui.overlay.water.LocalWaterDecor.current
-            else if(backgroundVideo==null)com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false) else null,
+            else if(backdrop!=null && backgroundVideo==null)com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false) else null,
         LocalAskShine provides if (world) LocalAskShine.current else shine,
         LocalGlassPalette provides GlassPalette.SMOKE,
     ) {
@@ -460,7 +463,7 @@ internal fun V39AiChatPage(
             .fillMaxSize()
             .then(if (world) Modifier else Modifier.background(Color(0xFF050608))),
     ) {
-        if (!world) {
+        if (backdrop != null) {
             // The owner may pick a local video. The app world applies the same shade behind its bottom navigation.
             val video = backgroundVideo
             if (video != null) AskVideoField(video, Modifier.matchParentSize().layerBackdrop(backdrop))

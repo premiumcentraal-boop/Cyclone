@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.cyclone.mobile.ui.v32.ask.GlassQuality
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * What the overlay draws for each Visual quality preset. Every preset keeps the same windows, words, layout, colours
@@ -62,20 +64,27 @@ object OverlayEffectsPolicy {
  * change. Set from the overlay's root composition (main thread).
  */
 object OverlayEffects {
-    var profile by mutableStateOf(OverlayEffectsPolicy.profile(GlassQuality.FULL))
+    private val _tier = MutableStateFlow(GlassQuality.LITE)
+    val tier: StateFlow<GlassQuality> = _tier
+    var profile by mutableStateOf(OverlayEffectsPolicy.profile(GlassQuality.LITE))
         private set
 
     /** Profile reads from any thread (the Glass picture's capture pacing). */
     @Volatile var pictureIntervalMs: Long = profile.pictureIntervalMs
         private set
 
+    /** Publish only visual state. No service/window, platform blur or trace renderer is started by app startup. */
+    fun applyCurrentLoad(chosen: GlassQuality, auto: Boolean) {
+        set(OverlayEffectsPolicy.adapt(chosen, auto, PhoneLoad.thermalStatus, PhoneLoad.powerSave))
+    }
+
     fun set(tier: GlassQuality) {
         if (profile.tier == tier) return
         profile = OverlayEffectsPolicy.profile(tier)
         pictureIntervalMs = profile.pictureIntervalMs
         OverlayLite.set(tier == GlassQuality.LITE)
-        // OverlayLite refreshes the Trace Field on a Lite change; Premium ↔ Standard changes its edge rule too.
-        com.cyclone.mobile.ui.overlay.tracefield.TraceFieldRuntime.refresh()
+        // The connected service alone owns any native Trace Field window.
+        _tier.value = tier
     }
 }
 

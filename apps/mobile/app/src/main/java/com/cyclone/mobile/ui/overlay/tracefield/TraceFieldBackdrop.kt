@@ -11,6 +11,8 @@ object TraceFieldBackdrop {
     const val GRID_W = 16
     const val GRID_H = 32
 
+    private val lock = Any()
+    @Volatile private var generation = 0L
     @Volatile var grid: Bitmap? = null
         private set
     @Volatile var revision: Long = 0
@@ -18,14 +20,20 @@ object TraceFieldBackdrop {
 
     /** Cheap (one filtered downscale). Safe from any thread; never throws into the capture path. */
     fun ingest(screen: Bitmap) {
+        val atStart = generation
         if (!TraceFieldRuntime.isAttached()) return
         runCatching {
             if (screen.isRecycled || screen.width < GRID_W || screen.height < GRID_H) return
             val source = if (screen.config == Bitmap.Config.HARDWARE) screen.copy(Bitmap.Config.ARGB_8888, false) else screen
             val next = Bitmap.createScaledBitmap(source, GRID_W, GRID_H, true)
             if (source !== screen) source.recycle()
-            grid = next
-            revision += 1
+            synchronized(lock) {
+                // A Full→Lite switch must not let an already-running sample repopulate the cleared grid.
+                if (atStart == generation && TraceFieldRuntime.isAttached()) {
+                    grid = next
+                    revision += 1
+                }
+            }
         }
     }
 
@@ -38,7 +46,8 @@ object TraceFieldBackdrop {
         return runCatching { current.getPixel(gx, gy) }.getOrNull()
     }
 
-    fun clear() {
+    fun clear() = synchronized(lock) {
+        generation++
         grid = null
         revision += 1
     }

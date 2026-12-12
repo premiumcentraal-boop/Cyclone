@@ -71,8 +71,6 @@ enum class GlassTier { CONTENT, CHROME }
 /** The rain the page records for its glass; null outside the glass world, where glass is painted. */
 val LocalAskBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
-/** Lite: the same rain, blurred once per frame for every content panel to share. Null in Full. */
-
 /** The shared shine phase (0..1, one sweep per [AskGlass.SHINE_MS]); read only while drawing. */
 val LocalAskShine = staticCompositionLocalOf<State<Float>?> { null }
 
@@ -111,7 +109,7 @@ fun Modifier.askGlass(
  * - CHROME glass is darker, blurs more, bends more at the rim, catches a brighter highlight and casts a deeper shadow,
  *   so navigation always reads as the layer above the content.
  * - Content glass is painted, so foreground text cannot be replayed by the refraction layer.
- * - Chrome keeps the full recipe in both qualities.
+ * - Chrome is painted without a sampling layer in Lite.
  * - The shine is painted on its own layer above the glass, so its movement never re-runs the blur.
  */
 fun Modifier.smokedGlass(
@@ -202,6 +200,7 @@ private fun DrawScope.drawShine(shine: State<Float>?, offset: Float) {
  * both ends of the bar and fade before the words. Geometry is in dp and cached per size.
  */
 fun Modifier.askWhorls(color: Color = Color(0xFFE6EBF2)): Modifier = drawWithCache {
+    if (com.cyclone.mobile.ui.overlay.OverlayLite.active) return@drawWithCache onDrawWithContent { drawContent() }
     data class Dot(val center: Offset, val radius: Float, val alpha: Float)
     val unit = 1.dp.toPx()
     val w = size.width

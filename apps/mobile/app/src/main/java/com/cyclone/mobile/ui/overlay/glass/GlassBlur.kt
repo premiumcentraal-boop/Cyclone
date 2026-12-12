@@ -202,6 +202,7 @@ private val NoBlur = BlurPanel(Modifier) { 0f }
 /** For a top-level overlay panel with [cornerRadius]: outside the overlay window it does nothing. */
 @Composable
 fun rememberBlurPanel(cornerRadius: Dp): BlurPanel {
+    if (com.cyclone.mobile.ui.overlay.OverlayLite.active) return NoBlur
     val host = LocalBlurHost.current ?: return NoBlur
     val key = remember { Any() }
     val radiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
