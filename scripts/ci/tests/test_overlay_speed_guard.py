@@ -39,8 +39,16 @@ class TheConstantWorkStaysGone(unittest.TestCase):
     def test_no_always_on_frame_sources(self):
         plane = read(OVERLAY / "PlanePill.kt")
         symbol = plane[plane.index("internal fun PlaneSymbol"):plane.index("private fun DrawScope.screen")]
-        self.assertIn("if (look == PlanePillLook.SWITCHING) rememberInfiniteTransition", symbol)
-        self.assertIn("sweep?.value ?: settled.value", symbol, "read while drawing, not composing")
+        setup, drawing = symbol.split("Canvas(", 1)
+        self.assertRegex(setup, r"val\s+lite\s*=\s*OverlayLite\.active")
+        self.assertRegex(setup, r"val\s+settled\s*=\s*if\s*\(\s*!lite\s*\)\s*animateFloatAsState\([^\n]+\)\s*else\s+null")
+        self.assertRegex(setup, r"(?s)val\s+sweep\s*=\s*if\s*\(\s*!lite\s*&&\s*look\s*==\s*PlanePillLook\.SWITCHING\s*\)\s*"
+                                r"rememberInfiniteTransition\([^)]*\)\s*\.animateFloat\(.*?\)\s*else\s+null")
+        self.assertEqual(symbol.count("rememberInfiniteTransition("), 1, "no unconditional or duplicate animation clock")
+        self.assertEqual(symbol.count("animateFloatAsState("), 1, "no ungated settled animation")
+        self.assertNotRegex(setup, r"(?:sweep|settled)\s*\??\.value", "state is read while drawing, not composing")
+        self.assertRegex(drawing, r"val\s+light\s*=\s*sweep\?\.value\s*\?:\s*settled\?\.value\s*\?:\s*"
+                                  r"if\s*\(look == PlanePillLook\.SWITCHING\)\s*0\.5f\s*else\s*target")
         composer = read(OVERLAY / "OverlayAppleLiquidComposer.kt")
         self.assertIn("while (working && gesture.live(", composer)
         stack = read(OVERLAY / "OverlayGlassStack.kt")
