@@ -1,0 +1,145 @@
+name: Promote verified Android 5.1 RC1 (no PC or stable release)
+on:
+  push:
+    branches: ['release/android-5.1-rc1-publish-approved']
+    paths: ['.github/workflows/publish-verified-android-5.1-rc1.yml']
+permissions: {}
+concurrency:
+  group: v5-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.repository == 'premiumcentraal-boop/Cyclone' && github.repository_id == '1331864383' && github.actor_id == '243407546' && github.triggering_actor == 'premiumcentraal-boop' && github.ref == 'refs/heads/release/android-5.1-rc1-publish-approved' && github.event.before == '33e192033229b2799bfba0238384921420361091' && github.event.created == false && github.event.deleted == false && github.event.forced == false
+    runs-on: ubuntu-24.04
+    environment: mobile-release-approval
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_PROMPT_DISABLED: '1'
+      TAG: v5.1.0-rc.1
+      BRANCH: test/android-5.1-rc1-33e1920-owner
+      APK: Cyclone-5.1.0-rc.1.apk
+      SOURCE_SHA: 33e192033229b2799bfba0238384921420361091
+      SOURCE_RUN: '49102321039'
+      AID: '16672395300'
+      ZIP_SHA: 8cc97b0a4fbb7a3264bdcb9af8b410d69d0e17b5dfa1b300a379515038271b38
+      APK_SHA: 9a0d402c9d97251b49744cf97339eb8a542eaa2e83979b0659ff802433e1b8b6
+      SIDECAR_SHA: cf663c208e025e2b616bae20db96412962bfa4960ac67c7dbfd75e27ee069dfe
+      CERT: e78c6e0b32d66da05839243c65e9987ba54722d402543f00408b57b1585dbf60
+      PREV_CERT: cc2a7a5d8e5e3686d8f7afe0a0e6e76ca42a1e6e6306e26f0eba84e4e69f3965
+    steps:
+      - name: Independently verify the exact successful build and signed artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg sha "$SOURCE_SHA" '(.parents|length)==1 and .parents[0].sha==$sha and (.files|length)==1 and .files[0].status=="added" and .files[0].filename==".github/workflows/publish-verified-android-5.1-rc1.yml"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_SHA" --arg branch "$BRANCH" --argjson run "$SOURCE_RUN" '.id==$run and .workflow_id==339286539 and .event=="workflow_dispatch" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .repository.id==1331864383 and .head_repository.id==1331864383 and .actor.id==243407546 and .head_sha==$sha and .head_branch==$branch' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?filter=latest&per_page=100" | jq -e '([.jobs[]|select(.name=="mobile / build" and .conclusion=="success")]|length)==1 and ([.jobs[]|select(.name=="signed-owner-test / sign" and .conclusion=="success")]|length)==1' >/dev/null
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" --jq '.artifacts[]' |
+            jq -s -e --arg sha "$SOURCE_SHA" --argjson run "$SOURCE_RUN" 'map(select(.name=="Cyclone-Signed-Owner-Test-5.1.0-rc.1")) | if length==1 and .[0].expired==false and .[0].workflow_run.id==$run and .[0].workflow_run.head_sha==$sha and (.[0].digest | test("^sha256:[a-f0-9]{64}$")) then .[0] else error("Expected one current signed artifact") end' > artifact.json
+          jq -e --arg hash "sha256:$ZIP_SHA" --argjson id "$AID" --arg branch "$BRANCH" '.id==$id and .digest==$hash and .size_in_bytes==23212915 and .workflow_run.head_repository_id==1331864383 and .workflow_run.repository_id==1331864383 and .workflow_run.head_branch==$branch' artifact.json >/dev/null
+          aid="$(jq -er .id artifact.json)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$aid/zip" > signed.zip
+          printf '%s  signed.zip\n' "$(jq -er .digest artifact.json | cut -d: -f2)" | sha256sum --check
+          mkdir -p candidate
+          python3 - "$APK" <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import sys
+          expected = [sys.argv[1], sys.argv[1] + '.sha256', 'source-sha.txt', 'run-id.txt',
+                      'signing-state.txt', 'signing-info.txt', 'badging.txt']
+          with ZipFile('signed.zip') as archive:
+              for name in expected:
+                  matches = [info for info in archive.infolist() if not info.is_dir() and info.filename == name]
+                  assert len(matches) == 1, name
+                  Path('candidate', name).write_bytes(archive.read(matches[0]))
+          PY
+          cd candidate
+          test "$(tr -d '\r\n' < source-sha.txt)" = "$SOURCE_SHA"
+          test "$(tr -d '\r\n' < run-id.txt)" = "$SOURCE_RUN"
+          test "$(tr -d '\r\n' < signing-state.txt)" = SIGNED_OWNER_TEST_ARTIFACT_NOT_PUBLISHED
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" signing-info.txt
+          grep -F "package: name='com.cyclone.mobile' versionCode='511' versionName='5.1.0-rc.1'" badging.txt
+          sha256sum -- "$APK" | cmp - "$APK.sha256"
+          test "$(stat -c '%s' "$APK")" = 69092459
+          printf '%s  %s\n' "$APK_SHA" "$APK" "$SIDECAR_SHA" "$APK.sha256" | sha256sum --check
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/apksigner" verify --min-sdk-version 33 --verbose --print-certs "$APK" > actual-signers.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" actual-signers.txt
+          "$bt/apksigner" lineage --in "$APK" --print-certs -v > actual-lineage.txt
+          grep -Fx "Signer #1 in lineage certificate SHA-256 digest: $PREV_CERT" actual-lineage.txt
+          grep -Fx "Signer #2 in lineage certificate SHA-256 digest: $CERT" actual-lineage.txt
+          "$bt/aapt2" dump badging "$APK" > actual-manifest.txt
+          grep -F "package: name='com.cyclone.mobile' versionCode='511' versionName='5.1.0-rc.1'" actual-manifest.txt
+          "$bt/aapt2" dump xmltree "$APK" --file AndroidManifest.xml > actual-manifest-xml.txt
+          if grep -Ei 'android:(debuggable|testOnly)[^[:cntrl:]]*(true|0xffffffff)' actual-manifest-xml.txt; then exit 1; fi
+          "$bt/zipalign" -c 4 "$APK"
+
+      - name: Verify draft assets, pin the tag, and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          cd "$RUNNER_TEMP/candidate"
+          test "$(gh api "repos/$repo/git/ref/heads/$BRANCH" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$repo/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" --arg sha "$SOURCE_SHA" 'map(select(.ref==$ref)) | length==0 or (length==1 and .[0].object.type=="commit" and .[0].object.sha==$sha)' >/dev/null
+          gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name==\"$TAG\")" | jq -s . > existing.json
+            body="$(cat <<'NOTES'
+          Android prerelease: 5.1.0-rc.1 (build 511). PC companion unchanged.
+          **What changed**
+          - PC Gateway now shows the connection state first. For a new desktop request, compare all six digits on the PC and phone, then choose Allow or Deny on the phone. Opening a legacy pairing link now also requires an explicit decision.
+          - Automatic visual quality is chosen before the first screen appears. Cyclone Lite removes decorative AI chat and working-overlay backgrounds without removing run progress or pause/resume. Manual quality choices are preserved.
+
+          **Install:** Download Cyclone-5.1.0-rc.1.apk and open it on Android 13 or later. An official Alpha 11 installation can accept this signer and higher version code without uninstalling. A physical in-place upgrade and live PC pairing were not run for RC1.
+
+          Experimental autonomous Driver 4.0/5.0/5R, a Windows build, and desktop auto-updates are not included.
+
+          Source: https://github.com/premiumcentraal-boop/Cyclone/commit/33e192033229b2799bfba0238384921420361091
+          Build and signing: https://github.com/premiumcentraal-boop/Cyclone/actions/runs/49102321039 (3,098 Android unit tests passed).
+          APK SHA-256: 9a0d402c9d97251b49744cf97339eb8a542eaa2e83979b0659ff802433e1b8b6
+          NOTES
+            )"
+          if [ "$(jq -r length existing.json)" = 0 ]; then
+
+
+            gh api -X POST "repos/$repo/releases" -f tag_name="$TAG" -f target_commitish="$SOURCE_SHA" \
+              -F draft=true -F prerelease=true -f make_latest=false \
+              -f name='Cyclone 5.1 RC1 for Android' -f body="$body" > draft.json
+          else
+            jq -e --arg sha "$SOURCE_SHA" --arg body "$body" --arg tag "$TAG" 'if length==1 and .[0].tag_name==$tag and .[0].draft and .[0].prerelease and .[0].target_commitish==$sha and .[0].name=="Cyclone 5.1 RC1 for Android" and .[0].body==$body then .[0] else error("Existing release does not match the unpublished candidate") end' existing.json > draft.json
+          fi
+          id="$(jq -er .id draft.json)"
+          gh api --paginate "repos/$repo/releases/$id/assets" --jq '.[]' | jq -s . > assets.json
+          jq -e --arg apk "$APK" 'length<=2 and (map(.name) | unique | length)==length and all(.[]; .state=="uploaded" and (.name==$apk or .name==($apk+".sha256")))' assets.json >/dev/null
+          for name in "$APK" "$APK.sha256"; do
+            aid="$(jq -r --arg name "$name" '.[] | select(.name==$name) | .id' assets.json)"
+            if [ -z "$aid" ]; then
+              gh api -X POST -H 'Content-Type: application/octet-stream' --input "$name" \
+                "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$name" --jq .state | grep -Fx uploaded
+            fi
+          done
+          gh api --paginate "repos/$repo/releases/$id/assets" --jq '.[]' | jq -s . > assets.json
+          jq -e --arg apk "$APK" 'length==2 and all(.[]; .state=="uploaded") and any(.[]; .name==$apk) and any(.[]; .name==($apk+".sha256"))' assets.json >/dev/null
+          for name in "$APK" "$APK.sha256"; do
+            aid="$(jq -er --arg name "$name" '.[] | select(.name==$name) | .id' assets.json)"
+            gh api -H 'Accept: application/octet-stream' "repos/$repo/releases/assets/$aid" > downloaded
+            cmp -- "$name" downloaded
+          done
+          jq -e --arg apk "$APK" --arg signature "sha256:$APK_SHA" --arg sidecar "sha256:$SIDECAR_SHA" 'any(.[]; .name==$apk and .digest==$signature and .size==69092459) and any(.[]; .name==($apk+".sha256") and .digest==$sidecar and .size==89)' assets.json >/dev/null
+          test "$(gh api "repos/$repo/git/ref/heads/$BRANCH" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$repo/git/matching-refs/tags/$TAG" | jq --arg ref "refs/tags/$TAG" 'map(select(.ref==$ref))' > exact-tag.json
+          if jq -e 'length!=0' exact-tag.json >/dev/null; then
+            jq -e 'length==1' exact-tag.json >/dev/null
+            jq -e '.[0]' exact-tag.json > tag.json
+            jq -e --arg sha "$SOURCE_SHA" '.object.type=="commit" and .object.sha==$sha' tag.json >/dev/null
+          else
+            gh api -X POST "repos/$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SOURCE_SHA" >/dev/null
+          fi
+          gh api -X PATCH "repos/$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false \
+            --jq .html_url
+          test "$(gh api "repos/$repo/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$repo/releases/tags/$TAG" | jq -e --arg sha "$SOURCE_SHA" --arg tag "$TAG" --arg apk "$APK" --arg apksha "sha256:$APK_SHA" --arg sidesha "sha256:$SIDECAR_SHA" '.tag_name==$tag and .target_commitish==$sha and .name=="Cyclone 5.1 RC1 for Android" and .draft==false and .prerelease==true and (.assets|length)==2 and any(.assets[];.name==$apk and .digest==$apksha and .size==69092459) and any(.assets[];.name==($apk+".sha256") and .digest==$sidesha and .size==89)' >/dev/null
