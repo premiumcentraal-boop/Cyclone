@@ -126,14 +126,9 @@ class MainActivity : ComponentActivity() {
     private fun handlePairingIntent(value: Intent?) {
         val uri = value?.data ?: return
         if (value.action != Intent.ACTION_VIEW || uri.scheme != "cyclone" || uri.host != "pair") return
-        val approved = GatewayDesktopPairingManager.approveQrPayload(uri.toString())
-        Toast.makeText(
-            this,
-            if (approved) "PC pairing approved. Return to Cyclone on your PC."
-            else "This pairing QR code is invalid or expired. Request a new code on your PC.",
-            Toast.LENGTH_LONG,
-        ).show()
-        value.data = null
+        value.data = null // never copy the QR URI, nonce or session into another Activity or saved state
+        val offer = GatewayDesktopPairingManager.offerQrPayload(uri.toString())
+        startActivity(com.cyclone.mobile.gateway.GatewaySettingsActivity.reviewIntent(this, invalidQr = offer == null, fromQr = true, expectedQr = offer ?: 0L))
     }
 
     /**

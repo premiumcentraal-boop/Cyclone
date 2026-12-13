@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -242,6 +243,14 @@ private fun V32HomePage(
     val routines = remember(refreshTick) { AutomationRuntime.store.listAutomations() }
     val profiles = rememberHomeProfiles(context, refreshTick)
     val readinessLabel = HomePhoneControlCopy.action(ready)
+    val pcDeadline by com.cyclone.mobile.gateway.GatewayTrustPrompt.homeDeadline.collectAsState()
+    var checkedAt by remember(pcDeadline) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(pcDeadline) {
+        if (pcDeadline > checkedAt) {
+            kotlinx.coroutines.delay((pcDeadline - System.currentTimeMillis()).coerceAtLeast(0L) + 1L)
+            checkedAt = System.currentTimeMillis()
+        }
+    }
     val live = task?.takeIf { it.phase != TaskPhase.STOPPED }
     // The live task is already shown as the full card; recent rows list everything else.
     val history = recent.filter { it.taskId != live?.taskId }
@@ -249,6 +258,8 @@ private fun V32HomePage(
     V32HomeContent(
         profiles = profiles,
         readinessLabel = readinessLabel,
+        pcReview = pcDeadline > checkedAt,
+        onPcReview = { context.startActivity(com.cyclone.mobile.gateway.GatewaySettingsActivity.reviewIntent(context, fromPending = true)) },
         live = live, history = history, routines = routines,
         onAi = onAi, onRoutines = onRoutines, onSettings = onSettings, onBrain = onBrain,
         onOpenRecent = onOpenRecent, onOpenRoutine = onOpenRoutine, onReadiness = onReadiness,
@@ -279,6 +290,8 @@ internal fun V32HomeContent(
     onProfile: (HomeProfile) -> Unit,
     onSubmit: (String) -> Unit,
     presentationOnly: Boolean = false,
+    pcReview: Boolean = false,
+    onPcReview: () -> Unit = {},
     onOpenRecent: (RecentActivityItem) -> Unit = {},
     onOpenRoutine: (AutomationDefinition) -> Unit = {},
     onReadiness: () -> Unit = {},
@@ -298,6 +311,9 @@ internal fun V32HomeContent(
                     CycloneMainTopBar(onSettings, {}, onAi, presentationOnly = true)
                 }
 
+                if (pcReview) item(key = "gateway-review") {
+                    com.cyclone.mobile.gateway.GatewayHomeReview51(onPcReview)
+                }
                 item { ProfileSlider(profiles, onProfile) }
 
                 if (readinessLabel != null) {

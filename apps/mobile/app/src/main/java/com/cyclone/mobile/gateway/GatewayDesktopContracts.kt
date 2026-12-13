@@ -85,18 +85,28 @@ internal class DesktopPairingEngine(
         return DesktopPairingCompletion.Success
     }
 
-    /** Approves only the currently displayed one-time challenge after the user scans it locally. */
+    /** Non-mutating preview. Opened URLs cannot grant pairing authority. */
+    @Synchronized
+    fun reviewQr(challengeId: String, pcNonce: String): Long? =
+        matchingQr(challengeId, pcNonce)?.expiresAtMs
+
+    private fun matchingQr(challengeId: String, pcNonce: String): DesktopPairingChallenge? =
+        active?.takeIf { it.challengeId == challengeId && challengeId !in consumed &&
+            !it.qrApproved && nowMs() <= it.expiresAtMs && constantTimeEquals(it.pcNonce, pcNonce) }
+
+    /** Recheck this exact offer on a native user's decision; never apply to a replacement. */
     @Synchronized
     fun approveQr(challengeId: String, pcNonce: String): Boolean {
-        if (challengeId in consumed) return false
-        val current = active ?: return false
-        if (nowMs() > current.expiresAtMs) {
-            active = null
-            consumed(current.challengeId)
-            return false
-        }
-        if (current.challengeId != challengeId || !constantTimeEquals(current.pcNonce, pcNonce)) return false
+        val current = matchingQr(challengeId, pcNonce) ?: return false
         current.qrApproved = true
+        return true
+    }
+
+    @Synchronized
+    fun declineQr(challengeId: String, pcNonce: String): Boolean {
+        val current = matchingQr(challengeId, pcNonce) ?: return false
+        active = null
+        consumed(current.challengeId)
         return true
     }
 

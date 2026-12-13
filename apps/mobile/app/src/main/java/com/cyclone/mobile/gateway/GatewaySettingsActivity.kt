@@ -1,808 +1,250 @@
 package com.cyclone.mobile.gateway
 
-import com.cyclone.mobile.ui.CycloneIcons
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.cyclone.mobile.ui.v32.CycloneTheme as CycloneV32Theme
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.cyclone.mobile.ui.v32.CycloneLiquidToggle
+import com.cyclone.mobile.ui.v32.CycloneTheme
+import com.cyclone.mobile.ui.v32.ask.AskGlassWorldSurface
+import com.cyclone.mobile.ui.v32.ask.VisualQuality
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.delay
 
-/** Modern, compact control center for Cyclone's USB-only PC bridge and Live Phone plane. */
+/** Single native destination for Settings, Home, the PC notice, and an external QR review. */
 class GatewaySettingsActivity : ComponentActivity() {
+    companion object {
+        private const val INVALID_QR = "gateway_native_invalid_qr"
+        private const val FROM_QR = "gateway_native_qr_review"
+        private const val QR_GENERATION = "gateway_native_local_offer_id"
+        private const val FROM_PENDING = "gateway_native_pending_notice"
+        internal fun reviewIntent(context: Context, invalidQr: Boolean = false, fromQr: Boolean = false, fromPending: Boolean = false, expectedQr: Long = 0L) =
+            Intent(context, GatewaySettingsActivity::class.java).putExtra(INVALID_QR, invalidQr)
+                .putExtra(FROM_QR, fromQr).putExtra(FROM_PENDING, fromPending).putExtra(QR_GENERATION, expectedQr)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+    private var invalid by mutableStateOf(false)
+    private var fromQr by mutableStateOf(false)
+    private var qrGeneration by mutableLongStateOf(0L)
+    private fun route(value: Intent) {
+        fromQr = value.getBooleanExtra(FROM_QR, false)
+        qrGeneration = value.getLongExtra(QR_GENERATION, 0L)
+        invalid = value.getBooleanExtra(INVALID_QR, false) || (value.getBooleanExtra(FROM_PENDING, false) &&
+            GatewayV33TrustManager.pendingForUser(this) == null)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VisualQuality.load(this)
+        route(intent)
         GatewayRuntime.startPairingBootstrap(this)
         setContent {
-            CycloneV32Theme {
-                GatewayControlCenter(
-                    context = this,
-                    onClose = { finish() },
-                )
+            CycloneTheme(glass = true) {
+                AskGlassWorldSurface(aiStage = false, previewQuality = null) {
+                    GatewayControlCenter(this@GatewaySettingsActivity, invalid, fromQr, qrGeneration, ::finish)
+                }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        route(intent)
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GatewayControlCenter(
-    context: Context,
-    onClose: () -> Unit,
-) {
-    var refreshTick by remember { mutableIntStateOf(0) }
-    var setupOpen by remember { mutableStateOf(false) }
-    var technicalOpen by remember { mutableStateOf(false) }
+private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean, fromQr: Boolean, qrGeneration: Long, close: () -> Unit) {
+    var tick by remember { mutableIntStateOf(0) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var event by remember { mutableStateOf<GatewayViewPhase?>(null) }
+    var eventUntil by remember { mutableLongStateOf(0L) }
+    var previousExpiry by remember { mutableLongStateOf(0L) }
+    var didDecide by remember { mutableStateOf(false) }
+    var technical by rememberSaveable { mutableStateOf(false) }
+    var options by rememberSaveable { mutableStateOf(false) }
+    var links by rememberSaveable { mutableStateOf(false) }
+    var revoke by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var revokeAll by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(onBack = onClose)
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(750)
-            refreshTick++
+    fun refresh() { now = System.currentTimeMillis(); tick++ }
+    fun note(phase: GatewayViewPhase) { event = phase; eventUntil = System.currentTimeMillis() + 8_000L; didDecide = true; refresh() }
+    // Existing runtime has no live status subscription. Read it only while visible, never in the background.
+    LaunchedEffect(activity) {
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { refresh(); delay(1_000L) }
         }
     }
-
-    val status = remember(refreshTick) { GatewayRuntime.status(context) }
-    val enabled = status.optBoolean("gatewayEnabled")
-    val accessibilityReady = status.optBoolean("accessibilityConnected")
-    val phoneControlReady = if (status.has("phoneControlReady")) {
-        status.optBoolean("phoneControlReady")
-    } else {
-        accessibilityReady
-    }
-    val phoneControlNeedsRepair = status.optBoolean("phoneControlNeedsRepair")
-    val bootstrapReady = status.optBoolean("pairingBootstrapListening")
-    val productionAuthority = status.optBoolean("productionActionAuthorityBound")
-    val session = status.optJSONObject("connectedSession")
-    val connected = session?.optBoolean("connected") == true
+    val status = remember(tick) { GatewayRuntime.status(activity) }
     val trust = status.optJSONObject("trust")
-    val trustState = trust?.optString("trustState").orEmpty()
-    val trustedPcCount = trust?.optInt("trustedPcCount", 0) ?: 0
-    val trustedSessionCount = trust?.optInt("activeSessionCount", 0) ?: 0
-    val pendingTrust = remember(refreshTick) { GatewayV33TrustManager.pendingForUser(context) }
-    val linkedPcs = remember(refreshTick) { runCatching { GatewayV33TrustManager.linkedPcs(context) }.getOrDefault(emptyList()) }
-    var logoutCandidate by remember { mutableStateOf<GatewayTrustedPc?>(null) }
-    val clipboardEnabled = remember(refreshTick) { GatewayDesktopPreferences.clipboardEnabled(context) }
-    val pairingCode = remember(refreshTick) { GatewayDesktopPairingManager.codeForUser() }
-    val pairingExpiresAt = remember(refreshTick) { GatewayDesktopPairingManager.expiresAtForUser() }
-    val livePhoneState = remember(refreshTick) { LivePhoneMode.uiState(context) }
-    val nextActionJson = status.optJSONObject("nextAction")
-    val nextAction = nextActionJson?.optString("code")?.takeIf { it.isNotBlank() }?.let {
-        GatewayReadyNextAction(
-            code = it,
-            title = nextActionJson.optString("title"),
-            body = nextActionJson.optString("body"),
-            actionLabel = nextActionJson.optString("actionLabel"),
-        )
+    val session = status.optJSONObject("connectedSession")
+    val error = status.optString("lastSafeError").takeIf { it.isNotBlank() && it != "null" }
+    val facts = GatewayFacts51(status.optBoolean("gatewayEnabled"), status.optBoolean("pairingBootstrapListening"),
+        status.optBoolean("phoneControlReady", status.optBoolean("accessibilityConnected")), status.optBoolean("phoneControlNeedsRepair"),
+        session?.optBoolean("connected") == true, trust?.optInt("activeSessionCount") ?: 0,
+        trust?.optString("trustState").orEmpty(), trust?.optInt("trustedPcCount") ?: 0, error != null)
+    val pendingNative = remember(tick) { GatewayV33TrustManager.pendingForUser(activity) }
+    val pendingQr = remember(tick) { GatewayDesktopPairingManager.qrReviewForUser() }
+    // A validated legacy-QR entrance cannot silently switch to a different v3.3 trust request.
+    val native = pendingNative.takeUnless { fromQr || invalidQr }
+    val qr = pendingQr?.takeIf { native == null && !invalidQr && (!fromQr || it.first == qrGeneration) }
+    val replacedQr = fromQr && pendingQr != null && pendingQr.first != qrGeneration
+    // A cached intent may survive process restart; never substitute a new offer for it.
+
+    val review = when {
+        native != null -> GatewayReview51(native.pcLabel, GatewayTrustPrompt.formatCode(GatewayTrustProtocolV33.matchCode(native)), native.expiresAtMs)
+        qr != null -> GatewayReview51("", null, qr.second, legacy = true)
+        else -> null
     }
-
-    val trustReady = trustedPcCount > 0 && pendingTrust == null
-    val trustOnlyMissing = enabled && bootstrapReady && phoneControlReady && !trustReady && pendingTrust == null
-    val overallStatus = when {
-        !enabled -> "Off"
-        connected -> "Connected"
-        bootstrapReady && phoneControlReady -> "Ready for PC"
-        else -> "Needs setup"
+    LaunchedEffect(invalidQr) {
+        if (invalidQr) note(GatewayViewPhase.UNAVAILABLE)
     }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("PC Gateway", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "USB + phone control",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(CycloneIcons.ArrowBack, contentDescription = "Back to Cyclone")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 30.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                LivePhoneCard(
-                    state = livePhoneState,
-                    onStateChanged = { next ->
-                        when (next) {
-                            LivePhoneUiState.ON -> LivePhoneMode.setPaused(context, paused = false)
-                            LivePhoneUiState.PAUSED -> LivePhoneMode.setPaused(context, paused = true)
-                            LivePhoneUiState.OFF -> LivePhoneMode.setPaused(context, paused = true, stopped = true)
-                        }
-                        refreshTick++
-                    },
-                )
+    LaunchedEffect(native?.challengeId, qr?.first, review?.expiresAt) {
+        if (review != null) {
+            previousExpiry = review.expiresAt; didDecide = false; event = null; scanMessage = null
+        } else if (!didDecide && previousExpiry > 0L && System.currentTimeMillis() >= previousExpiry) {
+            note(GatewayViewPhase.EXPIRED)
+        }
+        if (review == null) previousExpiry = 0L
+    }
+    val page = GatewayPresentation51.state(facts, review, event?.takeIf { now < eventUntil } ?: if (invalidQr || replacedQr || (fromQr && qr == null)) GatewayViewPhase.UNAVAILABLE else null)
+    fun exit() {
+        if (review?.legacy == true && qr != null) GatewayDesktopPairingManager.decideQrForUser(qr.first, false)
+        close()
+    }
+    BackHandler { exit() }
+    fun decide(allow: Boolean) {
+        // Only a visible, unlocked native screen may act, and it can act only on what was rendered.
+        if (!activity.hasWindowFocus() || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            activity.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false) return
+        val accepted = when {
+            native != null -> {
+                val current = GatewayV33TrustManager.pendingForUser(activity)
+                current?.challengeId == native.challengeId && current.expiresAtMs > System.currentTimeMillis() &&
+                    GatewayV33TrustManager.decideTrust(activity, native.challengeId, allow)
             }
-
-            item {
-                Card(
-                    shape = RoundedCornerShape(26.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                            ) {
-                                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                    Icon(CycloneIcons.Usb, null, Modifier.size(23.dp))
-                                }
-                            }
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("PC Gateway", style = MaterialTheme.typography.titleLarge)
-                                Text(
-                                    overallStatus,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = enabled,
-                                onCheckedChange = { turnOn ->
-                                    runCatching {
-                                        if (turnOn) GatewayRuntime.enable(context) else GatewayRuntime.disable(context)
-                                    }.onFailure {
-                                        Toast.makeText(
-                                            context,
-                                            it.message ?: "Could not change Gateway state",
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                    }
-                                    refreshTick++
-                                },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
-
-                        GatewayStatusLine(
-                            icon = CycloneIcons.Link,
-                            title = "USB bridge",
-                            value = if (bootstrapReady) "Ready" else "Starting",
-                            ready = bootstrapReady,
-                        )
-                        GatewayStatusLine(
-                            icon = CycloneIcons.PhoneAndroid,
-                            title = "Phone control",
-                            value = when {
-                                phoneControlReady -> "Ready"
-                                phoneControlNeedsRepair -> "Needs repair"
-                                else -> "Off"
-                            },
-                            ready = phoneControlReady,
-                            attention = phoneControlNeedsRepair,
-                        )
-                        GatewayStatusLine(
-                            icon = CycloneIcons.Computer,
-                            title = "Cyclone AI trust",
-                            value = when {
-                                pendingTrust != null -> "Waiting for you"
-                                connected -> "Session active"
-                                trustedPcCount > 0 -> "Trusted"
-                                else -> "Not trusted"
-                            },
-                            ready = trustReady,
-                            attention = false,
-                        )
-
-                        when {
-                            pendingTrust != null -> {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ) {
-                                    Column(
-                                        Modifier.fillMaxWidth().padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(9.dp),
-                                    ) {
-                                        Text("Allow ${pendingTrust.pcLabel}?", fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "Check that ${pendingTrust.pcLabel} shows the same code, then allow it.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                        Text(
-                                            GatewayTrustPrompt.formatCode(GatewayTrustProtocolV33.matchCode(pendingTrust)),
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = {
-                                                    val accepted = GatewayV33TrustManager.decideTrust(
-                                                        context,
-                                                        pendingTrust.challengeId,
-                                                        true,
-                                                    )
-                                                    Toast.makeText(
-                                                        context,
-                                                        if (accepted) "PC allowed" else "Trust request expired",
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                    refreshTick++
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                            ) { Text("Allow") }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    GatewayV33TrustManager.decideTrust(context, pendingTrust.challengeId, false)
-                                                    refreshTick++
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                            ) { Text("Not now") }
-                                        }
-                                    }
-                                }
-                            }
-
-                            trustOnlyMissing -> {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(CycloneIcons.Security, null, Modifier.size(21.dp))
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("One step left", fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                "Choose this phone in Cyclone One to request AI trust.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            nextAction != null -> {
-                                GatewayFixAction(
-                                    action = nextAction,
-                                    gatewayEnabled = enabled,
-                                    onTurnOnGateway = {
-                                        runCatching { GatewayRuntime.enable(context) }.onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                it.message ?: "Could not turn on Gateway",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        }
-                                        refreshTick++
-                                    },
-                                    onOpenAccessibility = {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ) {
-                            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                                Icon(CycloneIcons.ContentPaste, null, Modifier.size(19.dp))
-                            }
-                        }
-                        Spacer(Modifier.width(11.dp))
+            qr != null -> GatewayDesktopPairingManager.decideQrForUser(qr.first, allow)
+            else -> false
+        }
+        note(if (!accepted) GatewayViewPhase.EXPIRED else if (allow) GatewayViewPhase.ALLOWED else GatewayViewPhase.REJECTED)
+    }
+    fun changeGateway(on: Boolean) {
+        runCatching { if (on) GatewayRuntime.enable(activity) else GatewayRuntime.disable(activity) }
+            .onFailure { scanMessage = "Could not change the gateway. Check connection details." }
+        event = null; refresh()
+    }
+    val action: Pair<String, () -> Unit>? = when (page.phase) {
+        GatewayViewPhase.OFF -> "Turn on gateway" to { changeGateway(true) }
+        GatewayViewPhase.REPAIR -> "Open Accessibility" to { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        GatewayViewPhase.BRIDGE -> "Check again" to { GatewayRuntime.startPairingBootstrap(activity); refresh() }
+        else -> null
+    }
+    Gateway51Screen(page, review, now, ::exit, ::decide, action?.second, action?.first) {
+        if (review == null && (facts.paired > 0 || facts.transport)) {
+            GatewayFold51("Paired PCs", "${facts.paired} paired", links, { links = !links }) {
+                val paired = remember(tick) { runCatching { GatewayV33TrustManager.linkedPcs(activity) }.getOrDefault(emptyList()) }
+                paired.forEach { pc ->
+                    val active = remember(tick, pc.trustId) { GatewayV33TrustManager.isSessionActive(activity, pc.trustId) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Clipboard paste", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "PC → phone. Passwords, OTPs and tokens stay blocked.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Text(pc.pcLabel.ifBlank { "PC" }, color = Color.White)
+                            Text(if (active) "Session active" else linkedPcLastUsed(pc), style = MaterialTheme.typography.bodySmall)
                         }
-                        Switch(
-                            checked = clipboardEnabled,
-                            onCheckedChange = {
-                                GatewayDesktopPreferences.setClipboardEnabled(context, it)
-                                refreshTick++
-                            },
-                        )
+                        TextButton(onClick = { revoke = pc.trustId to pc.pcLabel }) { Text("Remove") }
                     }
                 }
-            }
-
-            if (trustedPcCount > 0 || connected) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(CycloneIcons.Lock, null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(9.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text("Linked PCs", fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "$trustedPcCount linked · $trustedSessionCount active",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            val share by com.cyclone.mobile.capture.LiveCaptureSessionManager.state.collectAsState()
-                            val sharingScreen = share.scope == com.cyclone.mobile.capture.CaptureScope.WHOLE_DISPLAY &&
-                                share.phase in setOf(com.cyclone.mobile.capture.ScreenSharePhase.STARTING, com.cyclone.mobile.capture.ScreenSharePhase.LIVE)
-                            if (sharingScreen) {
-                                OutlinedButton(
-                                    onClick = { com.cyclone.mobile.capture.LiveCaptureService.stop(context); refreshTick++ },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Stop sharing screen with PCs") }
-                            } else {
-                                Button(
-                                    onClick = { com.cyclone.mobile.capture.LiveScreenShare.start(context, revealOverlay = false) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Share screen with PC (Wi-Fi)") }
-                            }
-                            linkedPcs.forEach { pc ->
-                                val active = remember(refreshTick, pc.trustId) { GatewayV33TrustManager.isSessionActive(context, pc.trustId) }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(CycloneIcons.Computer, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Spacer(Modifier.width(9.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(pc.pcLabel.ifBlank { "PC" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            if (active) "Active now" else linkedPcLastUsed(pc),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    TextButton(onClick = { logoutCandidate = pc }) { Text("Log out") }
-                                }
-                            }
-                            if (connected) {
-                                OutlinedButton(
-                                    onClick = {
-                                        GatewayRuntime.disconnect()
-                                        refreshTick++
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Disconnect current session") }
-                            }
-                            TextButton(
-                                onClick = {
-                                    val count = GatewayV33TrustManager.revokeAllLocal(context)
-                                    GatewayRuntime.disconnect()
-                                    Toast.makeText(
-                                        context,
-                                        if (count > 0) "Revoked $count trusted PC${if (count == 1) "" else "s"}" else "No trusted PCs to revoke",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                    refreshTick++
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Log out all PCs") }
-                            logoutCandidate?.let { pc ->
-                                AlertDialog(
-                                    onDismissRequest = { logoutCandidate = null },
-                                    title = { Text("Log out ${pc.pcLabel.ifBlank { "this PC" }}?") },
-                                    text = { Text("Glass and Cyclone One on that PC lose access to this phone. Connecting again needs a new code and Allow.") },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            val ok = GatewayV33TrustManager.revokeOneLocal(context, pc.trustId)
-                                            Toast.makeText(context, if (ok) "Logged out ${pc.pcLabel.ifBlank { "the PC" }}" else "That PC was already logged out", Toast.LENGTH_SHORT).show()
-                                            logoutCandidate = null
-                                            refreshTick++
-                                        }) { Text("Log out") }
-                                    },
-                                    dismissButton = { TextButton(onClick = { logoutCandidate = null }) { Text("Cancel") } },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            status.optString("lastSafeError").takeIf { it.isNotBlank() && it != "null" }?.let { safeError ->
-                item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.Top) {
-                            Icon(CycloneIcons.Error, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                            Spacer(Modifier.width(9.dp))
-                            Column {
-                                Text("Connection needs attention", fontWeight = FontWeight.SemiBold)
-                                Text(safeError, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                ExpandButton(
-                    title = "How to connect",
-                    expanded = setupOpen,
-                    onClick = { setupOpen = !setupOpen },
-                )
-            }
-
-            if (setupOpen) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            GatewayStep("1", "Connect USB", "Allow Android USB debugging once.")
-                            GatewayStep("2", "Choose this phone", "Select it in Cyclone One on your PC.")
-                            GatewayStep("3", "Allow the PC", "Approve the Cyclone AI trust request here.")
-                        }
-                    }
-                }
-            }
-
-            item {
-                ExpandButton(
-                    title = "Technical details",
-                    expanded = technicalOpen,
-                    onClick = { technicalOpen = !technicalOpen },
-                )
-            }
-
-            if (technicalOpen) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text("Bridge diagnostics", fontWeight = FontWeight.SemiBold)
-                            DiagnosticLine("Socket", status.optString("socketLifecycleState").ifBlank { "UNKNOWN" })
-                            DiagnosticLine("Gateway", if (enabled) "ENABLED" else "DISABLED")
-                            DiagnosticLine("ADB clients", (session?.optInt("clientCount") ?: 0).toString())
-                            DiagnosticLine("AI trust", trustState.ifBlank { "UNKNOWN" })
-                            DiagnosticLine("Semantic", status.optString("semanticObservationState").ifBlank { "UNKNOWN" })
-                            DiagnosticLine(
-                                "Action authority",
-                                status.optString("actionAuthorityState").ifBlank {
-                                    if (productionAuthority) "READY" else "DEGRADED"
-                                },
-                            )
-                            DiagnosticLine("Clipboard", if (clipboardEnabled) "PC → PHONE" else "OFF")
-                            DiagnosticLine("Protocol", status.optString("protocolVersion").ifBlank { "Unknown" })
-
-                            if (pairingCode != null) {
-                                HorizontalDivider(Modifier.padding(vertical = 5.dp))
-                                Text("Legacy fallback pairing", fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "Only for transition companions or non-USB fallback.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                OutlinedButton(
-                                    onClick = { scanDesktopPairingQr(context) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(CycloneIcons.QrCodeScanner, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Scan fallback QR")
-                                }
-                                Text(
-                                    pairingCode,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                val seconds = (((pairingExpiresAt ?: 0L) - System.currentTimeMillis())
-                                    .coerceAtLeast(0L) / 1000L)
-                                Text(
-                                    "Expires in about ${seconds}s.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-
-                            HorizontalDivider(Modifier.padding(vertical = 5.dp))
-                            Text(
-                                "USB localabstract only · no phone LAN listener · no arbitrary shell/root tools. Trust/session secrets and typed values are excluded from diagnostics.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                if (facts.transport) TextButton(onClick = { GatewayRuntime.disconnect(); refresh() }) { Text("Disconnect session") }
+                if (paired.isNotEmpty()) TextButton(onClick = { revokeAll = true }) { Text("Remove all paired PCs") }
+                val share by com.cyclone.mobile.capture.LiveCaptureSessionManager.state.collectAsState()
+                val sharing = share.scope == com.cyclone.mobile.capture.CaptureScope.WHOLE_DISPLAY && share.phase in
+                    setOf(com.cyclone.mobile.capture.ScreenSharePhase.STARTING, com.cyclone.mobile.capture.ScreenSharePhase.LIVE)
+                TextButton(onClick = {
+                    if (sharing) com.cyclone.mobile.capture.LiveCaptureService.stop(activity)
+                    else com.cyclone.mobile.capture.LiveScreenShare.start(activity, revealOverlay = false)
+                    refresh()
+                }) { Text(if (sharing) "Stop screen sharing" else "Share screen with PC (Wi-Fi)") }
             }
         }
-    }
-}
-
-@Composable
-private fun LivePhoneCard(
-    state: LivePhoneUiState,
-    onStateChanged: (LivePhoneUiState) -> Unit,
-) {
-    Card(
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                        Icon(CycloneIcons.PhoneAndroid, null, Modifier.size(23.dp))
-                    }
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Live phone", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Cloud AI agents · visible screen",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                StatusChip(
-                    text = when (state) {
-                        LivePhoneUiState.ON -> "ON"
-                        LivePhoneUiState.PAUSED -> "PAUSED"
-                        LivePhoneUiState.OFF -> "OFF"
-                    },
-                    active = state == LivePhoneUiState.ON,
-                )
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LivePhoneChoice("On", state == LivePhoneUiState.ON, Modifier.weight(1f)) {
-                    onStateChanged(LivePhoneUiState.ON)
-                }
-                LivePhoneChoice("Pause", state == LivePhoneUiState.PAUSED, Modifier.weight(1f)) {
-                    onStateChanged(LivePhoneUiState.PAUSED)
-                }
-                LivePhoneChoice("Off", state == LivePhoneUiState.OFF, Modifier.weight(1f)) {
-                    onStateChanged(LivePhoneUiState.OFF)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LivePhoneChoice(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-@Composable
-private fun StatusChip(text: String, active: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Text(
-            text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-private fun GatewayStatusLine(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    ready: Boolean,
-    attention: Boolean = false,
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(10.dp))
-        Text(title, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
-        Surface(
-            modifier = Modifier.size(8.dp),
-            shape = CircleShape,
-            color = when {
-                ready -> MaterialTheme.colorScheme.secondary
-                attention -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.outline
-            },
-        ) {}
-        Spacer(Modifier.width(7.dp))
-        Text(
-            value,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun GatewayFixAction(
-    action: GatewayReadyNextAction,
-    gatewayEnabled: Boolean,
-    onTurnOnGateway: () -> Unit,
-    onOpenAccessibility: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(action.title, fontWeight = FontWeight.SemiBold)
-                Text(action.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Button(
-                onClick = {
-                    when (action.code) {
-                        GatewayReadyDoctor.TURN_ON_GATEWAY -> onTurnOnGateway()
-                        GatewayReadyDoctor.FIX_USB_BRIDGE -> if (!gatewayEnabled) onTurnOnGateway()
-                        GatewayReadyDoctor.REPAIR_PHONE_CONTROL,
-                        GatewayReadyDoctor.ENABLE_PHONE_CONTROL,
-                        -> onOpenAccessibility()
-                        else -> Unit
-                    }
-                },
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
-            ) {
-                Text(action.actionLabel, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpandButton(
-    title: String,
-    expanded: Boolean,
-    onClick: () -> Unit,
-) {
-    FilledTonalButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(title, modifier = Modifier.weight(1f))
-        Icon(if (expanded) CycloneIcons.ExpandLess else CycloneIcons.ExpandMore, contentDescription = null)
-    }
-}
-
-@Composable
-private fun GatewayStep(number: String, title: String, body: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            Text(
-                number,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+        GatewayFold51("Connection settings", "", options, { options = !options }) {
+            GatewayToggle51("PC Gateway", facts.enabled, ::changeGateway)
+            val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }
+            GatewayToggle51("Clipboard · PC to phone", clipboard) { GatewayDesktopPreferences.setClipboardEnabled(activity, it); refresh() }
+            Text("Passwords, codes and tokens stay blocked.", style = MaterialTheme.typography.bodySmall)
+            val live = remember(tick) { LivePhoneMode.uiState(activity) }
+            Text("Live phone", color = Color.White)
+            com.cyclone.mobile.ui.v32.CycloneLiquidChoiceBar(
+                options = listOf("On", "Pause", "Off"), selectedIndex = listOf(LivePhoneUiState.ON, LivePhoneUiState.PAUSED, LivePhoneUiState.OFF).indexOf(live),
+                onSelect = { i -> LivePhoneMode.setPaused(activity, paused = i != 0, stopped = i == 2); refresh() },
             )
         }
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        GatewayFold51("Connection details", "", technical, { technical = !technical }) {
+            listOf("USB bridge" to if (facts.listening) "Ready" else "Not ready",
+                "Phone control" to if (facts.control) "Ready" else "Not ready",
+                "Protocol" to status.optString("protocolVersion").ifBlank { "Unknown" },
+                "USB clients" to (session?.optInt("clientCount") ?: 0).toString(),
+                "Trust" to facts.trust.ifBlank { "Unknown" },
+                "Observation" to status.optString("semanticObservationState").ifBlank { "Unknown" },
+                "Action authority" to status.optString("actionAuthorityState").ifBlank { "Unknown" }).forEach { (k, v) ->
+                Row { Text(k, Modifier.weight(1f)); Text(v, style = MaterialTheme.typography.bodySmall) }
+            }
+            error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val legacyCode = remember(tick) { GatewayDesktopPairingManager.codeForUser() }
+            if (legacyCode != null) {
+                HorizontalDivider()
+                Text("Legacy fallback", color = Color.White)
+                Text("For an older companion only. Enter this code on your own PC or scan its QR.", style = MaterialTheme.typography.bodySmall)
+                Text(legacyCode, color = Color.White, style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = {
+                    val scanner = GmsBarcodeScanning.getClient(activity, GmsBarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build())
+                    scanner.startScan().addOnSuccessListener {
+                        val offer = it.rawValue?.let(GatewayDesktopPairingManager::offerQrPayload)
+                        if (offer == null) note(GatewayViewPhase.UNAVAILABLE)
+                        else activity.startActivity(GatewaySettingsActivity.reviewIntent(activity, fromQr = true, expectedQr = offer))
+                        refresh()
+                    }.addOnFailureListener { scanMessage = "Scanner unavailable. Enter the fallback code instead." }
+                }) { Text("Scan fallback QR") }
+            }
         }
+        scanMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+    if (revoke != null || revokeAll) {
+        val candidate = revoke
+        AlertDialog(onDismissRequest = { revoke = null; revokeAll = false },
+            title = { Text(if (revokeAll) "Remove all paired PCs?" else "Remove ${candidate?.second?.ifBlank { "this PC" }}?") },
+            text = { Text("Access ends. A new pairing and a new phone approval are required to reconnect.") },
+            confirmButton = { TextButton(onClick = {
+                if (revokeAll) { GatewayV33TrustManager.revokeAllLocal(activity); GatewayRuntime.disconnect() }
+                else candidate?.let { GatewayV33TrustManager.revokeOneLocal(activity, it.first) }
+                revoke = null; revokeAll = false; event = null; refresh()
+            }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { revoke = null; revokeAll = false }) { Text("Cancel") } })
     }
 }
 
-@Composable
-private fun DiagnosticLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(label, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+@Composable private fun GatewayToggle51(label: String, on: Boolean, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = Color.White)
+        CycloneLiquidToggle(on, set)
     }
 }
-
-private fun scanDesktopPairingQr(context: Context) {
-    val activity = context as? ComponentActivity ?: return
-    val options = GmsBarcodeScannerOptions.Builder()
-        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-        .enableAutoZoom()
-        .build()
-    GmsBarcodeScanning.getClient(activity, options).startScan()
-        .addOnSuccessListener { barcode ->
-            val approved = barcode.rawValue?.let(GatewayDesktopPairingManager::approveQrPayload) == true
-            Toast.makeText(
-                context,
-                if (approved) "Fallback pairing approved. Return to Cyclone on your PC."
-                else "That fallback QR is invalid or expired. Request a new one on your PC.",
-                Toast.LENGTH_LONG,
-            ).show()
-        }
-        .addOnFailureListener {
-            Toast.makeText(context, "QR scanner unavailable. Use the fallback code below.", Toast.LENGTH_LONG).show()
-        }
-}
-
 /** "Last used 5 min ago" for a linked PC; the clock comes from the phone. */
 internal fun linkedPcLastUsed(pc: GatewayTrustedPc, now: Long = System.currentTimeMillis()): String {
     val at = maxOf(pc.lastSessionAtMs, pc.createdAtMs)
