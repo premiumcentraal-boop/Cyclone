@@ -1,31 +1,18 @@
-# Cyclone V5
+# Cyclone 5.2
 
-## We reached the singularity!
+**Stronger, better, faster.**
+
+[**Download Android APK**](https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.2.0/Cyclone-5.2.0.apk) · [**Download Windows Workbench**](https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.2.0/Cyclone-Workbench-5.2.0-Windows-x64.zip) · [**Release notes**](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.2.0) · [Architecture](docs/ARCHITECTURE.md)
+
+Cyclone brings Android automation, connected phones, and AI-assisted work into one workspace. Ask on your phone, follow work in Workbench, and step in when needed.
 
 ![Cyclone V4 versus V5 horse meme](docs/design/v5-launch/horse.jpg)
 
-Cyclone brings Android automation, connected phone fleets and your AI agents into one workspace. Ask on your phone, follow work in Glass, and step in when Cyclone needs you.
+## What’s new in 5.2
 
-[**Download Cyclone V5 for Android**](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.0.0-alpha.5) · [Android release notes](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.0.0-alpha.5) · [Architecture](docs/ARCHITECTURE.md)
-
-Current Android release: **V5 Alpha 5** (`5.0.0-alpha.5`, build 504), an official signed developer prerelease. Stable certification is separate.
-
-## Fleet Command
-
-![Glass Devices showing 50 simulated phone screens](docs/design/v5-launch/fleet.jpg)
-
-*Actual Glass Devices UI rendered with 50 simulated devices; compact capture layout, not a validated physical fleet capacity claim.*
-
-See phone screens and health together, focus on a device, review runs, and follow tasks and approvals in a unified workspace. Connected AI agents use scoped gateway/MCP tools; the operator remains in control. The desktop experience is **browser-based Glass**, served by the optional PC gateway and CLI. The retired native Cyclone One desktop window is not part of V5.
-
-## What changed since V4
-
-- **Ask Cyclone:** Instant for quick actions, Flash for multi-step requests, OneMind for deeper work, with voice and an updated blue composer.
-- **Fleet-first Glass:** Cobalt Glass World, device focus, separate cloud phones and a calmer workspace.
-- **Workspace:** Unified tasks and approvals, live screen previews where authorized, and per-service account views.
-- **Learning:** App maps, skills, routines and run history to help Cyclone reuse verified knowledge.
-- **Reliability:** Outcome verification, bounded recovery and task ownership; the phone remains the canonical mutation engine.
-- **Control:** Required confirmations and human handoffs remain in place.
+- **Smaller Android APK:** 46.7 MB, down 32.4% from the official 5.1 RC1 download.
+- **More reliable Ask Cyclone playback:** fixed the decoder stall and prevented playback from restarting after pause. Lite and Glass are still available on Android.
+- **Workbench for Windows:** Home’s Action Queue opens the exact approval or run, Find jumps to related work, and Runs, Pages, and Workspaces keep activity and project material together. This edition works locally.
 
 ## The Improvement Lab
 
@@ -37,14 +24,12 @@ The Lab is designed to research failures, build candidates, run matched experime
 
 ## Install
 
-- **Android:** [Alpha 5 signed APK and checksum](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.0.0-alpha.5). Android 13+; isolated background displays require Android 15+.
-- **PC gateway and Glass:** the optional Windows installer bundles the gateway, CLI and browser dashboard, not a new native Windows app. It is currently unsigned. The PC gateway installer and standalone Glass ZIP remain available on the [Alpha 3 release page](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.0.0-alpha.3).
-
-The Android agent runs independently of the companion. Consequential actions require their applicable approvals.
+- **Android 13 or later:** open the signed APK on your phone. On compatible official Cyclone builds, install over the existing app; do not uninstall first.
+- **Windows x64:** extract the unsigned portable Workbench ZIP to a fresh folder and open `Open Workbench.cmd`. Chrome or Edge is required. This is not a legacy `cyclone update` package. See the [release notes](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.2.0) for details.
 
 ## Verification
 
-[Android Alpha 5 CI and release](https://github.com/premiumcentraal-boop/Cyclone/actions/runs/48538995992) built, signed and verified the APK. Alpha 5 includes the Settings and Task Result redesigns. On-device and live-provider testing for Alpha 5 is separate.
+[Android 5.2 CI](https://github.com/premiumcentraal-boop/Cyclone/actions/runs/49190581153) built and signed the APK and ran 3,105 passing tests. The Workbench package passed its Windows x64 startup diagnostic. Physical phone validation and the exact signed Android upgrade were not completed before this release.
 
 ## Development
 
