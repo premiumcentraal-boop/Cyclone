@@ -23,7 +23,7 @@ class AskScreenR3ContractTest {
 
     @Test fun rainIsTheBackdropEveryGlassSurfaceBlurs() {
         val page = page
-        assertTrue(page.contains("val backdrop = rememberLayerBackdrop()"))
+        assertTrue(page.contains("val backdrop = if (standaloneScene) rememberLayerBackdrop() else null"))
         assertTrue(page.contains("AskRainField(Modifier.matchParentSize().layerBackdrop(backdrop))"))
         assertTrue(page.contains("AskStageShade(Modifier.matchParentSize(), customVideo = video != null)"))
         // R5: inside the app the glass world's backdrop and shine are used; standing alone the page records its own.
@@ -146,7 +146,12 @@ class AskScreenR3ContractTest {
         assertTrue(background.contains("player.isLooping = true"))
         assertTrue(background.contains("runCatching { player.release() }"))
         assertTrue(background.contains("AskBackground.failed(uri)"))
-        assertTrue(background.contains("Lifecycle.Event.ON_PAUSE -> if (player.isPlaying) player.pause()"))
+        // See AskVideoPlaybackTest for the prepare/resume/pause interleavings.
+        assertTrue(background.contains("Lifecycle.Event.ON_PAUSE -> surface.visible(false)"))
+        assertTrue(background.contains("Lifecycle.Event.ON_RESUME -> surface.visible(true)"))
+        assertTrue(background.contains("applyAction(gate.ready())"))
+        assertTrue(background.contains("if (source === current)"))
+        assertTrue(background.contains("surface?.release()"))
         // Picked from the logo panel, with a way back to the rain.
         val sheets = ask("AskSheets.kt")
         assertTrue(sheets.contains("pickVideo.launch(arrayOf(\"video/*\"))"))
@@ -167,7 +172,11 @@ class AskScreenR3ContractTest {
         val decoder = ask("AskScene.kt")
         assertTrue(decoder.contains("R.raw.ask_scene"))
         assertTrue(decoder.contains("if (still && frame != null) break"))
-        assertTrue(decoder.contains("failed = true"))
+        assertTrue(decoder.contains("session.publish(target)"))
+        val worker = ask("AskSceneWorker.kt")
+        assertTrue(worker.contains("failed = true"))
+        assertFalse("UI teardown must never join a codec", worker.contains(".join("))
+        assertTrue(rain.contains("scene.awaitFrameOrFailure()"))
         listOf("http", "OpenRouter", "FileOutputStream").forEach { assertFalse(decoder.contains(it)) }
     }
 

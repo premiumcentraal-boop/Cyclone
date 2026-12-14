@@ -75,16 +75,36 @@ internal object GatewayDesktopPairingManager {
         return pairingSuccess(context, "gateway.pair.complete")
     }
 
-    fun approveQr(challengeId: String, pcNonce: String): Boolean =
-        engine.approveQr(challengeId.trim(), pcNonce.trim())
+    // Native presentation only. Secrets stay in this process, never in Intents, saved state or logs.
+    // The generation identifies a rendered decision, not a credential and not a protocol operation.
+    private class Review(val generation: Long, val challenge: String, val nonce: String)
+    // Random per-process epoch prevents an old Activity intent from matching after process death.
+    private var generation = java.util.UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE
+    private var review: Review? = null
 
-    fun approveQrPayload(payload: String): Boolean {
-        if (payload.length !in 32..1024) return false
-        val uri = runCatching { Uri.parse(payload) }.getOrNull() ?: return false
-        if (uri.scheme != "cyclone" || uri.host != "pair") return false
-        val challenge = uri.getQueryParameter("challenge")?.takeIf { it.length in 8..160 } ?: return false
-        val nonce = uri.getQueryParameter("nonce")?.takeIf { it.length in 16..200 } ?: return false
-        return approveQr(challenge, nonce)
+    @Synchronized fun offerQrPayload(payload: String): Long? {
+        if (payload.length !in 32..1024) return null
+        val uri = runCatching { Uri.parse(payload) }.getOrNull() ?: return null
+        if (!uri.isHierarchical || uri.scheme != "cyclone" || uri.host != "pair") return null
+        val challenge = uri.getQueryParameter("challenge")?.takeIf { it.length in 8..160 } ?: return null
+        val nonce = uri.getQueryParameter("nonce")?.takeIf { it.length in 16..200 } ?: return null
+        engine.reviewQr(challenge, nonce) ?: return null
+        if (review?.challenge != challenge || review?.nonce != nonce) review = Review(++generation, challenge, nonce)
+        return review?.generation
+    }
+
+    @Synchronized fun qrReviewForUser(): Pair<Long, Long>? {
+        val current = review ?: return null
+        val deadline = engine.reviewQr(current.challenge, current.nonce)
+        if (deadline == null) { review = null; return null }
+        return current.generation to deadline
+    }
+
+    @Synchronized fun decideQrForUser(renderedGeneration: Long, allow: Boolean): Boolean {
+        val current = review?.takeIf { it.generation == renderedGeneration } ?: return false
+        review = null
+        return if (allow) engine.approveQr(current.challenge, current.nonce)
+        else engine.declineQr(current.challenge, current.nonce)
     }
 
     fun completeQr(context: Context, args: JSONObject): JSONObject {

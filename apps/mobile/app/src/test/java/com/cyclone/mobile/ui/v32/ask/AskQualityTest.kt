@@ -50,39 +50,48 @@ class AskQualityTest {
         assertEquals("Auto moved to Standard after some slow frames on this phone.",
             QualityPolicy.explain(QualityMode.AUTO, GlassQuality.STANDARD, flagship, 1))
         assertEquals("Auto chose Premium for this phone.", QualityPolicy.explain(QualityMode.AUTO, GlassQuality.FULL, flagship, 0))
-        assertEquals("Lite: the same look with less work.", QualityPolicy.explain(QualityMode.LITE, GlassQuality.LITE, flagship, 0))
+        assertEquals("Lite keeps the controls and turns off animated backgrounds.", QualityPolicy.explain(QualityMode.LITE, GlassQuality.LITE, flagship, 0))
     }
 
     @Test
-    fun jankWindowNeedsEnoughFramesAndEnoughLateOnes() {
-        val w = JankWindow(windowMs = 3_000, minFrames = 90, lateShare = 0.12)
-        var t = 0L
-        // 120 smooth frames at 60 Hz: never slow.
-        repeat(120) { assertFalse(w.record(t, 15.0, 16.7)); t += 16 }
-        // 10% late: still fine.
-        w.reset(); t = 0
-        var tripped = false
-        repeat(150) { i -> tripped = tripped || w.record(t, if (i % 10 == 0) 40.0 else 15.0, 16.7); t += 16 }
-        assertFalse(tripped)
-        // 20% late over a full window: slow.
-        w.reset(); t = 0
-        repeat(150) { i -> tripped = tripped || w.record(t, if (i % 5 == 0) 40.0 else 15.0, 16.7); t += 16 }
-        assertTrue(tripped)
-        // Too few frames to judge (a short burst of jank while starting) never trips.
-        w.reset(); t = 0; tripped = false
-        repeat(40) { tripped = tripped || w.record(t, 60.0, 16.7); t += 16 }
-        assertFalse(tripped)
+    fun slowWindowsDowngradeButFastAndTransientBurstsDoNot() {
+        fun sample(rows: List<Long>): PassiveFrameSample.Result {
+            val monitor = PassiveFrameSample()
+            rows.forEach { monitor.record(it * 1_000_000, 16_666_667, false) }
+            return monitor.result
+        }
+        assertEquals(PassiveFrameSample.Result.KEEP, sample(List(120) { 12L }))
+        assertEquals(PassiveFrameSample.Result.KEEP, sample(List(120) { if (it < 30) 100L else 12L }))
+        assertEquals(PassiveFrameSample.Result.WATCHING, sample(List(59) { 125L }))
+        assertEquals(PassiveFrameSample.Result.STEP_DOWN, sample(List(60) { 125L }))
+        // Two bad blocks must be consecutive; six late frames in thirty is exactly 20%, not over.
+        assertEquals(PassiveFrameSample.Result.KEEP, sample(List(120) { if (it % 30 < 6) 40L else 12L }))
+        assertEquals(PassiveFrameSample.Result.STEP_DOWN, sample(List(60) { if (it % 30 < 7) 40L else 12L }))
+        assertEquals(PassiveFrameSample.Result.KEEP, sample(List(120) { if (it / 30 % 2 == 0) 40L else 12L }))
     }
 
-    @Test
-    fun oldFramesLeaveTheWindow() {
-        val w = JankWindow(windowMs = 1_000, minFrames = 10, lateShare = 0.5)
-        var t = 0L
-        repeat(30) { w.record(t, 50.0, 16.7); t += 16 }       // a slow start…
-        t += 2_000                                               // …then a quiet gap
-        var slow = false
-        repeat(60) { slow = w.record(t, 15.0, 16.7); t += 16 }  // smooth again
-        assertFalse(slow)
+    @Test fun noFirstDrawNoInvalidSamplesAndNoPenaltyForHighRefreshOrARealLongerDeadline() {
+        val sample = PassiveFrameSample()
+        repeat(500) {
+            assertEquals(PassiveFrameSample.Result.WATCHING, sample.record(100_000_000, 16_666_667, true))
+            assertEquals(PassiveFrameSample.Result.WATCHING, sample.record(-1, 16_666_667, false))
+        }
+        repeat(120) { sample.record(15_000_000L, 8_333_333, false) }
+        assertEquals(PassiveFrameSample.Result.KEEP, sample.result)
+        repeat(200) { sample.record(100_000_000L, 16_666_667, false) }
+        assertEquals(PassiveFrameSample.Result.KEEP, sample.result)
+        val thirtyHz = PassiveFrameSample()
+        repeat(120) { thirtyHz.record(32_000_000, 33_333_333, false) }
+        assertEquals(PassiveFrameSample.Result.KEEP, thirtyHz.result)
+    }
+
+    @Test fun missingCapacityIsLiteAndManualOverrideStaysExplicit() {
+        for (unknown in listOf(budget.copy(totalRamGb = Double.NaN), flagship.copy(totalRamGb = 0.0), flagship.copy(cores = 0))) {
+            assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.AUTO, unknown, steps = 0))
+            assertEquals(GlassQuality.FULL, QualityPolicy.resolve(QualityMode.FULL, unknown, steps = 2))
+            assertEquals(GlassQuality.STANDARD, QualityPolicy.resolve(QualityMode.STANDARD, unknown, steps = 2))
+            assertTrue(QualityPolicy.explain(QualityMode.AUTO, GlassQuality.LITE, unknown, 0).contains("did not report"))
+        }
     }
 
     @Test

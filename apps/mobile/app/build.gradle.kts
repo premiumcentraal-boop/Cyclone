@@ -18,8 +18,8 @@ android {
         applicationId = "com.cyclone.mobile"
         minSdk = 33
         targetSdk = 35
-        versionCode = 510
-        versionName = "5.0.0-alpha.11"
+        versionCode = 512
+        versionName = "5.2.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
         }
@@ -70,10 +70,10 @@ dependencies {
     implementation("androidx.fragment:fragment:1.9.0")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // Only the two Extended glyphs the product uses are local (see THIRD_PARTY_NOTICES).
+    implementation("androidx.compose.material:material-icons-core")
     // Kyant0/AndroidLiquidGlass 1.0.0 keeps the original Android LiquidButton renderer while
     // remaining compatible with Cyclone's AGP line. The optical recipe is used directly.
     implementation("io.github.kyant0:backdrop:1.0.0")
@@ -81,6 +81,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     // Unit tests use Android's own org.json, not JSON-java: the phone's behaviour, not a lookalike.

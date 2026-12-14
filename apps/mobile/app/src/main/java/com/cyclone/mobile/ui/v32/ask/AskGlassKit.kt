@@ -63,20 +63,28 @@ fun AskGlassPage(
     // R5: under the app's glass world the page adds only its greeting pool; the rain, backdrop and shine are shared.
     if (LocalAskWorld.current) {
         Box(modifier.fillMaxSize()) {
-            if (greetingShade) AskGreetingPool(Modifier.matchParentSize())
+            if (greetingShade && LocalGlassQuality.current != GlassQuality.LITE) AskGreetingPool(Modifier.matchParentSize())
             content()
         }
         return
     }
+    val quality = resolvedVisualQuality()
+    if (quality == GlassQuality.LITE) {
+        CompositionLocalProvider(LocalAskWorld provides true, LocalGlassQuality provides quality, LocalGlassPalette provides GlassPalette.SMOKE) {
+            Box(modifier.fillMaxSize().background(AskWorld.Canvas), content = content)
+        }
+        return
+    }
     val backdrop = rememberLayerBackdrop()
-    val shine = rememberInfiniteTransition(label = "Glass page shine").animateFloat(
+    val shine = if (quality == GlassQuality.FULL) rememberInfiniteTransition(label = "Glass page shine").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(AskGlass.SHINE_MS, easing = LinearEasing), RepeatMode.Restart),
         label = "Glass page shine phase",
-    )
+    ) else null
     CompositionLocalProvider(
         LocalAskBackdrop provides backdrop,
+        LocalGlassQuality provides quality,
         // This stand-alone branch draws only AskRainField into this registered layer, ahead of any content.
         com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false),
         LocalAskShine provides shine,

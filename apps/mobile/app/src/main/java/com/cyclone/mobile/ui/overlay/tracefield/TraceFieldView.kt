@@ -31,6 +31,7 @@ internal class TraceFieldView(
     private var shader: RuntimeShader? = null
     private var atlas: Bitmap? = null
     private val paint = Paint()
+    private val location = IntArray(2)
     private var captureHidden = false
     private val pendingHidden = mutableListOf<() -> Unit>()
     private var disabled = false
@@ -203,7 +204,7 @@ internal class TraceFieldView(
             runtime.setFloatUniform("sceneLevel", frame.sceneLevel)
             val chrome = chromeBounds
             if (chrome != null && !chrome.isEmpty) {
-                val location = IntArray(2).also { getLocationOnScreen(it) }
+                getLocationOnScreen(location)
                 runtime.setFloatUniform(
                     "excl",
                     chrome.left - location[0], chrome.top - location[1],

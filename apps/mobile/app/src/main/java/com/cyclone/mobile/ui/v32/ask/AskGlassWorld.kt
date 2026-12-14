@@ -20,7 +20,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -42,7 +41,7 @@ val LocalAskWorld = staticCompositionLocalOf { false }
 /** True where surfaces draw as smoked glass over the rain (R3 AI page, R4 Home, R5 every in-app page). */
 @Composable
 @ReadOnlyComposable
-fun inAskGlass(): Boolean = LocalAskBackdrop.current != null
+fun inAskGlass(): Boolean = LocalAskWorld.current || LocalAskBackdrop.current != null
 
 /**
  * R5's colour scheme for Material parts on the rain: neutral graphite and white instead of teal. The accents are the
@@ -72,8 +71,7 @@ val AskGlassScheme = darkColorScheme(
  * between tabs never restarts it.
  *
  * - [aiStage]: the AI page is in front, so the official scene (or the owner's video) plays; elsewhere the drawn dome.
- * - Quality: [VisualQuality] resolves Auto / Full / Lite. Lite blurs the rain once per frame into a shared layer that
- *   content glass samples, and the rain runs at 20 fps. The frame watch can step Auto down while it runs.
+ * - Quality: [VisualQuality] resolves before composition. Lite has no live scene, recorded layer, decoder or shine.
  * - While any list scrolls, the rain holds still ([AskMotion]).
  */
 @Composable
@@ -93,22 +91,18 @@ internal fun AskGlassWorldSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val context = LocalContext.current
-    if (previewQuality == null) {
-        LaunchedEffect(context) {
-            VisualQuality.load(context)
-            AskBackground.load(context)
-        }
-    }
-    val resolved by VisualQuality.resolved.collectAsState()
-    val quality = previewQuality ?: resolved
-    val backdrop = rememberLayerBackdrop()
-    val shine = rememberInfiniteTransition(label = "Glass world shine").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+    val quality = previewQuality ?: resolvedVisualQuality()
+    val rich = quality != GlassQuality.LITE
+    val backdrop = if (rich) rememberLayerBackdrop() else null
+    val shine = if (quality == GlassQuality.FULL) rememberInfiniteTransition(label = "Glass world shine").animateFloat(
+        initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(AskGlass.SHINE_MS, easing = LinearEasing), RepeatMode.Restart),
         label = "Glass world shine phase",
-    )
-    val video by AskBackground.video.collectAsState()
+    ) else null
+    val video = if (rich && aiStage) {
+        if (previewQuality == null) LaunchedEffect(context) { AskBackground.load(context) }
+        AskBackground.video.collectAsState().value
+    } else null
     val scrollHold = remember(previewQuality) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
@@ -117,29 +111,30 @@ internal fun AskGlassWorldSurface(
             }
         }
     }
-    if (previewQuality == null) AskFrameWatch(quality)
+    if (previewQuality == null && aiStage) AskFrameWatch(quality)
     CompositionLocalProvider(
         LocalAskWorld provides true,
         LocalAskBackdrop provides backdrop,
         // The only eligible pixels are the built-in decorative field. Never the page's foreground or the owner's video.
-        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides if(!aiStage||video==null)
+        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides if(backdrop != null && (!aiStage||video==null))
             com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false) else null,
         LocalAskShine provides shine,
         LocalGlassQuality provides quality,
         LocalGlassPalette provides GlassPalette.SMOKE,
         LocalAskCalm provides !aiStage,
     ) {
-        Box(modifier.fillMaxSize().background(if (aiStage) AskWorld.Canvas else AskCalm.Bottom).nestedScroll(scrollHold)) {
+        Box(modifier.fillMaxSize().background(if (aiStage) AskWorld.Canvas else AskCalm.Bottom).then(if (rich) Modifier.nestedScroll(scrollHold) else Modifier)) {
             // R6: the rain (and the scene or the owner's video) is the AI page's alone; every other page rests on the
             // calm blue, which never moves.
             val stageVideo = video?.takeIf { aiStage }
             when {
+                backdrop == null -> if (!aiStage) AskCalmField(Modifier.matchParentSize()) else Unit
                 !aiStage -> AskCalmField(Modifier.matchParentSize().layerBackdrop(backdrop))
                 stageVideo != null -> AskVideoField(stageVideo, Modifier.matchParentSize().layerBackdrop(backdrop))
                 else -> AskRainField(Modifier.matchParentSize().layerBackdrop(backdrop), withScene = true, quality = quality)
             }
             // Paint below the Scaffold, not inside its inset content: the same tint reaches under the bottom bar.
-            if (aiStage) AskStageShade(Modifier.matchParentSize(), customVideo = stageVideo != null)
+            if (aiStage && rich) AskStageShade(Modifier.matchParentSize(), customVideo = stageVideo != null)
             content()
         }
     }
@@ -147,40 +142,6 @@ internal fun AskGlassWorldSurface(
 
 object AskWorld {
     val Canvas = Color(0xFF050608)
-    /** The frame watch waits this long after the world appears before judging (start-up frames are always slow). */
-    const val WATCH_SETTLE_MS = 4_000L
-    /** Gaps longer than this are idle time (nothing asked for a frame), not a slow frame. */
-    const val IDLE_GAP_MS = 250.0
-    /** Judged against 60 Hz whatever the panel runs at, so a 120 Hz phone dropping to 60 never counts as slow. */
-    const val BUDGET_MS = 1000.0 / 60.0
-}
-
-/**
- * Auto's frame watch: while Auto is on Full, it times frames over a rolling window and steps down to Lite when too
- * many run late ([JankWindow]), one preset at a time. It stops at Lite; the owner can pick Premium again in Settings.
- */
-@Composable
-private fun AskFrameWatch(quality: GlassQuality) {
-    val context = LocalContext.current
-    val mode by VisualQuality.mode.collectAsState()
-    if (mode != QualityMode.AUTO || quality == GlassQuality.LITE || AskRain.animationsOff(context)) return
-    LaunchedEffect(quality) {
-        kotlinx.coroutines.delay(AskWorld.WATCH_SETTLE_MS)
-        val window = JankWindow()
-        var previous = -1L
-        while (true) {
-            val slow = withFrameNanos { now ->
-                val frameMs = if (previous < 0L) 0.0 else (now - previous) / 1_000_000.0
-                previous = now
-                frameMs in 0.1..AskWorld.IDLE_GAP_MS &&
-                    window.record(SystemClock.uptimeMillis(), frameMs, AskWorld.BUDGET_MS)
-            }
-            if (slow) {
-                VisualQuality.stepDown(context)
-                break
-            }
-        }
-    }
 }
 
 /**

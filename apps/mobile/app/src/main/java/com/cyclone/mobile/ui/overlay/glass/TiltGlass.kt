@@ -216,6 +216,16 @@ fun Modifier.tiltGlass(
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     // Continuous (squircle) corners, like the in-app Ask bar: the curve eases into the straight edges.
     val outline = continuousOutline(0f, w, h, r)
+    if (com.cyclone.mobile.ui.overlay.OverlayLite.active) {
+        // Keep the material legible, but don't build halftone arrays or sample 260 separate rim segments.
+        val shade = Brush.verticalGradient(listOf(palette.body.first.copy(alpha = palette.bodyAlpha * seeThrough),
+            palette.body.third.copy(alpha = palette.bodyAlpha * seeThrough)))
+        val line = Stroke(0.8.dp.toPx())
+        return@drawWithCache onDrawBehind {
+            drawPath(outline, shade)
+            drawPath(outline, palette.hairline.copy(alpha = 0.21f), style = line)
+        }
+    }
     // The dots stop just inside the lit rim (its line and glow), so none show between the shine and the edge.
     val dotInset = 1.5.dp.toPx()
     val dotOutline = continuousOutline(dotInset, w, h, max(0f, r - dotInset))

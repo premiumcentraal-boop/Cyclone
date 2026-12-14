@@ -7,8 +7,8 @@ package com.cyclone.mobile.ui.v32.ask
  * - [STANDARD] keeps the same look and drops the work that runs all the time: the light rests (no gravity sensor and
  *   no glass clock), the overlay's picture of the app below refreshes half as often, the Trace Field stays at the edge
  *   and the rain runs at 20 frames a second. Blur, lens, motion and sizes stay.
- * - [LITE] keeps the words, layout, colours, rims and shine with the least work: one shared blur, the lens only on
- *   navigation glass, no cross-window blur, still spinners and sizes that snap (see OverlayLite).
+ * - [LITE] keeps the words, layout, colours, rims and shine with the least work: no live AI or working background, no decorative Trace Field or decoder, no lens on
+ *   the AI page, no cross-window blur, still spinners and sizes that snap (see OverlayLite).
  */
 enum class GlassQuality(val label: String) { FULL("Premium"), STANDARD("Standard"), LITE("Lite");
     /** One preset down (Premium → Standard → Lite). */
@@ -35,9 +35,10 @@ object QualityPolicy {
      * - PREMIUM (FULL) on phones Android itself rates as recent high-end (media performance class 33 or later, e.g.
      *   Pixel 8) or with 7.5 GB or more and 8 cores;
      * - STANDARD in between.
-     * [JankWindow] can still step it down one preset at a time while it runs.
+     * [PassiveFrameSample] can still step it down one preset at a time while it runs.
      */
     fun autoTier(device: DeviceClass): GlassQuality = when {
+        !device.totalRamGb.isFinite() || device.totalRamGb <= 0.0 || device.cores < 1 -> GlassQuality.LITE
         device.lowRam -> GlassQuality.LITE
         device.totalRamGb < 4.5 -> GlassQuality.LITE
         device.cores < 6 -> GlassQuality.LITE
@@ -64,38 +65,51 @@ object QualityPolicy {
         mode != QualityMode.AUTO -> when (resolved) {
             GlassQuality.FULL -> "Premium: full glass, tilt light and live effects."
             GlassQuality.STANDARD -> "Standard: the same look, without the effects that run all the time."
-            GlassQuality.LITE -> "Lite: the same look with less work."
+            GlassQuality.LITE -> "Lite keeps the controls and turns off animated backgrounds."
         }
         steps > 0 -> "Auto moved to ${resolved.label} after some slow frames on this phone."
         resolved == GlassQuality.FULL -> "Auto chose Premium for this phone."
+        !device.totalRamGb.isFinite() || device.totalRamGb <= 0.0 || device.cores < 1 ->
+            "Auto chose Lite because this phone did not report its full capacity."
         else -> "Auto chose ${resolved.label} for this phone (${"%.1f".format(device.totalRamGb)} GB, ${device.cores} cores)."
     }
 }
 
-/**
- * Frame times over a rolling window. Auto steps down to LITE when more than [lateShare] of at least [minFrames]
- * frames in the last [windowMs] ran over 1.5 × the display's frame budget. Pure and tested.
- */
-class JankWindow(
-    private val windowMs: Long = 3_000,
-    private val minFrames: Int = 90,
-    private val lateShare: Double = 0.12,
-) {
-    private val times = ArrayDeque<Long>()
-    private val late = ArrayDeque<Boolean>()
-    private var lateCount = 0
+/** Passive readings from already-rendered frames; a long idle gap is not a slow frame.
+ * Two consecutive thirty-frame blocks must both miss the (generous) budget on > 20% of frames.
+ * A short burst won't stick the device in Lite. A very slow phone can still fill a block.
+ * No frame identities, histories, model information, or device IDs are retained. */
+internal class PassiveFrameSample {
+    enum class Result { WATCHING, KEEP, STEP_DOWN }
+    var result = Result.WATCHING
+        private set
+    private var seen = 0
+    private var late = 0
+    private var previousSlow = false
 
-    /** Records one frame ([nowMs], its duration and the display budget); true when the window is too slow. */
-    fun record(nowMs: Long, frameMs: Double, budgetMs: Double): Boolean {
-        val isLate = frameMs > budgetMs * 1.5
-        times.addLast(nowMs); late.addLast(isLate); if (isLate) lateCount++
-        while (times.isNotEmpty() && nowMs - times.first() > windowMs) {
-            times.removeFirst(); if (late.removeFirst()) lateCount--
+    fun record(durationNs: Long, deadlineNs: Long, firstDraw: Boolean): Result {
+        if (result != Result.WATCHING || firstDraw || durationNs <= 0) return result
+        val budget = maxOf(16_666_667L, deadlineNs.coerceIn(0, 100_000_000))
+        if (durationNs > budget + budget / 2) late++
+        if (++seen % BLOCK == 0) {
+            val slow = late * 5 > BLOCK
+            result = when {
+                previousSlow && slow -> Result.STEP_DOWN
+                seen >= MAX_FRAMES -> Result.KEEP
+                else -> Result.WATCHING
+            }
+            previousSlow = slow
+            late = 0
         }
-        return times.size >= minFrames && lateCount.toDouble() / times.size > lateShare
+        return result
     }
 
-    fun reset() { times.clear(); late.clear(); lateCount = 0 }
+    companion object {
+        const val BLOCK = 30
+        const val MAX_FRAMES = 120
+        const val SETTLE_MS = 4_000L
+        const val WATCH_MS = 20_000L
+    }
 }
 
 /**

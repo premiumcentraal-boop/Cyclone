@@ -21,40 +21,21 @@ import com.cyclone.mobile.R
  * the page keeps the drawn dome.
  */
 internal class AskScene(private val context: Context) {
-    @Volatile var frame: Bitmap? = null
-        private set
-    @Volatile var failed = false
-        private set
-    @Volatile private var running = false
-    private var thread: Thread? = null
+    private val worker = AskSceneWorker<Bitmap>(::decode)
+    val frame: Bitmap? get() = worker.frame
+    val failed: Boolean get() = worker.failed
 
-    fun start(still: Boolean) {
-        if (running || failed) return
-        running = true
-        thread = Thread({
-            try {
-                decode(still)
-            } catch (_: InterruptedException) {
-                // Stopped while waiting for the next frame.
-            } catch (_: Throwable) {
-                failed = true
-            }
-        }, "cyclone-ask-scene").apply {
-            isDaemon = true
-            start()
-        }
-    }
+    fun start(still: Boolean) = worker.start(still)
+    fun stop() = worker.stop()
+    suspend fun awaitFrameOrFailure() = worker.awaitFrameOrFailure()
 
-    fun stop() {
-        running = false
-        thread?.interrupt()
-        runCatching { thread?.join(500) }
-        thread = null
-    }
-
-    private fun decode(still: Boolean) {
+    private fun decode(session: AskSceneWorker.Session<Bitmap>) {
+        val still = session.still
         val file = context.resources.openRawResourceFd(R.raw.ask_scene)
-        val extractor = MediaExtractor()
+        val extractor = try { MediaExtractor() } catch (failure: Throwable) {
+            file.close()
+            throw failure
+        }
         var codec: MediaCodec? = null
         try {
             extractor.setDataSource(file.fileDescriptor, file.startOffset, file.length)
@@ -74,7 +55,7 @@ internal class AskScene(private val context: Context) {
             var pixels = IntArray(0)
             var base = System.nanoTime()
             var inputDone = false
-            while (running) {
+            while (session.active) {
                 if (!inputDone) {
                     val input = decoder.dequeueInputBuffer(10_000)
                     if (input >= 0) {
@@ -88,25 +69,30 @@ internal class AskScene(private val context: Context) {
                         }
                     }
                 }
+                if (!session.active) break
                 val output = decoder.dequeueOutputBuffer(info, 10_000)
                 if (output < 0) continue
                 val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                if (info.size > 0) {
-                    decoder.getOutputImage(output)?.use { image ->
-                        val wait = base + info.presentationTimeUs * 1_000 - System.nanoTime()
-                        if (wait > 0 && !still) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
-                        val w = image.cropRect.width()
-                        val h = image.cropRect.height()
-                        if (pixels.size != w * h) pixels = IntArray(w * h)
-                        toArgb(image, pixels)
-                        val target = bitmaps[next]?.takeIf { it.width == w && it.height == h }
-                            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmaps[next] = it }
-                        target.setPixels(pixels, 0, w, 0, 0, w, h)
-                        frame = target
-                        next = (next + 1) % bitmaps.size
+                try {
+                    if (info.size > 0) {
+                        decoder.getOutputImage(output)?.use { image ->
+                            val wait = base + info.presentationTimeUs * 1_000 - System.nanoTime()
+                            if (wait > 0 && !still) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+                            if (!session.active) return@use
+                            val w = image.cropRect.width()
+                            val h = image.cropRect.height()
+                            if (pixels.size != w * h) pixels = IntArray(w * h)
+                            toArgb(image, pixels)
+                            val target = bitmaps[next]?.takeIf { it.width == w && it.height == h }
+                                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmaps[next] = it }
+                            target.setPixels(pixels, 0, w, 0, 0, w, h)
+                            session.publish(target)
+                            next = (next + 1) % bitmaps.size
+                        }
                     }
+                } finally {
+                    decoder.releaseOutputBuffer(output, false)
                 }
-                decoder.releaseOutputBuffer(output, false)
                 if (still && frame != null) break
                 if (end) {
                     // Loop: back to the first frame, on a fresh clock.

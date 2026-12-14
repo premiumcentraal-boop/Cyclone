@@ -53,21 +53,21 @@ internal fun DriverButtonFace(face: VoiceFace, level: Float, size: Dp) {
 /** The glow and the working ring around the button's glass. */
 @Composable
 private fun DriveHalo(face: VoiceFace, modifier: Modifier) {
-    val still = rememberReducedMotion()
-    val t = rememberInfiniteTransition(label = "Drive halo")
-    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "Ring")
-    val breath by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1_600), RepeatMode.Reverse), label = "Warm")
+    val still = OverlayLite.active || rememberReducedMotion()
+    val t = if (!still) rememberInfiniteTransition(label = "Drive halo") else null
+    val spin = t?.animateFloat(0f, 360f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "Ring")
+    val breath = t?.animateFloat(0f, 1f, infiniteRepeatable(tween(1_600), RepeatMode.Reverse), label = "Warm")
     val tint = if (face.warm) GlassWarm else GlassTeal
     Canvas(modifier) {
         val glass = (size.minDimension - DRIVER_GLOW.toPx() * 2) / 2f
         if (face.warm) {
-            val glow = glass + DRIVER_GLOW.toPx() * (0.75f + 0.25f * if (still) 1f else breath)
+            val glow = glass + DRIVER_GLOW.toPx() * (0.75f + 0.25f * (breath?.value ?: 1f))
             drawCircle(Brush.radialGradient(0f to tint.copy(alpha = 0f), (glass / glow) to tint.copy(alpha = 0.55f), 1f to tint.copy(alpha = 0f),
                 center = center, radius = glow), radius = glow)
         }
         if (face.motion == OrbMotion.WORK) {
             val ring = glass + 4.dp.toPx()
-            val start = if (still) -90f else spin - 90f
+            val start = (spin?.value ?: 0f) - 90f
             drawArc(tint.copy(alpha = 0.18f), 0f, 360f, false, Offset(center.x - ring, center.y - ring), Size(ring * 2, ring * 2),
                 style = Stroke(3.dp.toPx()))
             drawArc(tint.copy(alpha = 0.95f), start, if (still) 360f else 96f, false, Offset(center.x - ring, center.y - ring), Size(ring * 2, ring * 2),
@@ -85,15 +85,17 @@ internal fun DriveOrb(
     motion: OrbMotion, level: Float, warm: Boolean, modifier: Modifier,
     palette: com.cyclone.mobile.ui.overlay.glass.GlassPalette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.TEAL,
 ) {
-    val still = rememberReducedMotion()
-    val t = rememberInfiniteTransition(label = "Drive orb")
-    val slow by t.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl slow")
-    val fast by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1_300, easing = LinearEasing)), label = "Swirl fast")
-    val breath by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2_800), RepeatMode.Reverse), label = "Breath")
-    val voice by animateFloatAsState(if (motion == OrbMotion.LISTEN || motion == OrbMotion.SPEAK) level else 0f, tween(90), label = "Level")
+    val still = OverlayLite.active || rememberReducedMotion()
+    val t = if (!still) rememberInfiniteTransition(label = "Drive orb") else null
+    val slow = t?.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl slow")
+    val fast = t?.animateFloat(0f, 360f, infiniteRepeatable(tween(1_300, easing = LinearEasing)), label = "Swirl fast")
+    val breath = t?.animateFloat(0f, 1f, infiniteRepeatable(tween(2_800), RepeatMode.Reverse), label = "Breath")
+    val levelNow = if (motion == OrbMotion.LISTEN || motion == OrbMotion.SPEAK) level else 0f
+    val levelAnimation = if (!still) animateFloatAsState(levelNow, tween(90), label = "Level") else null
     Canvas(modifier) {
-        val b = if (still) 0.5f else breath
-        val swirl = if (still) 0f else if (motion == OrbMotion.SWIRL) fast else slow
+        val voice = levelAnimation?.value ?: levelNow
+        val b = breath?.value ?: 0.5f
+        val swirl = (if (motion == OrbMotion.SWIRL) fast else slow)?.value ?: 0f
         val swell = when (motion) {
             OrbMotion.LISTEN -> 1f + 0.13f * voice + 0.02f * b
             OrbMotion.SPEAK -> 1f + 0.09f * voice

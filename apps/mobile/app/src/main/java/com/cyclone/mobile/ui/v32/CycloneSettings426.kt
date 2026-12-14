@@ -189,7 +189,13 @@ internal fun CycloneSettingsPage426(
                     Settings426Row("About", "About", CycloneIcons.Info, CycloneRelease.label),
                 ),
             ),
-            onOpen = { id -> if (id == SET_UP_CYCLONE) onSetup(null) else onSection(id) },
+            onOpen = { id ->
+                when (id) {
+                    SET_UP_CYCLONE -> onSetup(null)
+                    "PC Gateway" -> open426(context, Intent(context, GatewaySettingsActivity::class.java))
+                    else -> onSection(id)
+                }
+            },
             onInfo = onSetup,
         )
         return
@@ -431,19 +437,9 @@ internal fun CycloneSettingsPage426(
                 }
             }
             "PC Gateway" -> item {
-                Settings426Surface(focus = true) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Settings426InfoRow(
-                            CycloneIcons.Smartphone,
-                            "Use Cyclone from your PC",
-                            "Optional. Cyclone works on your phone without it.",
-                        )
-                        CycloneLiquidTextAction(
-                            label = "Open PC Gateway",
-                            onClick = { open426(context, Intent(context, GatewaySettingsActivity::class.java)) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                LaunchedEffect(Unit) {
+                    onSection("")
+                    open426(context, Intent(context, GatewaySettingsActivity::class.java))
                 }
             }
             "Connectors" -> item { Connectors426Card(context) }
