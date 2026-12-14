@@ -42,6 +42,7 @@ import com.cyclone.mobile.ui.v32.CycloneMobileV32App
 
 class MainActivity : ComponentActivity() {
     private var rescueRedirect = false
+    private var initializedForLauncherResume = false
     private var assistantVoicePending = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,8 +53,6 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
-        // Compile the Teal Matrix shaders off the main thread before the first frame needs them.
-        com.cyclone.mobile.ui.v32.TealMatrixShaders.warmAsync()
         val needsRescue = com.cyclone.mobile.runtime.workspaces.ProfileSetupRuntime.currentUserId() > 0 &&
             !createDeviceProtectedStorageContext().getSharedPreferences("cyclone_profile_origin", MODE_PRIVATE).contains("source")
         if (needsRescue && !intent.getBooleanExtra("skip_profile_rescue", false)) {
@@ -62,8 +61,16 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
+        // Warm only after startup routing and quality selection. Lite does not draw this field.
+        if (com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.value !=
+            com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
+        ) {
+            com.cyclone.mobile.ui.v32.TealMatrixShaders.warmAsync()
+        }
         initializeCyclone()
-        com.cyclone.mobile.mind.local.NeedleRuntime.prepare(applicationContext)
+        initializedForLauncherResume = intent.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null &&
+            InstalledAppInventory.snapshot.isNotEmpty()
         migrateModelDefault()
         migrateCanonicalLearning()
         TaskResultNotifierV292.ensureChannel(this)
@@ -82,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        initializedForLauncherResume = false
         setIntent(intent)
         handlePairingIntent(intent)
         handleOverlayVoiceIntent(intent)
@@ -91,12 +99,21 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (rescueRedirect) return
-        initializeCyclone()
-        com.cyclone.mobile.mind.local.NeedleRuntime.prepare(applicationContext)
-        CycloneV31Runtime.servicesOrNull()?.refreshHealth()
+        if (initializedForLauncherResume) {
+            // onCreate has just installed every runtime and scanned the launcher. Still perform a
+            // fresh post-migration readiness check; never cache a policy or permission decision.
+            initializedForLauncherResume = false
+            CycloneV31Runtime.servicesOrNull()?.let { CycloneV31ProductIntegration.finalizeStartupWhenReady(it) }
+        } else {
+            // Every real return (including permission changes) gets a full refresh. Finalization
+            // already calls refreshHealth(), so there is no second supervisor pass here.
+            initializeCyclone()
+        }
     }
+
     override fun onStop() {
         super.onStop()
+        initializedForLauncherResume = false
         if (!rescueRedirect) runCatching { com.cyclone.mobile.runtime.safe.SafeSchedule.background(this) }
     }
 
@@ -121,6 +138,7 @@ class MainActivity : ComponentActivity() {
         val v31 = CycloneV31Runtime.initialize(this)
         CycloneV31ProductIntegration.install(this, v31)
         CycloneV31ProductIntegration.finalizeStartupWhenReady(v31)
+        com.cyclone.mobile.mind.local.NeedleRuntime.prepare(applicationContext)
     }
 
     private fun handlePairingIntent(value: Intent?) {

@@ -14,6 +14,23 @@ class CycloneLiteRenderContractTest {
         assertTrue("expected '$first' before '$second'", s.indexOf(first) in 0 until s.indexOf(second))
     }
 
+    @Test fun launcherDoesNotRepeatInventoryOrPrewarmLiteShaders() {
+        val main = src("MainActivity.kt")
+        val create = main.substringAfter("override fun onCreate").substringBefore("override fun onNewIntent")
+        before(create, "VisualQuality.load(this)", "GlassQuality.LITE")
+        before(create, "GlassQuality.LITE", "TealMatrixShaders.warmAsync()")
+        before(create, "initializeCyclone()", "initializedForLauncherResume =")
+        assertTrue(create.contains("InstalledAppInventory.snapshot.isNotEmpty()"))
+        val resume = main.substringAfter("override fun onResume").substringBefore("override fun onStop")
+        val first = resume.substringAfter("if (initializedForLauncherResume)").substringBefore("} else")
+        assertFalse(first.contains("initializeCyclone()"))
+        assertTrue(first.contains("initializedForLauncherResume = false"))
+        assertTrue(first.contains("finalizeStartupWhenReady"))
+        assertTrue(resume.substringAfter("} else").contains("initializeCyclone()"))
+        assertTrue(main.substringAfter("override fun onNewIntent").substringBefore("setIntent(intent)")
+            .contains("initializedForLauncherResume = false"))
+    }
+
     @Test fun resolveBeforeUiEvenIfServiceOrSettingsIsFirst() {
         for (entry in listOf("MainActivity.kt", "ui/overlay/CycloneAiSettingsActivity.kt")) {
             val s = src(entry).substringAfter("override fun onCreate")

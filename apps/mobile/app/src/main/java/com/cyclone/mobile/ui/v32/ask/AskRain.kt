@@ -28,7 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.cyclone.mobile.ui.overlay.tracefield.TraceFieldShader
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -51,8 +52,8 @@ fun AskRainField(modifier: Modifier = Modifier, withScene: Boolean = true, quali
     // The official scene (alpha.70): decoded only while the page is on screen and the app in front.
     // Home (R4) draws the rain alone: [withScene] false keeps the dome and never starts the decoder.
     val scene = remember(withScene) { if (withScene) AskScene(context.applicationContext) else null }
-    val lifecycle = remember(context) { (context as? LifecycleOwner)?.lifecycle }
-    if (scene != null) DisposableEffect(scene, lifecycle) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    if (scene != null) DisposableEffect(scene, lifecycle, still) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> scene.start(still)
@@ -60,37 +61,38 @@ fun AskRainField(modifier: Modifier = Modifier, withScene: Boolean = true, quali
                 else -> Unit
             }
         }
-        lifecycle?.addObserver(observer)
-        if (lifecycle == null || lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) scene.start(still)
+        lifecycle.addObserver(observer)
         onDispose {
-            lifecycle?.removeObserver(observer)
+            lifecycle.removeObserver(observer)
             scene.stop()
         }
     }
     if (rain != null && still && scene != null) {
         // Still mode: one redraw once the scene's single frame is ready.
         LaunchedEffect(scene) {
-            while (scene.frame == null && !scene.failed) kotlinx.coroutines.delay(50)
+            scene.awaitFrameOrFailure()
             clock.floatValue = AskRain.START_S + 0.001f
         }
     }
     if (rain != null && !still) {
         // Standard draws 20 frames a second instead of 30. Scrolling holds the rain still and reuses the cached blur.
         val frameNs = if (quality == GlassQuality.STANDARD) AskRain.STANDARD_FRAME_NS else AskRain.FRAME_NS
-        LaunchedEffect(rain, frameNs) {
-            var previous = -1L
+        LaunchedEffect(rain, frameNs, lifecycle) {
             var elapsed = 0L
-            var last = 0L
-            while (true) {
-                withFrameNanos { now ->
-                    if (previous < 0L) previous = now
-                    val step = now - previous
-                    previous = now
-                    if (AskMotion.holding(android.os.SystemClock.uptimeMillis())) return@withFrameNanos
-                    elapsed += step
-                    if (now - last >= frameNs) {
-                        last = now
-                        clock.floatValue = AskRain.START_S + (elapsed / 1_000_000_000f) % AskRain.LOOP_S
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var previous = -1L
+                var last = 0L
+                while (true) {
+                    withFrameNanos { now ->
+                        if (previous < 0L) previous = now
+                        val step = now - previous
+                        previous = now
+                        if (AskMotion.holding(android.os.SystemClock.uptimeMillis())) return@withFrameNanos
+                        elapsed += step
+                        if (now - last >= frameNs) {
+                            last = now
+                            clock.floatValue = AskRain.START_S + (elapsed / 1_000_000_000f) % AskRain.LOOP_S
+                        }
                     }
                 }
             }
