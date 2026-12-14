@@ -29,7 +29,7 @@ The Lab is designed to research failures, build candidates, run matched experime
 
 ## Verification
 
-[Android 5.2 CI](https://github.com/premiumcentraal-boop/Cyclone/actions/runs/49190581153) built and signed the APK and ran 3,105 passing tests. The Workbench package passed its Windows x64 startup diagnostic. Physical phone validation and the exact signed Android upgrade were not completed before this release.
+[Android 5.2 CI](https://github.com/premiumcentraal-boop/Cyclone/actions/runs/49190581153) built and signed the APK and ran 3,105 passing tests. The Workbench package passed its Windows x64 startup diagnostic. After release, the exact signed APK upgraded official 5.1 RC1 on an Android 15 emulator without uninstalling and retained setup. Physical phone validation remains separate.
 
 ## Development
 
