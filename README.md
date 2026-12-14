@@ -2,7 +2,7 @@
 
 **Stronger, better, faster.**
 
-[**Download Android APK**](https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.2.0/Cyclone-5.2.0.apk) · [**Download Windows Workbench**](https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.2.0/Cyclone-Workbench-5.2.0-Windows-x64.zip) · [**Release notes**](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.2.0) · [Architecture](docs/ARCHITECTURE.md)
+[**Download Android APK**](https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.2.0/Cyclone-5.2.0.apk) · [**Download Windows Workbench**](https://github.com/premiumcentraal-boop/Cyclone/releases/download/v5.2.0/Cyclone-Workbench-5.2.0-CMD1-Windows-x64.zip) · [**Release notes**](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.2.0) · [Architecture](docs/ARCHITECTURE.md)
 
 Cyclone brings Android automation, connected phones, and AI-assisted work into one workspace. Ask on your phone, follow work in Workbench, and step in when needed.
 
@@ -25,11 +25,11 @@ The Lab is designed to research failures, build candidates, run matched experime
 ## Install
 
 - **Android 13 or later:** open the signed APK on your phone. On compatible official Cyclone builds, install over the existing app; do not uninstall first.
-- **Windows x64:** extract the unsigned portable Workbench ZIP to a fresh folder and open `Open Workbench.cmd`. Chrome or Edge is required. This is not a legacy `cyclone update` package. See the [release notes](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.2.0) for details.
+- **Windows x64:** extract the unsigned portable Workbench ZIP to a fresh folder, open `Workbench Shell.cmd`, then type `cyclone` to start or `cyclone stop` to stop. Chrome or Edge is required. The portable update channel is not enabled yet. See the [release notes](https://github.com/premiumcentraal-boop/Cyclone/releases/tag/v5.2.0) for details.
 
 ## Verification
 
-[Android 5.2 CI](https://github.com/premiumcentraal-boop/Cyclone/actions/runs/49190581153) built and signed the APK and ran 3,105 passing tests. The Workbench package passed its Windows x64 startup diagnostic. After release, the exact signed APK upgraded official 5.1 RC1 on an Android 15 emulator without uninstalling and retained setup. Physical phone validation remains separate.
+[Android 5.2 CI](https://github.com/premiumcentraal-boop/Cyclone/actions/runs/49190581153) built and signed the APK and ran 3,105 passing tests. The Workbench package passed Windows x64 startup, repeat launch, and stop checks. After release, the exact signed APK upgraded official 5.1 RC1 on an Android 15 emulator without uninstalling and retained setup. Physical phone validation remains separate.
 
 ## Development
 
