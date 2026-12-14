@@ -67,10 +67,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 
-private val Teal = Color(0xFF83DBD7)
-private val Ink = Color(0xFFE0F5F3)
-private val Muted = Color(0xFFA6CCCA)
-private val Dim = Color(0xFF6F9896)
+/** Cyclone blue's accent (the overlay's former teal) and its inks: cool whites, never green. */
+private val Accent = Color(0xFF9DB2FF)
+private val Ink = Color(0xFFEEF2FF)
+private val Muted = Color(0xFFAEBBE8)
+private val Dim = Color(0xFF7483BF)
+/** The lit rim's bright and answering points. */
+private val RimBright = Color(0xF2F3F6FF)
+private val RimAnswer = Color(0x99C3CEFF)
 
 /**
  * True inside a Tilt Glass surface (the tools drawer, its model page). Shared controls that also live on Teal Matrix
@@ -80,11 +84,11 @@ val LocalTiltGlass = compositionLocalOf { false }
 
 /** The glass palette for Material text and icons inside a tilt-glass surface, plus [LocalTiltGlass]. */
 @Composable
-fun TiltGlassTheme(palette: GlassPalette = GlassPalette.TEAL, content: @Composable () -> Unit) {
+fun TiltGlassTheme(palette: GlassPalette = GlassPalette.ASK_COBALT, content: @Composable () -> Unit) {
     val cobalt = palette == GlassPalette.ASK_COBALT
     val colors = MaterialTheme.colorScheme.copy(
-        primary = if (cobalt) palette.glow else Teal,
-        onPrimary = if (cobalt) palette.body.third else Color(0xFF052528),
+        primary = if (cobalt) palette.glow else Accent,
+        onPrimary = if (cobalt) palette.body.third else Color(0xFF0C1458),
         onSurface = if (cobalt) palette.rim else Ink,
         onSurfaceVariant = if (cobalt) palette.sheen else Muted,
         outline = if (cobalt) palette.hairline.copy(alpha = .50f) else Dim,
@@ -102,7 +106,7 @@ fun TiltGlassTheme(palette: GlassPalette = GlassPalette.TEAL, content: @Composab
 
 /**
  * A pressable capsule on the glass: a soft fill, the lit rim and the press glow (principles 6 and 7). [fill] is the
- * dark-soft default; pass the teal for a primary or selected capsule.
+ * dark-soft default; pass the accent blue for a primary or selected capsule.
  */
 @Composable
 fun Modifier.glassCapsule(
@@ -128,8 +132,8 @@ fun Modifier.litRim(width: Dp = 1.1.dp, cornerRadius: Dp? = null): Modifier = dr
     val inset = width.toPx() / 2f
     val radius = size.minDimension / 2f - inset
     val circleBrush = Brush.sweepGradient(
-        0f to Color(0xF2F2FFFD), 0.16f to Color.Transparent, 0.34f to Color.Transparent,
-        0.5f to Color(0x99BEF5F0), 0.66f to Color.Transparent, 0.84f to Color.Transparent, 1f to Color(0xF2F2FFFD),
+        0f to RimBright, 0.16f to Color.Transparent, 0.34f to Color.Transparent,
+        0.5f to RimAnswer, 0.66f to Color.Transparent, 0.84f to Color.Transparent, 1f to RimBright,
     )
     onDrawWithContent {
         drawContent()
@@ -139,7 +143,7 @@ fun Modifier.litRim(width: Dp = 1.1.dp, cornerRadius: Dp? = null): Modifier = dr
         } else {
             // A capsule cannot be rotated, so the gradient's bright points move to the light instead.
             val a = (((degrees / 360f) % 1f) + 1f) % 1f
-            val stops = listOf(a to Color(0xF2F2FFFD), (a + 0.5f) % 1f to Color(0x99BEF5F0))
+            val stops = listOf(a to RimBright, (a + 0.5f) % 1f to RimAnswer)
             val colors = buildList {
                 stops.forEach { (at, color) ->
                     add((at - 0.16f + 1f) % 1f to Color.Transparent); add(at to color); add((at + 0.16f) % 1f to Color.Transparent)
@@ -153,7 +157,7 @@ fun Modifier.litRim(width: Dp = 1.1.dp, cornerRadius: Dp? = null): Modifier = dr
 }
 
 /**
- * Every press lights the control up: the rim flashes fully bright and a soft teal glow blooms and fades (about
+ * Every press lights the control up: the rim flashes fully bright and a soft blue glow blooms and fades (about
  * 0.7 s). [cornerRadius] null means a circle.
  */
 @Composable
@@ -176,14 +180,14 @@ fun Modifier.pressGlow(interaction: MutableInteractionSource, cornerRadius: Dp? 
         if (cornerRadius == null) {
             val r = size.minDimension / 2f
             drawCircle(Brush.radialGradient(
-                listOf(Teal.copy(alpha = 0.55f * f), Teal.copy(alpha = 0f)), center = center, radius = r + glow,
+                listOf(Accent.copy(alpha = 0.55f * f), Accent.copy(alpha = 0f)), center = center, radius = r + glow,
             ), radius = r + glow)
-            drawCircle(Color(0xFFF2FFFD).copy(alpha = 0.95f * f), radius = r - 0.6.dp.toPx(), style = Stroke(1.3.dp.toPx()))
+            drawCircle(Color(0xFFF4F6FF).copy(alpha = 0.95f * f), radius = r - 0.6.dp.toPx(), style = Stroke(1.3.dp.toPx()))
         } else {
             val cr = CornerRadius(cornerRadius.toPx())
-            drawRoundRect(Teal.copy(alpha = 0.28f * f), Offset(-glow / 2, -glow / 2),
+            drawRoundRect(Accent.copy(alpha = 0.28f * f), Offset(-glow / 2, -glow / 2),
                 Size(size.width + glow, size.height + glow), CornerRadius(cr.x + glow / 2))
-            drawRoundRect(Color(0xFFF2FFFD).copy(alpha = 0.95f * f), cornerRadius = cr, style = Stroke(1.3.dp.toPx()))
+            drawRoundRect(Color(0xFFF4F6FF).copy(alpha = 0.95f * f), cornerRadius = cr, style = Stroke(1.3.dp.toPx()))
         }
     }
 }
@@ -230,7 +234,7 @@ fun GlassRoundButton(
 fun Modifier.veilPill(): Modifier = background(Color(0x47000000), RoundedCornerShape(percent = 50))
 
 /**
- * The voice button (plan 27): a normal round glass button until the owner talks, then a living teal orb. The orb is a
+ * The voice button (plan 27): a normal round glass button until the owner talks, then a living blue orb. The orb is a
  * lit sphere (its highlight faces the shared light), a slow swirl inside it (7 s), and a soft breath of light (2.4 s)
  * that rises into the bar above it and fades out before the bar's edge; below the orb it stays tight.
  *
@@ -246,7 +250,7 @@ fun VoiceOrbButton(
     onStart: () -> Unit,
     onStop: () -> Unit,
     pushToTalk: Boolean = true,
-    palette: GlassPalette = GlassPalette.TEAL,
+    palette: GlassPalette = GlassPalette.ASK_COBALT,
     dockWell: (@Composable ()->Unit)? = null,
     wellStatus:String?=null,
     content: @Composable BoxScope.(tint: Color) -> Unit,
@@ -308,7 +312,7 @@ fun VoiceOrbButton(
         dockWell?.invoke()
         val cobalt = palette == GlassPalette.ASK_COBALT
         val ink = if (cobalt) palette.rim else Ink
-        content(if(dockWell!=null)Color.White.copy(alpha=if(enabled || listening)1f else .45f) else if (listening) { if (cobalt) palette.body.third else Color(0xFF052528) }
+        content(if(dockWell!=null)Color.White.copy(alpha=if(enabled || listening)1f else .45f) else if (listening) { if (cobalt) palette.body.third else Color(0xFF0C1458) }
             else ink.copy(alpha = if (enabled) 1f else 0.45f))
     }
 }
@@ -319,8 +323,8 @@ fun VoiceOrbButton(
  */
 private fun DrawScope.drawVoiceOrb(swirl: Float, breath: Float, palette: GlassPalette) {
     val cobalt = palette == GlassPalette.ASK_COBALT
-    val tint = if (cobalt) palette.glow else Teal
-    val body = if (cobalt) AskVoiceOrbColors else TealVoiceOrbColors
+    val tint = if (cobalt) palette.glow else Accent
+    val body = AskVoiceOrbColors
     val c = center
     val r = size.minDimension / 2f
     // The breath: an upright soft ellipse above the orb, tight below it.
@@ -353,9 +357,9 @@ private fun DrawScope.drawVoiceOrb(swirl: Float, breath: Float, palette: GlassPa
             radius = r, center = c,
         )
         rotate(swirl, pivot = c) {
-            drawCircle(Brush.radialGradient(listOf(Color(0x59E6FFFB), Color(0x00E6FFFB)),
+            drawCircle(Brush.radialGradient(listOf(Color(0x59E6ECFF), Color(0x00E6ECFF)),
                 center = Offset(c.x - r * 0.32f, c.y - r * 0.28f), radius = r * 0.62f), radius = r, center = c)
-            drawCircle(Brush.radialGradient(listOf(Color(0x66074A46), Color(0x00074A46)),
+            drawCircle(Brush.radialGradient(listOf(Color(0x660A166E), Color(0x000A166E)),
                 center = Offset(c.x + r * 0.38f, c.y + r * 0.40f), radius = r * 0.7f), radius = r, center = c)
         }
         // A small soft highlight towards the light.
@@ -364,8 +368,8 @@ private fun DrawScope.drawVoiceOrb(swirl: Float, breath: Float, palette: GlassPa
     }
 }
 
-internal val AskVoiceOrbColors = listOf(Color(0xFFDCE8FF), Color(0xFF87AEF1), Color(0xFF446BAD), Color(0xFF203D77))
-private val TealVoiceOrbColors = listOf(Color(0xFF8FF3E8), Color(0xFF3CC4B8), Color(0xFF1B8C84), Color(0xFF116560))
+/** The blue voice orb: ice at the light, electric blue through the middle, deep indigo at the rim. */
+internal val AskVoiceOrbColors = listOf(Color(0xFFE4EAFF), Color(0xFF8FA2FF), Color(0xFF4457E8), Color(0xFF1B2690))
 
 private val iconCache = LruCache<String, ImageBitmap>(24)
 
@@ -379,7 +383,7 @@ fun appIconBitmap(context: Context, packageName: String?): ImageBitmap? {
     }.getOrNull()?.also { iconCache.put(packageName, it) }
 }
 
-/** One app logo: round, with a thin dark ring so it sits cleanly on the glass. [current] adds the teal ring. */
+/** One app logo: round, with a thin dark ring so it sits cleanly on the glass. [current] adds the blue ring. */
 @Composable
 fun AppLogo(packageName: String?, size: Dp, current: Boolean = false, modifier: Modifier = Modifier, ring: Boolean = true) {
     val context = LocalContext.current
@@ -390,7 +394,7 @@ fun AppLogo(packageName: String?, size: Dp, current: Boolean = false, modifier: 
             if (!ring) return@drawWithContent
             val r = this.size.minDimension / 2f
             drawCircle(Color(0xF2101114), radius = r + 1.dp.toPx(), style = Stroke(2.dp.toPx()))
-            if (current) drawCircle(Teal.copy(alpha = 0.55f), radius = r + 2.6.dp.toPx(), style = Stroke(1.4.dp.toPx()))
+            if (current) drawCircle(Accent.copy(alpha = 0.55f), radius = r + 2.6.dp.toPx(), style = Stroke(1.4.dp.toPx()))
         }) {
         Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(CircleShape))
     }

@@ -163,11 +163,11 @@ private const val CLOCK_WRAP_MS = 3_600_000L
 /** Between ticks of the calm breathing (no ripple): about 20 a second. */
 private const val CALM_TICK_MS = 50L
 
-private val Teal = Color(0xFF83DBD7)
-
 /**
- * The glass's palette. [TEAL] is Tilt Glass as the overlay has it. [SMOKE] is the AI screen's neutral glass (R3): the
- * same optics in graphite and white, with silver dots, so the cards sitting on the rain carry no teal.
+ * The glass's palette. [ASK_COBALT] is Cyclone blue, the Classic overlay's glass (the Ask bar, the working card, the
+ * island and live voice): a deep electric blue that lightens towards the top, an ice-blue light pool and halftone,
+ * a white rim shine and a blue [bloom] that follows the light as the phone tilts. [SMOKE] is the AI screen's neutral
+ * glass (R3): the same optics in graphite and white, with silver dots. Nothing in the overlay is teal any more.
  */
 enum class GlassPalette(
     internal val body: Triple<Color, Color, Color>,
@@ -178,17 +178,18 @@ enum class GlassPalette(
     internal val rim: Color,
     /** How much of the app underneath the body hides: 1 is solid, lower lets it show through, darkened. */
     internal val bodyAlpha: Float = 0.95f,
+    /** A coloured light that enters from the lit edge, under the sheen; transparent for neutral glass. */
+    internal val bloom: Color = Color.Transparent,
 ) {
     ASK_COBALT(
-        Triple(Color(0xFF223452), Color(0xFF14233E), Color(0xFF101B32)),
-        Color(0xFFC9DCFF), 0xC9DAF9, Color(0xFFA3B8E1), Color(0xFFB8D3FF), Color(0xFFECF3FF),
-        bodyAlpha = 0.94f,
+        Triple(Color(0xFF1D2DB0), Color(0xFF131E86), Color(0xFF0C1458)),
+        Color(0xFFB4C3FF), 0xBCC8FF, Color(0xFFAEBBFF), Color(0xFF9DB2FF), Color(0xFFF3F6FF),
+        bodyAlpha = 0.95f, bloom = Color(0xFF4A63FF),
     ),
-    TEAL(Triple(Color(0xFF10383E), Color(0xFF062228), Color(0xFF08282E)), Teal, 0x83DBD7, Color(0xFFA0E2DE), Color(0xFF83E6DE), Color(0xFFF0FFFD)),
     SMOKE(Triple(Color(0xFF1C1E23), Color(0xFF0F1013), Color(0xFF14161A)), Color(0xFFFFFFFF), 0xD6DCE4, Color(0xFFFFFFFF), Color(0xFFE8ECF2), Color(0xFFFFFFFF)),
     /**
-     * The overlay's glass, matched to the in-app Ask bar: no teal, a darkened see-through veil over whatever app is
-     * underneath ([bodyAlpha] below 1), light grey dots and a white shine.
+     * The overlay's neutral glass, matched to the in-app Ask bar: a darkened see-through veil over whatever app is
+     * underneath ([bodyAlpha] below 1), light grey dots and a white shine. Glass (Premium) keeps it; Classic is blue.
      */
     VEIL(Triple(Color(0xFF16181C), Color(0xFF08090B), Color(0xFF0C0D10)), Color(0xFFFFFFFF), 0xD6DCE4, Color(0xFFFFFFFF), Color(0xFFE8ECF2), Color(0xFFFFFFFF),
         bodyAlpha = 0.86f),
@@ -198,7 +199,7 @@ enum class GlassPalette(
 val LocalGlassPalette = androidx.compose.runtime.staticCompositionLocalOf { GlassPalette.VEIL }
 
 /**
- * The glass itself (plan 27): dark teal body with a sheen leaning towards the light, a crisp hairline, a sharp shine
+ * The glass itself (plan 27): the palette's body with a sheen leaning towards the light, a crisp hairline, a sharp shine
  * on the rim sections facing the light (and a weaker one opposite), and optional halftone fingerprint dots along the
  * edge. [thin] is the fine line for small pills; [seeThrough] below 1 lets the app show through (the idle bubble).
  */
@@ -314,6 +315,13 @@ fun Modifier.tiltGlass(
             val ux = lx / len
             val uy = ly / len
             val reach = max(w, h) * 0.85f
+            // Cyclone blue: a coloured bloom enters from the lit edge first, so tilting the phone moves a glow of blue
+            // light through the glass, under the white sheen. Neutral palettes have none.
+            if (palette.bloom.alpha > 0f) drawRect(Brush.radialGradient(
+                0f to palette.bloom.copy(alpha = 0.34f * power * seeThrough),
+                0.45f to palette.bloom.copy(alpha = 0.12f * power * seeThrough), 1f to Color.Transparent,
+                center = Offset(w / 2f + ux * w * 0.42f, h / 2f + uy * h * 0.62f), radius = max(w, h) * 0.7f,
+            ))
             drawRect(Brush.radialGradient(
                 0f to palette.sheen.copy(alpha = 0.11f * power * seeThrough),
                 0.35f to palette.sheen.copy(alpha = 0.05f * power * seeThrough),

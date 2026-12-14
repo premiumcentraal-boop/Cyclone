@@ -103,12 +103,13 @@ object CyLook {
 }
 
 private val Ink = Color(0xFF0F1315)
-private val Teal = Color(0xFF83DBD7)
+/** Cy's default cool accent: the overlay's accent blue (it was teal before the Classic blue redesign). */
+private val Teal = Color(0xFF9DB2FF)
 private val Warm = Color(0xFFE9C78B)
-private val CoolBody = listOf(Color(0xFFFFFFFF), Color(0xFFF4F8F8), Color(0xFFDAE6E6), Color(0xFFB9CDCD))
+private val CoolBody = listOf(Color(0xFFFFFFFF), Color(0xFFF3F6FF), Color(0xFFDCE3F5), Color(0xFFB9C4E0))
 private val CobaltBody = listOf(Color(0xFFFFFFFF), Color(0xFFEEF4FF), Color(0xFFD4E3FC), Color(0xFF9AB6EB))
 private val WarmBody = listOf(Color(0xFFFFFFFF), Color(0xFFFBF8F2), Color(0xFFE9E1D2), Color(0xFFCDBFA6))
-private val CoolHand = listOf(Color(0xFFFFFFFF), Color(0xFFE7EFEF), Color(0xFFC2D3D3))
+private val CoolHand = listOf(Color(0xFFFFFFFF), Color(0xFFE7ECF7), Color(0xFFC2CCE3))
 private val WarmHand = listOf(Color(0xFFFFFFFF), Color(0xFFF3ECE0), Color(0xFFD6C8AE))
 
 /** The master clock's lap (ms): every looping period divides it, so a lap's wrap is seamless. */

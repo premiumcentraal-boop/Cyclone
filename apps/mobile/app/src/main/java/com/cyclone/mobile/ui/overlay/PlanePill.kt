@@ -65,7 +65,7 @@ import com.cyclone.mobile.ui.v32.CycloneSignatureGlass
 import com.cyclone.mobile.ui.v32.SignatureInk
 import com.cyclone.mobile.ui.v32.SignatureMuted
 
-private val PillTeal = Color(0xFF83DBD7)
+private val PillTeal = GlassAccent
 
 /** What the pill's symbol shows; pure so the states can be tested without Compose. */
 enum class PlanePillLook { SCREEN, BACKGROUND, SWITCHING, UNAVAILABLE, WAITING }
@@ -201,7 +201,7 @@ internal fun PlaneSymbol(look: PlanePillLook) {
 
 private fun DrawScope.screen(topLeft: Offset, size: Size, lit: Float) {
     val radius = CornerRadius(3.dp.toPx())
-    // The unlit screen is an outline; the lit one fills with the Ask capsule's teal.
+    // The unlit screen is an outline; the lit one fills with the overlay's accent blue.
     drawRoundRect(Color(0xFF0E2A2E), topLeft, size, radius)
     if (lit > 0.02f) drawRoundRect(PillTeal.copy(alpha = .85f * lit), topLeft, size, radius)
     drawRoundRect(SignatureInk.copy(alpha = .55f + .45f * lit), topLeft, size, radius, style = Stroke(1.3.dp.toPx()))

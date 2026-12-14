@@ -117,7 +117,7 @@ internal data class PlanDiversion(
     }
 }
 
-private val Branch = Color(0xFF83DBD7)
+private val Branch = GlassAccent
 private val BranchWarm = Color(0xFFE9C78B)
 
 /** Width of the marker column every row shares, so the fork, the old steps and the new steps sit on one line. */

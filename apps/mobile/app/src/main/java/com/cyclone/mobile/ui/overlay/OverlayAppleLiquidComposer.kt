@@ -72,11 +72,11 @@ import androidx.compose.ui.draw.clip
 
 private val OverlayText = SignatureInk
 private val OverlaySecondaryText = SignatureMuted
-private val OverlayBlue = Color(0xFF83DBD7)
+private val OverlayBlue = GlassAccent
 private val AskCursor = Color(0xFFB8CFFF)
 private val AskPlaceholder = Color(0xFFABB5C7)
 
-/** Quiet companion panel sharing the ask capsule's teal optical material. */
+/** Quiet companion panel on the same tilt-lit glass as the Ask bar: Cyclone blue in Classic, the veil in Glass. */
 @Composable
 internal fun OverlayAppleGlass(
     modifier: Modifier,
@@ -87,7 +87,7 @@ internal fun OverlayAppleGlass(
     // Inside the overlay window the app behind is blurred too while Android allows it (GlassBlur).
     val blur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cornerRadius)
     Box(modifier.then(blur.modifier)
-        .tiltGlass(cornerRadius, palette = com.cyclone.mobile.ui.overlay.glass.LocalGlassPalette.current, lift = blur.lift), content = content)
+        .tiltGlass(cornerRadius, palette = hostGlassPalette(), lift = blur.lift), content = content)
 }
 
 @Composable
@@ -125,12 +125,16 @@ internal fun OverlayAppleComposerBar(
     val receipt=LocalAskAudio.current
     val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
     val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Dictation" } else null
+    // Classic dictation: the bar itself turns strong blue and its tide moves with the owner's voice (the recognizer's
+    // loudness only), like live voice's card. Glass keeps its own voice light above.
+    val dictation=if(!selectedGlass && voiceListening)rememberVoiceTide(level={DictationLevel.level.value})else null
     val skin=if(selectedGlass)Modifier else {
         val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(33.dp)
         val quietWhorls=if(lite)Modifier.clip(com.kyant.capsule.ContinuousCapsule).askWhorls() else Modifier
         Modifier.then(blur.modifier)
             .tiltGlass(33.dp, dots = !lite, thin = true, palette = GlassPalette.ASK_COBALT, lift = blur.lift)
             .then(quietWhorls)
+            .then(if(dictation!=null)Modifier.voiceTide(dictation,33.dp)else Modifier)
     }
     Box(modifier.fillMaxWidth().heightIn(min=66.dp).then(skin)){
         if(controlField!=null){
@@ -163,7 +167,7 @@ internal fun OverlayAppleComposerBar(
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) {
                             val label = if (placeholder.trimEnd('.', '…') == "Ask Cyclone") "Ask Cyclone…" else placeholder
-                            Text(status?:label, color = if(selectedGlass)Color.White else AskPlaceholder, fontSize = 17.sp, maxLines = 1,
+                            Text(status?:label, color = if(selectedGlass||dictation!=null)Color.White else AskPlaceholder, fontSize = 17.sp, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                         field()

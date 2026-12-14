@@ -325,13 +325,14 @@ internal fun OverlayIdleHalo(
                     scaleX = pulseScale.value
                     scaleY = pulseScale.value
                 }
-                .tiltGlass(25.dp, dots = false, thin = true, seeThrough = 0.42f + 0.3f * response),
+                .tiltGlass(25.dp, dots = false, thin = true, seeThrough = 0.42f + 0.3f * response,
+                    palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT),
             contentAlignment = Alignment.Center,
         ) {
             androidx.compose.material3.Icon(
                 androidx.compose.ui.res.painterResource(com.cyclone.mobile.R.drawable.ic_cyclone_status), null,
                 Modifier.size(if (state.activating) 22.dp else 20.dp),
-                tint = Color(0xFFE0F5F3).copy(alpha = 0.82f + 0.18f * response),
+                tint = GlassInk.copy(alpha = 0.82f + 0.18f * response),
             )
         }
     }
@@ -637,7 +638,7 @@ private fun ComposerPanel(
                             // On the same glass as every other overlay surface: the rows straight on the panel.
                             OverlayAppleGlass(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                                 com.cyclone.mobile.ui.v32.CycloneAskOptions(options, chooseAsk, Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                    ink = com.cyclone.mobile.ui.v32.SignatureInk, accent = Color(0xFF83DBD7), framed = false)
+                                    ink = com.cyclone.mobile.ui.v32.SignatureInk, accent = GlassAccent, framed = false)
                             }
                         }
                     }
