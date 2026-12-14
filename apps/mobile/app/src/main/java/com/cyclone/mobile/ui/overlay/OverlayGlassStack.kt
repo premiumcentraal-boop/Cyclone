@@ -826,15 +826,15 @@ internal fun WhisperCapsule(
         val cy by com.cyclone.mobile.ui.overlay.cy.CyLook.enabled.collectAsState()
         var held by remember(controlScope,paused,controlEnabled){mutableStateOf(false)}
         fun valid()=controlEnabled&&controlCurrent()&&!OverlayGesturePassthrough.injectedRecently()
-        GlassTaskMini(supplied,route,LocalWaterCut.current,cy,paused,access.noMotion,controlEnabled,
+        val still = access.noMotion || route == WaterRoute.OPAQUE || !controlEnabled
+        val cue = rememberDockHoldCue(controlScope to paused, !still && LocalWaterCut.current.liquid)
+        GlassTaskMini(supplied,route,LocalWaterCut.current,cy,paused,still,controlEnabled,
             {if(valid())onOpenAsk()},openLabel="Open Ask Cyclone"){inlay ->
             val state=if(paused)"Paused"else "Working"
-            Box(Modifier.size(48.dp).then(intentTarget(controlScope to paused,controlEnabled,
+            Box(Modifier.size(48.dp).dockFocus().then(intentTarget(controlScope to paused,controlEnabled,
                 if(paused)"Resume request"else "Pause request",state+". Hold, then release to stop.",{held=it},
-                {if(!valid())false else {onPause();true}},{if(!valid())false else {onStop();true}})),contentAlignment=Alignment.Center){
-                DockControlWell(inlay)
-                if(held)Box(Modifier.size(13.dp).background(Color.White,RoundedCornerShape(2.dp)))
-                else Icon(if(paused)com.cyclone.mobile.ui.CycloneIcons.PlayArrow else com.cyclone.mobile.ui.CycloneIcons.Pause,null,Modifier.size(21.dp),tint=Color.White)
+                {if(!valid())false else {onPause();true}},{if(!valid())false else {onStop();true}},cue)),contentAlignment=Alignment.Center){
+                DockPauseFace(inlay, paused, held, still || paused, cue)
             }
         }
         return
