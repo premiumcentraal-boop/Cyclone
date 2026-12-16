@@ -1403,12 +1403,14 @@ class PhoneMindToolbox(
         val screenHeight = page.pageEvidence.optInt("captureHeight").takeIf { it > 0 } ?: 2400
         var area = intArrayOf(0, (screenHeight * 0.15).toInt(), screenWidth, (screenHeight * 0.85).toInt())
         var where = "the screen"
+        var grounded: MindRef? = null
         if (arguments.optString("ref").isNotBlank()) {
             val (ref, error) = target(arguments)
             if (ref == null) return error!!
             val box = controlsById[ref.elementId]?.evidence?.optJSONObject("bounds")
                 ?: return MindToolResult.error("${ref.ref} has no position on screen; swipe the screen instead.")
             area = intArrayOf(box.optInt("left"), box.optInt("top"), box.optInt("right"), box.optInt("bottom"))
+            grounded = ref
             where = "${ref.ref} \"${ref.label}\""
         }
         val (left, top, right, bottom) = area.toList()
@@ -1421,7 +1423,10 @@ class PhoneMindToolbox(
         val params = JSONObject().put("direction", direction).put("amount", amount).put("region", region).put("guard", true)
         arguments.optString("speed").lowercase().takeIf { it in setOf("gentle", "normal", "flick") }?.let { params.put("speed", it) }
         arguments.optString("style").lowercase().takeIf { it in setOf("arc", "straight-ish", "s-curve") }?.let { params.put("style", it) }
-        return act("phone.swipe", params, "Swiped $direction on $where")
+        grounded?.let { params.put("elementId", it.elementId) }
+        return com.cyclone.mobile.gesture.driver91.Driver91Foreground.withNativeStop(cancelled) {
+            act("phone.swipe", params, "Swiped $direction on $where", grounded)
+        }
     }
 
     /**

@@ -122,10 +122,17 @@ class HumanGestureSemanticSafetyContractTest {
         assertFalse("OverlayGesturePassthrough.withHostPassthrough { play() }" in dispatch)
         assertOrdered(dispatch, "withHostStroke", "dispatchGesture(gesture, callback")
         assertOrdered(dispatch, "dispatchGesture(gesture, callback", "done.await")
-        assertTrue("REASON_TIMEOUT" in dispatch)
-        assertTrue("GestureDispatchOutcome(false, REASON_TIMEOUT)" in dispatch)
-        assertFalse("GestureDispatchOutcome(true, \"gesture_timeout\")" in dispatch)
-        assertFalse("GestureDispatchOutcome(true, REASON_TIMEOUT)" in dispatch)
+        val platform = dispatch.substringAfter("private fun dispatchQueued(")
+        assertTrue("Queue rejection cannot report completion or acceptance",
+            "if (!queued) return GestureDispatchOutcome(false, REASON_NOT_QUEUED, platformAccepted = false)" in platform)
+        assertTrue("Android callback completion is required for completed=true",
+            "completed.get() -> GestureDispatchOutcome(true, platformAccepted = true)" in platform)
+        assertTrue("An accepted but cancelled stroke is not completed",
+            "cancelled.get() -> GestureDispatchOutcome(false, REASON_CANCELLED, platformAccepted = true)" in platform)
+        assertTrue("An accepted stroke with no callback is not completed or retryable",
+            "!finished -> GestureDispatchOutcome(false, REASON_TIMEOUT, platformAccepted = true)" in platform)
+        assertFalse(Regex("""GestureDispatchOutcome\(true,\s*(?:"gesture_timeout"|REASON_TIMEOUT)(?:,|\))""")
+            .containsMatchIn(dispatch))
     }
 
     @Test

@@ -408,7 +408,31 @@ class CycloneAgentEnvironment internal constructor(
         // IDs expire the instant a mutation is handed to the canonical PhoneToolExecutor.
         scope.expire()
         val requestId = "local-agent-${UUID.randomUUID()}"
-        val result = runCatching { runtime.execute(requestId, tool, normalizedParams) }.getOrElse { error ->
+        val result = runCatching {
+            val precision = ownerMission && fixturePackage == null && tool == "phone.swipe" &&
+                com.cyclone.mobile.gesture.driver91.Driver91Foreground.hasNativeStopBoundary() &&
+                com.cyclone.mobile.gesture.driver91.Driver91Foreground.ordinaryForeground(before) &&
+                com.cyclone.mobile.gesture.driver91.Driver91Foreground.eligible(normalizedParams)
+            if (precision) {
+                normalizedParams.put("observationId", before.id)
+                if (rawElementId != null) {
+                    // A named area takes its geometry from the newly revalidated target, never the older model box.
+                    val bounds = before.elements[rawElementId]?.evidence?.optJSONObject("bounds")
+                    if (bounds == null) normalizedParams.remove("region")
+                    else normalizedParams.put("region", JSONObject(bounds.toString()))
+                } else {
+                    val evidence = before.payload.optJSONObject("pageEvidence")
+                    val width = evidence?.optInt("captureWidth", 0) ?: 0
+                    val height = evidence?.optInt("captureHeight", 0) ?: 0
+                    if (width <= 0 || height <= 0) normalizedParams.remove("region")
+                    else normalizedParams.put("region", JSONObject().put("left", 0).put("right", width)
+                        .put("top", (height * 0.15).toInt()).put("bottom", (height * 0.85).toInt()))
+                }
+                com.cyclone.mobile.gesture.driver91.Driver91Foreground.withCurrentObservation(before) {
+                    runtime.execute(requestId, tool, normalizedParams)
+                }
+            } else runtime.execute(requestId, tool, normalizedParams)
+        }.getOrElse { error ->
             val envelope = failureEnvelope(
                 tool,
                 effectiveGoal,

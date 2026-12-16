@@ -79,6 +79,13 @@ object AgentTraceRuntime {
         initialize(context)
         val ok = status == "COMPLETED"
         if (!store.finishSession(sessionId, status, result, decisions)) return
+        runCatching {
+            store.session(sessionId)?.let { summary ->
+                summary.endedAt?.let { end ->
+                    com.cyclone.mobile.gateway.TelepathicWan.recordCompletion(context,summary.id,summary.startedAt,end,summary.status)
+                }
+            }
+        }
         runCatching { AgentRunDiagnosticV39.ensureCanonical(context.applicationContext, sessionId) }
         AiTraceOverlayV27Runtime.finishTask(sessionId, ok, result)
 

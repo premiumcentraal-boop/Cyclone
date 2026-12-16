@@ -1041,6 +1041,7 @@ object MindMissions {
         val record = org.json.JSONObject()
             .put("engine", "onemind")
             .put("driver", com.cyclone.mobile.mind.one.Driver84.VERSION)
+            .put("motionDriver", com.cyclone.mobile.gesture.driver91.Driver91Foreground.VERSION)
             .put("end", result.end.name.lowercase())
             .put("wakes", result.wakes)
             .put("handedOver", result.handedOver)

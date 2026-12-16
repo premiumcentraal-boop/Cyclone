@@ -56,6 +56,7 @@ data class HumanGestureDispatchTrace(
 private data class GestureDispatchOutcome(
     val accepted: Boolean,
     val reason: String? = null,
+    val platformAccepted: Boolean? = null,
 )
 
 /**
@@ -265,6 +266,52 @@ object HumanGestureDispatch {
         val path = AndroidGestureRenderer.strokePath(plan)
         val outcome = dispatchAndAwait(service, description(path, plan.durationMs, displayId), plan.durationMs, displayId)
         return record(commandId, HumanGestureDispatchTrace(profile, "humanized_path", plan.durationMs, outcome.accepted, outcome.reason, displayId))
+    }
+
+    /** A bounded, no-fallback move for the current authorized owner mission. Callback is never screen proof. */
+    internal fun precisionSwipe(
+        service: CycloneAccessibilityService,
+        prepared: com.cyclone.mobile.gesture.driver91.Driver91Foreground.Prepared,
+        commandId: String?,
+    ): Boolean {
+        val plan = prepared.plan
+        val vertices = plan.vertices()
+        val path = Path().apply {
+            moveTo(vertices.first().x().toFloat(), vertices.first().y().toFloat())
+            for (p in vertices.drop(1)) lineTo(p.x().toFloat(), p.y().toFloat())
+        }
+        val gesture = description(path, plan.durationMs(), plan.displayId())
+        val result = try {
+            dispatchAndAwait(service, gesture, plan.durationMs(), plan.displayId()) {
+                if (!prepared.beginOnce(service)) false else {
+                    val a = vertices.first()
+                    val b = vertices.last()
+                    com.cyclone.mobile.ui.overlay.tracefield.TraceFieldRuntime.acted(
+                        com.cyclone.mobile.ui.overlay.tracefield.TraceActKind.SCROLL,
+                        ((a.x() + b.x()) / 2).toFloat(), ((a.y() + b.y()) / 2).toFloat(),
+                        (b.x() - a.x()).toFloat(), (b.y() - a.y()).toFloat(),
+                    )
+                    true
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            // Android may already own the stroke. Don't assume cancellation, don't send it elsewhere.
+            GestureDispatchOutcome(false, REASON_UNKNOWN)
+        }
+        val facts = buildMap<String, Any> {
+            put("strokeCount", 1)
+            result.platformAccepted?.let { put("platformAccepted", it) }
+            put("callbackCompleted", result.accepted)
+            put("callbackCancelled", result.reason == REASON_CANCELLED)
+        }
+        // A returned callback reports Android input, not a result if the owner took control meanwhile.
+        val completedInScope = result.accepted && prepared.stillOurs(service)
+        return record(commandId, HumanGestureDispatchTrace(
+            HumanizeProfile.OFF, "driver91_cardinal", plan.durationMs(), completedInScope,
+            if (result.accepted && !completedInScope) "driver91_owner_changed_after_submit" else result.reason,
+            plan.displayId(), shape = "straight", pieces = 1, segmented = false, facts = facts,
+        ))
     }
 
     /**
@@ -669,11 +716,17 @@ object HumanGestureDispatch {
         gesture: GestureDescription,
         durationMs: Long,
         displayId: Int,
-    ): GestureDispatchOutcome =
-        if (displayId > 0) dispatchQueued(service, gesture, durationMs)
-        else OverlayGesturePassthrough.withHostStroke(gestureBounds(gesture)) {
-            dispatchQueued(service, gesture, durationMs)
+        submitGuard: (() -> Boolean)? = null,
+    ): GestureDispatchOutcome {
+        val submit = {
+            if (submitGuard != null && !submitGuard())
+                GestureDispatchOutcome(false, "driver91_stale_or_owner_changed", platformAccepted = false)
+            else dispatchQueued(service, gesture, durationMs)
         }
+        return if (displayId > 0) submit() else OverlayGesturePassthrough.withHostStroke(gestureBounds(gesture)) {
+            submit()
+        }
+    }
 
     /**
      * Alpha.131: where a stroke goes (screen pixels: left, top, right, bottom), so the overlay hides only for a stroke
@@ -717,13 +770,13 @@ object HumanGestureDispatch {
             }
         }
         val queued = service.dispatchGesture(gesture, callback, Handler(callbackLooper))
-        if (!queued) return GestureDispatchOutcome(false, REASON_NOT_QUEUED)
+        if (!queued) return GestureDispatchOutcome(false, REASON_NOT_QUEUED, platformAccepted = false)
         val finished = done.await(FastPathTimings.gestureAwaitBudgetMs(durationMs), TimeUnit.MILLISECONDS)
         return when {
-            completed.get() -> GestureDispatchOutcome(true)
-            cancelled.get() -> GestureDispatchOutcome(false, REASON_CANCELLED)
-            !finished -> GestureDispatchOutcome(false, REASON_TIMEOUT)
-            else -> GestureDispatchOutcome(false, REASON_UNKNOWN)
+            completed.get() -> GestureDispatchOutcome(true, platformAccepted = true)
+            cancelled.get() -> GestureDispatchOutcome(false, REASON_CANCELLED, platformAccepted = true)
+            !finished -> GestureDispatchOutcome(false, REASON_TIMEOUT, platformAccepted = true)
+            else -> GestureDispatchOutcome(false, REASON_UNKNOWN, platformAccepted = true)
         }
     }
 }

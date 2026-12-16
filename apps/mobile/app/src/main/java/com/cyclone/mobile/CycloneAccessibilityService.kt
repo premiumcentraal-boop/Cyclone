@@ -980,8 +980,11 @@ class CycloneAccessibilityService : AccessibilityService() {
      * GATE check for a gesture by position: whatever sits under ([x], [y]) is classified exactly like a labelled
      * click. Throws [GateBlockedException] (and raises the approval card) when the owner must approve first.
      */
-    fun guardPoint(action: String, x: Float, y: Float) {
-        val snapshot = observe(markFresh = false)
+    fun guardPoint(action: String, x: Float, y: Float) =
+        guardPointFromCurrentCapture(action, x, y, observe(markFresh = false))
+
+    /** Reuse one authoritative same-window semantic snapshot; caller rechecks its revision before dispatch. */
+    internal fun guardPointFromCurrentCapture(action: String, x: Float, y: Float, snapshot: UiSnapshot) {
         val labels = ClickGateIntercept.labelsAtPoint(snapshot.nodes, x.toInt(), y.toInt(), snapshot.windows)
         val decision = ClickGateIntercept.decide(action, labels, OverlayChromeRuntime.snapshot().state)
         if (!decision.performClick) {

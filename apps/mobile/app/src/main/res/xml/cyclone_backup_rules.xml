@@ -16,6 +16,14 @@
         <exclude domain="sharedpref" path="cyclone_hive_v1.xml" />
         <exclude domain="sharedpref" path="cyclone_codes.xml" />
         <exclude domain="sharedpref" path="cyclone_sealed_leases.xml" />
+        <exclude domain="database" path="telepathic-summary-v1.db" />
+        <exclude domain="database" path="telepathic-summary-v1.db-wal" />
+        <exclude domain="database" path="telepathic-summary-v1.db-shm" />
+        <exclude domain="database" path="telepathic-summary-v1.db-journal" />
+        <exclude domain="database" path="telepathic-approval-v1.db" />
+        <exclude domain="database" path="telepathic-approval-v1.db-wal" />
+        <exclude domain="database" path="telepathic-approval-v1.db-shm" />
+        <exclude domain="database" path="telepathic-approval-v1.db-journal" />
         <exclude domain="sharedpref" path="cyclone_gateway_trust_v33.xml" />
         <exclude domain="sharedpref" path="cyclone_pc_gateway_v293.xml" />
         <exclude domain="file" path="Cyclone Brain/Mind memory.json" />

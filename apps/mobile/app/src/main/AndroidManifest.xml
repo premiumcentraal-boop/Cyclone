@@ -83,6 +83,7 @@
         android:theme="@style/AppTheme">
         <activity android:name=".runtime.safe.SafeActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".ui.settings.DeleteAllDataScreen" android:exported="false" android:excludeFromRecents="true" />
+        <service android:name=".gateway.TelepathicSummaryJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".runtime.safe.SafeBackupJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".runtime.safe.SafeClockReceiver" android:exported="false">
             <intent-filter>
