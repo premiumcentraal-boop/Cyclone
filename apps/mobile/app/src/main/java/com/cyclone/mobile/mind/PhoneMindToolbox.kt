@@ -460,14 +460,28 @@ class PhoneMindToolbox(
             fingerprint = page.structuralKey + "|" + page.contentKey,
             identity = page.legacyPage?.screenIdentity.orEmpty(),
             controls = bound.map { ref ->
+                val node = controlsById[ref.elementId]?.takeIf { it.observationId == page.observationId }
+                val evidence = node?.evidence
+                val resource = evidence?.optString("resourceId").orEmpty()
+                val rawPath = evidence?.optString("rawPath").orEmpty().takeUnless { it == "null" }.orEmpty()
+                val bounds = evidence?.optJSONObject("bounds")
+                val observedNode = !sensitive && node != null && evidence != null && bounds != null &&
+                    bounds.optInt("right") > bounds.optInt("left") && bounds.optInt("bottom") > bounds.optInt("top") &&
+                    evidence.optBoolean("enabled", false) && (evidence.optBoolean("clickable") || evidence.optBoolean("longClickable")) &&
+                    !evidence.optBoolean("password") &&
+                    (node.source == "semantic" || node.source == "semantic_supplement" || node.source == "raw_accessibility")
+                val driverKey = if (observedNode && (resource.isNotBlank() || rawPath.isNotBlank())) "$resource|$rawPath|${ref.role}" else null
+                val isNativeWitness = driverKey != null && !ref.editable &&
+                    (resource.startsWith("${page.packageName}:id/") || resource.startsWith("android:id/"))
                 com.cyclone.mobile.mind.one.StepControl(ref.ref, ref.label, ref.role, ref.editable,
-                    focused = ref.editable && controlsById[ref.elementId]?.evidence?.optBoolean("focused") == true,
-                    value = fieldValues[ref.elementId])
+                    focused = ref.editable && evidence?.optBoolean("focused") == true,
+                    value = fieldValues[ref.elementId], driverKey = driverKey, nativeWitness = isNativeWitness)
             },
             texts = MindScreen.textLines(page).take(60),
             weak = !page.treeUseful || bound.isEmpty(),
             imageDataUrl = shot,
             sensitive = sensitive,
+            observation = page.observation?.takeIf { page.actionable && !sensitive && it.evidenceId == page.observationId },
         )
     }
 

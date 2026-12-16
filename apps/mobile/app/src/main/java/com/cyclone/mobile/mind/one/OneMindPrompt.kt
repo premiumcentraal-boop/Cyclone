@@ -56,6 +56,7 @@ object OneMindPrompt {
         |Expect (what must be true after a step): {"app":"WhatsApp"} {"shows":"text"} {"absent":"text"} {"control":"label"}
         |{"focused":true} {"field_has":"text"} {"changed":true} {"setting":"dark_mode","value":"on"} {"fact":"name"}
         |{"described":"plain words, checked by the crew"} {"all":[...]}. Give every step the strongest expect code can check.
+        |A step that opens a menu should expect the exact new control, not just a changed screen. Keep the dependent action separate.
         |The done line must prove the whole goal, not where it starts: "open my profile in Instagram" is
         |{"all":[{"app":"Instagram"},{"control":"Edit profile"}]}, never just {"app":"Instagram"}. An app or "changed" alone
         |proves nothing: a finish with only those is checked again before it counts.

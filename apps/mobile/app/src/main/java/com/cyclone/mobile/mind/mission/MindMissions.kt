@@ -930,7 +930,9 @@ object MindMissions {
         // Plan 72: what each app taught the crew, on by default, kept on this phone (structure only).
         val memory = com.cyclone.mobile.mind.one.FileMoveMemory(java.io.File(context.applicationContext.filesDir, "Cyclone Brain/Moves"))
         val crew = com.cyclone.mobile.mind.one.AndroidMinds.crew(toolbox, key, ledger, zdr, breaker,
-            if (run.mission.lab?.variant?.freshMemory == true && run.mission.lab?.variant?.useMap == false) null else memory)
+            if (run.mission.lab?.variant?.freshMemory == true && run.mission.lab?.variant?.useMap == false) null else memory) {
+            !run.stopRequested && !run.paused && !Thread.currentThread().isInterrupted
+        }
         val compactAt = com.cyclone.mobile.mind.one.OneMindStore.compactAt(context)
         val compactor = com.cyclone.mobile.mind.one.Compactor(compactAt,
             com.cyclone.mobile.mind.one.AndroidMinds.luna(key, trace, run.cancellation, { run.stopRequested }, ledger))
@@ -1038,6 +1040,7 @@ object MindMissions {
             System.currentTimeMillis() - started + (resume?.workingMs ?: 0), preset.label)
         val record = org.json.JSONObject()
             .put("engine", "onemind")
+            .put("driver", com.cyclone.mobile.mind.one.Driver84.VERSION)
             .put("end", result.end.name.lowercase())
             .put("wakes", result.wakes)
             .put("handedOver", result.handedOver)

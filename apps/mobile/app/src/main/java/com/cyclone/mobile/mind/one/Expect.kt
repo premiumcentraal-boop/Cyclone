@@ -22,6 +22,8 @@ data class StepScreen(
     val sensitive: Boolean = false,
     /** Alpha 144: which screen this is, ignoring a feed's own motion ([com.cyclone.mobile.applearner.PageContext.screenIdentity]). */
     val identity: String = "",
+    /** In-process only. Never sent to a provider, learned or written to a run record. */
+    val observation: com.cyclone.mobile.runtime.session.ObservationIdentity? = null,
 ) {
     fun allText(): List<String> = texts + controls.map { it.label } + controls.mapNotNull { it.value }
 }
@@ -33,6 +35,9 @@ data class StepControl(
     val editable: Boolean = false,
     val focused: Boolean = false,
     val value: String? = null,
+    /** Local, transient node identity, not a ref and never an input authority. */
+    val driverKey: String? = null,
+    val nativeWitness: Boolean = false,
 )
 
 /**
