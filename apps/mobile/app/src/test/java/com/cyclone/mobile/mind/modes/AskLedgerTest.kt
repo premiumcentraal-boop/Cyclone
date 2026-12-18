@@ -12,11 +12,14 @@ class AskLedgerTest {
     fun `a request is routed, then finished or handed over, and the same words twice stay two requests`() {
         val first = AskLedger.begin("volume up", nowMs = 1_000)
         val second = AskLedger.begin("volume up", nowMs = 2_000)
-        AskLedger.routed("volume up", "instant", "grammar", "a clear command", 0, nowMs = 2_010)
-        // The newest open request with these words takes the route.
+        AskLedger.routed("volume up", "instant", "grammar", "no request id", 0, nowMs = 2_005)
+        // Equal words are not ownership. The actual originating request id is required to disambiguate.
+        assertEquals("waiting", AskLedger.get(first)!!.state)
+        assertEquals("waiting", AskLedger.get(second)!!.state)
+        AskLedger.routed("volume up", "instant", "grammar", "a clear command", 0, nowMs = 2_010, requestId = second)
         assertEquals("waiting", AskLedger.get(first)!!.state)
         assertEquals("running", AskLedger.get(second)!!.state)
-        AskLedger.finished("volume up", "instant", true, "Volume up.", nowMs = 2_400)
+        AskLedger.finished("volume up", "instant", true, "Volume up.", nowMs = 2_400, requestId = second)
         assertEquals("done", AskLedger.get(second)!!.state)
         assertEquals(2_400L, AskLedger.get(second)!!.finishedAtMs)
 
