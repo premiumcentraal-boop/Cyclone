@@ -508,7 +508,7 @@ object OverlayChromeRuntime {
      * [onModes] (plan 42, Live voice) hears how the request ended: done by Instant, answered, or handed to a mission.
      * Every path that does not reach the modes router reports it as handed on, so a caller never waits forever.
      */
-    fun submitRequest(text: String, driving: Boolean = false, onModes: ((com.cyclone.mobile.mind.modes.ModeResult) -> Unit)? = null) {
+    fun submitRequest(text: String, driving: Boolean = false, askRequestId: String? = null, onModes: ((com.cyclone.mobile.mind.modes.ModeResult) -> Unit)? = null) {
         val handedOn = { onModes?.invoke(com.cyclone.mobile.mind.modes.ModeResult(com.cyclone.mobile.mind.modes.Mode.MIND, null, true, promoted = true)); Unit }
         val request = text.trim().take(2_000)
         if (request.isBlank()) return handedOn()
@@ -557,7 +557,7 @@ object OverlayChromeRuntime {
         // voice shows its own panel and speaks the result, so the request goes straight to the modes router.
         if (driving) {
             synchronized(lock) { pendingGateChallenge = null; approvedGateChallenge = null }
-            return runAiRequest(request, null, onModes)
+            return runAiRequest(request, null, onModes, askRequestId)
         }
         // Route typed requests before creating chrome; otherwise a genuine Instant action flashes
         // the general analysis UI even if its own execution never opens an overlay.
@@ -573,7 +573,7 @@ object OverlayChromeRuntime {
                     controller?.render(machine.snapshot())
                 }
             }
-            return runAiRequest(request, onModes = onModes)
+            return runAiRequest(request, onModes = onModes, askRequestId = askRequestId)
         }
         val accepted = synchronized(lock) {
             pendingGateChallenge = null
@@ -595,7 +595,7 @@ object OverlayChromeRuntime {
                 !PendingTaskAttachment.present.value && com.cyclone.mobile.runtime.background.ExecutionTargetResolver.isSimpleLaunch(
                     request, it.loadLabel(context.packageManager).toString())
             }?.activityInfo?.packageName
-            runAiRequest(request, launch, onModes)
+            runAiRequest(request, launch, onModes, askRequestId)
         } else handedOn()
     }
 
@@ -633,7 +633,7 @@ object OverlayChromeRuntime {
     fun beginLiveVoice(): Boolean = synchronized(lock) { controller?.let { it.beginLiveVoice(); true } ?: false }
 
     private fun runAiRequest(request: String, launchPackage: String? = null,
-                             onModes: ((com.cyclone.mobile.mind.modes.ModeResult) -> Unit)? = null) {
+                             onModes: ((com.cyclone.mobile.mind.modes.ModeResult) -> Unit)? = null, askRequestId: String? = null) {
         val handedOn = { onModes?.invoke(com.cyclone.mobile.mind.modes.ModeResult(com.cyclone.mobile.mind.modes.Mode.MIND, null, true, promoted = true)); Unit }
         val context = synchronized(lock) { service } ?: return handedOn()
         synchronized(lock) {
@@ -646,7 +646,8 @@ object OverlayChromeRuntime {
         // Plan 42: the modes router picks Instant, Flash or the Mind first; a request while a mission runs still goes to
         // that mission ("Runs next" or a steer).
         if (com.cyclone.mobile.mind.mission.MindMissions.enabled(context)) {
-            com.cyclone.mobile.mind.modes.CycloneModes.handle(context, request, attachment, voice = onModes != null) { onModes?.invoke(it) }
+            com.cyclone.mobile.mind.modes.CycloneModes.handle(context, request, attachment, voice = onModes != null,
+                askRequestId = askRequestId) { onModes?.invoke(it) }
             return
         }
         handedOn()

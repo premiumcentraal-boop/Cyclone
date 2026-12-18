@@ -103,14 +103,15 @@ object CycloneModes {
      * the result. A request while a mission runs goes to that mission, as before.
      */
     fun handle(context: Context, request: String, attachment: com.cyclone.mobile.ui.overlay.TaskAttachment? = null,
-               voice: Boolean = false, done: (ModeResult) -> Unit = {}) {
+               voice: Boolean = false, askRequestId: String? = null, done: (ModeResult) -> Unit = {}) {
         val app = context.applicationContext
         MindMissions.live.value?.let { live ->
-            AskLedger.routed(request, "mind", "mission", "a mission is running: the request goes to it", 0)
+            askRequestId?.let { AskLedger.routed(request, "mind", "mission", "a mission is running: the request goes to it", 0, requestId = it) }
             // This new request may steer that mission or queue behind it. It must not get permission to cancel it.
-            val exact = MindMissions.startExact(app, request, attachment, onAccepted = { id -> AskLedger.bindTask(request, id) })
+            val exact = MindMissions.startExact(app, request, attachment,
+                onAccepted = { id -> askRequestId?.let { AskLedger.bindTask(it, id) } })
             if (exact == null) MindMissions.offer(app, request, expectedFrontId = live.id)
-            AskLedger.handed(request, "mind", "a mission was running", taskId = exact)
+            askRequestId?.let { AskLedger.handed(request, "mind", "a mission was running", taskId = exact, requestId = it) }
             done(ModeResult(Mode.MIND, null, true, promoted = true))
             return
         }
@@ -118,11 +119,11 @@ object CycloneModes {
         val settings = settings(app)
         // An attachment is for reading, so it always goes to the Mind.
         if (attachment != null || settings.speed == Speed.MIND) {
-            AskLedger.routed(request, "mind", "setting", if (attachment != null) "an attachment is read by the Mind" else "Speed is set to Always Mind", 0)
-            mission(app, request, attachment, Mode.MIND, null, done)
+            askRequestId?.let { AskLedger.routed(request, "mind", "setting", if (attachment != null) "an attachment is read by the Mind" else "Speed is set to Always Mind", 0, requestId = it) }
+            mission(app, request, attachment, Mode.MIND, null, askRequestId, done)
             return
         }
-        Thread({ run(app, request, settings, voice, done) }, "cyclone-modes").start()
+        Thread({ run(app, request, settings, voice, askRequestId, done) }, "cyclone-modes").start()
     }
 
     /** Plan 65 R1: decisions made while the owner was still speaking. */
@@ -176,10 +177,10 @@ object CycloneModes {
         }.getOrNull()?.let(com.cyclone.mobile.mind.HomeSafety::registerHomes)
     }
 
-    private fun run(context: Context, request: String, settings: ModeSettings, voice: Boolean, reply: (ModeResult) -> Unit) {
+    private fun run(context: Context, request: String, settings: ModeSettings, voice: Boolean, askRequestId: String?, reply: (ModeResult) -> Unit) {
         val running = Running("instant-${UUID.randomUUID()}")
         current = running
-        AskLedger.bindTask(request, running.id)
+        askRequestId?.let { AskLedger.bindTask(it, running.id) }
         OverlayChromeRuntime.attachMission(running)
         // Alpha.78: every run is timed and logged to the run history, stage by stage.
         val trace = ModesTrace(context, request, voice)
@@ -193,8 +194,10 @@ object CycloneModes {
                 RunRecord.build(trace.elapsedMs, trace.stages.toList(), calls, end = if (result.promoted) "handed_up" else if (result.ok) "done" else "failed")
             }.getOrNull()
             // A request handed to Flash or the Mind keeps running as that mission; ask.status reads it from the task.
-            if (result.promoted) AskLedger.handed(request, result.mode.name.lowercase(), result.handoverWhy, result.taskId, record = record)
-            else AskLedger.finished(request, result.mode.name.lowercase(), result.ok, result.say, record = record)
+            askRequestId?.let {
+                if (result.promoted) AskLedger.handed(request, result.mode.name.lowercase(), result.handoverWhy, result.taskId, record = record, requestId = it)
+                else AskLedger.finished(request, result.mode.name.lowercase(), result.ok, result.say, record = record, requestId = it)
+            }
             reply(result.copy(steps = trace.steps))
         }
         // Voice keeps the screen (alpha.78): its own panel shows the work and speaks the result, so the Ask chrome stays out.
@@ -252,7 +255,7 @@ object CycloneModes {
             if (settings.speed == Speed.AUTO && classic) runCatching {
                 com.cyclone.mobile.mind.decide.DecisionWatch.watch(context, request, world, route, settings, bar)
             }
-            AskLedger.routed(request, route.mode.name.lowercase(), route.by.name.lowercase(), route.why, route.decideMs)
+            askRequestId?.let { AskLedger.routed(request, route.mode.name.lowercase(), route.by.name.lowercase(), route.why, route.decideMs, requestId = it) }
             // Alpha 91: the phone decided at once; JEV answers the same question in the background now and then, so its
             // agreement and its speed keep being measured without making the owner wait.
             if (route.by == com.cyclone.mobile.mind.decide.Decider.PHONE && box != null && phone?.audit == true) audit(context, request, world, box, route, bar)
@@ -282,14 +285,14 @@ object CycloneModes {
                     }
                     done(ModeResult(Mode.ANSWER, route.answer, true))
                 }
-                Mode.FLASH, Mode.MIND -> { learn(com.cyclone.mobile.mind.decide.Outcome.HANDED); handedOver = true; mission(context, request, null, route.mode, null, done) }
+                Mode.FLASH, Mode.MIND -> { learn(com.cyclone.mobile.mind.decide.Outcome.HANDED); handedOver = true; mission(context, request, null, route.mode, null, askRequestId, done) }
                 Mode.INSTANT -> {
-                    val command = route.command ?: return mission(context, request, null, Mode.FLASH, null, done).also { handedOver = true }
+                    val command = route.command ?: return mission(context, request, null, Mode.FLASH, null, askRequestId, done).also { handedOver = true }
                     blocker?.let { why ->
                         learn(com.cyclone.mobile.mind.decide.Outcome.NONE)
                         handedOver = true
                         trace.step("handed to the Mind: $why")
-                        return mission(context, request, null, Mode.MIND, RunBaton(request, listOf(Mode.INSTANT), emptyList(), why), done)
+                        return mission(context, request, null, Mode.MIND, RunBaton(request, listOf(Mode.INSTANT), emptyList(), why), askRequestId, done)
                     }
                     // Verified Instant work owns no visual chrome; only a safety/cancel window may ask for attention.
                     confirmWindow = { text, ms -> window(running, text, ms, chrome) }
@@ -310,7 +313,7 @@ object CycloneModes {
                             handedOver = true
                             OverlayChromeRuntime.dismissInstantSafetyWindow(running.id)
                             trace.step("handed up to ${promotion.to.name.lowercase()}: ${promotion.reason}")
-                            mission(context, request, null, promotion.to, outcome.baton(request), done)
+                            mission(context, request, null, promotion.to, outcome.baton(request), askRequestId, done)
                         }
                         outcome.cancelled -> {
                             learn(com.cyclone.mobile.mind.decide.Outcome.CANCELLED)
@@ -341,7 +344,7 @@ object CycloneModes {
             if (!handedOver) {
                 handedOver = true
                 OverlayChromeRuntime.dismissInstantSafetyWindow(running.id)
-                mission(context, request, null, Mode.MIND, null, done)
+                mission(context, request, null, Mode.MIND, null, askRequestId, done)
             }
         } finally {
             OverlayChromeRuntime.dismissInstantSafetyWindow(running.id)
@@ -374,14 +377,14 @@ object CycloneModes {
     }
 
     private fun mission(context: Context, request: String, attachment: com.cyclone.mobile.ui.overlay.TaskAttachment?, mode: Mode,
-                        baton: RunBaton?, done: (ModeResult) -> Unit) {
+                        baton: RunBaton?, askRequestId: String?, done: (ModeResult) -> Unit) {
         current?.let { OverlayChromeRuntime.detachMission(it) }
         val lane = if (mode == Mode.FLASH) Mode.FLASH else Mode.MIND
         val taskId = MindMissions.startExact(context, request, attachment, handover = baton?.note(), flash = mode == Mode.FLASH,
-            onAccepted = { id -> AskLedger.handed(request, lane.name.lowercase(), baton?.reason, id) })
+            onAccepted = { id -> askRequestId?.let { AskLedger.handed(request, lane.name.lowercase(), baton?.reason, id, requestId = it) } })
         if (taskId == null) MindMissions.offer(context, request)
         // The handle() paths (an attachment, Always Mind) never pass through run()'s done: write the hand-over here too.
-        if (baton == null) AskLedger.handed(request, lane.name.lowercase(), taskId = taskId)
+        if (baton == null) askRequestId?.let { AskLedger.handed(request, lane.name.lowercase(), taskId = taskId, requestId = it) }
         done(ModeResult(lane, null, true, promoted = true, handoverWhy = baton?.reason, taskId = taskId))
     }
 

@@ -32,8 +32,8 @@ internal object GatewayV5AskAdapter {
         OverlayChromeRuntime.hasExecutingTask() || !WorkspaceTasks.canStartRequest()
     }
     internal var humanHasControl: () -> Boolean = { DeviceState.controller == DeviceState.Controller.HUMAN }
-    internal var submit: (String) -> Unit = { goal ->
-        Handler(Looper.getMainLooper()).post { OverlayChromeRuntime.submitRequest(goal) }
+    internal var submit: (String, String) -> Unit = { goal, id ->
+        Handler(Looper.getMainLooper()).post { OverlayChromeRuntime.submitRequest(goal, askRequestId = id) }
     }
     @Volatile private var context: Context? = null
 
@@ -76,7 +76,7 @@ internal object GatewayV5AskAdapter {
         // queue's own limit still says so when it's full (the request is then steered into the running task, as before).
         // Alpha 91: every request gets an id; ask.status {requestId} says which lane took it and how it ended.
         val requestId = AskLedger.begin(goal)
-        submit(goal)
+        submit(goal, requestId)
         return JSONObject()
             .put("accepted", true)
             .put("sessionId", ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID)
@@ -92,11 +92,14 @@ internal object GatewayV5AskAdapter {
         // A request Instant, Answer or Ignore took has no task: the previous task is not shown as if it were this one.
         // Alpha 144: nor is it for a request still waiting to be routed (its first poll read the last task's "failed"),
         // or for a mission request whose own mission is known and isn't this snapshot.
-        val own = entry == null || (entry.lane in MISSION_LANES && (entry.taskId == null || snapshot?.taskId == entry.taskId))
-        val base = if (snapshot == null || !own) idle() else snapshotJson(snapshot)
+        val own = entry == null || (entry.lane in MISSION_LANES && (entry.taskId != null && snapshot?.taskId == entry.taskId))
+        val base = if (entry?.budgetPaused == true) idle()
+            .put("taskId", entry.taskId ?: JSONObject.NULL).put("state", "action-needed").put("currentMilestone", "Paused")
+            .put("supportingCopy", entry.say ?: "Resume this run on the phone.")
+        else if (snapshot == null || !own) idle() else snapshotJson(snapshot)
         val request = entry?.let(::entryJson)
-        // The mission is waiting for the owner (a question, the owner's turn, a pause): its request says so too.
-        if (request != null && own && entry?.state == "running" && base.optString("state") == "action-needed") request.put("state", "action-needed")
+        // v5 request states have no `paused` or `action-needed` enum. Keep waiting nonterminal for existing clients.
+        if (request != null && own && entry?.state == "running" && base.optString("state") == "action-needed") request.put("state", "waiting")
         return base.put("request", request ?: JSONObject.NULL)
     }
 
@@ -130,7 +133,7 @@ internal object GatewayV5AskAdapter {
 
     internal fun entryJson(entry: AskLedger.Entry): JSONObject = JSONObject()
         .put("requestId", entry.requestId)
-        .put("state", entry.state)
+        .put("state", if (entry.budgetPaused) "waiting" else entry.state)
         .put("lane", entry.lane ?: JSONObject.NULL)
         .put("decider", entry.decider ?: JSONObject.NULL)
         .put("why", entry.why ?: JSONObject.NULL)

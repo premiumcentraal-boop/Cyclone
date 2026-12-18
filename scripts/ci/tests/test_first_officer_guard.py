@@ -22,7 +22,8 @@ class FirstOfficerGuard(unittest.TestCase):
         missions = read("mind/mission/MindMissions.kt")
         self.assertIn("if (run.flash) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),",
                       missions)
-        self.assertIn('"First officer", false, "low", trace, run.cancellation)', missions, "the officer answers at low effort, text only")
+        self.assertIn('"First officer", false, "low", trace, run.cancellation, run.fence, cancelled = run::cancelled)',
+                      missions, "the officer answers at low effort, text only, and shares the run fence")
 
     def test_a_re_plan_beyond_the_current_milestone_goes_to_the_captain(self):
         conductor = read("mind/one/Conductor.kt")

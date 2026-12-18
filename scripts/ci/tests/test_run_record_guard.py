@@ -41,8 +41,10 @@ class RunRecordGuard(unittest.TestCase):
 
     def test_a_onemind_run_fails_over_instead_of_failing(self):
         conductor = read("mind/one/Conductor.kt")
-        call = conductor[conductor.index("    private fun call(kind: WakeKind): MindModelReply {"):conductor.index("    private fun outOfTime()")]
+        call = conductor[conductor.index("    private fun call(kind: WakeKind,"):conductor.index("    private fun outOfTime()")]
         self.assertIn("canSwitch ->", call)
+        self.assertIn("if (!current(generation)) return null", call)
+        self.assertLess(call.index("catch (error: Exception)"), call.index("if (!current(generation)) return null", call.index("catch (error: Exception)")))
         self.assertIn("error.retryAfterMs.coerceIn(1_000L, MAX_RATE_WAIT_MS)", call)
         self.assertIn("const val MAX_RATE_WAIT_MS = 5_000L", conductor)
         # Working time is the owner's limit, and waiting on the owner doesn't use it up.

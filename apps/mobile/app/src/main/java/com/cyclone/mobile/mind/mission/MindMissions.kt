@@ -893,7 +893,7 @@ object MindMissions {
                     variant?.promptAddendum?.takeIf { it.isNotBlank() }?.let { "Lab instruction for this mission (from the developer's experiment):\n$it" },
                 )
                 val mindListener = com.cyclone.mobile.mind.lab.TeeMindListener(listOf(metrics, MissionListener(context, trace, missions, run.id,
-                    front = { run.front }, updateCard = { change -> card(context, run, change) }, onTurn = { }, effectKnown = { !run.fence.uncertainInput }) { event -> save { it.withEvent(event) } }))
+                    front = { run.front && run.fence.permits() }, updateCard = { change -> card(context, run, change) }, onTurn = { }, effectKnown = { !run.fence.uncertainInput }) { event -> save { it.withEvent(event) } }))
                 val (result, record) = runOneMind(context, run, key, primaryId, primary, backup, effort, trace, toolbox, owner, missions,
                     situation, opening, if (savedScore != null) resume else null, savedScore, mindListener, ::save,
                     backupId = backupId, workingMs = (variant?.workingMinutes ?: workingMinutes(context)) * 60_000L)
@@ -933,7 +933,7 @@ object MindMissions {
             val recorder = com.cyclone.mobile.mind.one.ScoreRecorder(run.id,
                 if (run.flash) com.cyclone.mobile.mind.one.Difficulty.FLASH else com.cyclone.mobile.mind.one.Difficulty.MIND, run.mission.goal)
             val listener = com.cyclone.mobile.mind.lab.TeeMindListener(listOf(metrics, recorder, MissionListener(context, trace, missions, run.id,
-                front = { run.front },
+                front = { run.front && run.fence.permits() },
                 updateCard = { change -> card(context, run, change) },
                 onTurn = { turn -> save { it.copy(turns = turn) } }, effectKnown = { !run.fence.uncertainInput }) { event -> save { it.withEvent(event) } }))
             val adaptive = if (architecture == LabArchitecture.ADAPTIVE) AdaptiveEvidence() else null
@@ -1183,7 +1183,8 @@ object MindMissions {
         inbox.withdrawMission(run.id)
         // A budget pause releases the live slot, not the run id or the completion receipt.
         runCatching {
-            if (budgetPause) com.cyclone.mobile.mind.modes.AskLedger.missionPaused(run.taskId, mission.summary.take(240))
+            if (budgetPause) com.cyclone.mobile.mind.modes.AskLedger.missionPaused(run.taskId,
+                if (mission.summary.startsWith("Check the phone")) "Check the phone before resuming." else "Working time used up. Resume on the phone.")
             else com.cyclone.mobile.mind.modes.AskLedger.missionEnded(run.taskId, ok, mission.summary.take(240).ifBlank { null },
                 cancelled = mission.status == MissionStatus.CANCELLED, record = run.runRecord)
         }
@@ -1378,7 +1379,7 @@ object MindMissions {
         private val onEvent: (MissionEvent) -> Unit,
     ) : MindListener {
         override fun onModelStart(turn: Int, model: MindModel) {
-            if (front()) OverlayChromeRuntime.missionStatus("Thinking")
+            if (front()) OverlayChromeRuntime.missionStatus("mission-$missionId", "Thinking")
             onTurn(turn)
         }
 

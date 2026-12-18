@@ -13,8 +13,9 @@ def read(path: str) -> str:
 class ModesGuard(unittest.TestCase):
     def test_requests_reach_missions_only_through_the_router(self):
         callers = [p.relative_to(MOBILE).as_posix() for p in MOBILE.rglob("*.kt")
-                   if "MindMissions.start(" in p.read_text(encoding="utf-8")]
+                   if any(method in p.read_text(encoding="utf-8") for method in ("MindMissions.start(", "MindMissions.startExact("))]
         self.assertEqual(sorted(callers), ["mind/modes/CycloneModes.kt"], callers)
+        self.assertIn("MindMissions.startExact(", read("mind/modes/CycloneModes.kt"))
         overlay = read("ui/overlay/OverlayChromeRuntime.kt")
         self.assertIn("com.cyclone.mobile.mind.modes.CycloneModes.handle(context, request, attachment", overlay)
 

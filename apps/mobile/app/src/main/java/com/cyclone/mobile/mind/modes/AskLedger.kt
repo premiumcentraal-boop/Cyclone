@@ -53,15 +53,16 @@ object AskLedger {
         id
     }
 
-    /** Bind only a uniquely attributable request; equal concurrent prompts are not identity proof. */
-    fun bindTask(text: String, taskId: String) = synchronized(lock) {
-        entries.filter { it.text == text.trim() && it.taskId == null && it.finishedAtMs == null && !it.cancelled }
-            .singleOrNull()?.let { replace(it.copy(taskId = taskId)) }
+    /** Bind a run only to the exact admitted desktop request, never by prompt text. */
+    fun bindTask(requestId: String, taskId: String) = synchronized(lock) {
+        entries.firstOrNull { it.requestId == requestId && it.taskId == null && it.finishedAtMs == null && !it.cancelled }
+            ?.let { replace(it.copy(taskId = taskId)) }
     }
 
     /** The router decided: [lane] is the mode's name, [decider] who settled it. */
-    fun routed(text: String, lane: String, decider: String?, why: String?, decideMs: Long, nowMs: Long = System.currentTimeMillis()) =
-        update(text, nowMs, MATCH_WINDOW_MS) { it.routedAtMs == null }?.let { entry ->
+    fun routed(text: String, lane: String, decider: String?, why: String?, decideMs: Long, nowMs: Long = System.currentTimeMillis(),
+               requestId: String? = null) =
+        update(text, nowMs, MATCH_WINDOW_MS, requestId) { it.routedAtMs == null }?.let { entry ->
             replace(entry.copy(lane = lane, decider = decider, why = why?.take(160), decideMs = decideMs, routedAtMs = nowMs))
         }
 
@@ -70,8 +71,8 @@ object AskLedger {
      * mission itself is then read from the task snapshot.
      */
     fun finished(text: String, lane: String, ok: Boolean, say: String?, nowMs: Long = System.currentTimeMillis(),
-                 record: org.json.JSONObject? = null) =
-        update(text, nowMs, Long.MAX_VALUE) { it.finishedAtMs == null && !it.cancelled }?.let { entry ->
+                 record: org.json.JSONObject? = null, requestId: String? = null) =
+        update(text, nowMs, Long.MAX_VALUE, requestId) { it.finishedAtMs == null && !it.cancelled }?.let { entry ->
             replace(entry.copy(lane = entry.lane ?: lane, routedAtMs = entry.routedAtMs ?: nowMs, finishedAtMs = nowMs, ok = ok, say = say?.take(240),
                 record = record ?: entry.record))
         }
@@ -82,9 +83,10 @@ object AskLedger {
      * [taskId] the mission it became, which finishes the request ([missionEnded]): it used to stay "running" for good.
      */
     fun handed(text: String, lane: String, why: String? = null, taskId: String? = null, nowMs: Long = System.currentTimeMillis(),
-               record: org.json.JSONObject? = null) =
+               record: org.json.JSONObject? = null, requestId: String? = null) =
         synchronized(lock) {
-            val candidates = entries.filter { it.text == text.trim() && it.finishedAtMs == null && !it.cancelled }
+            val candidates = entries.filter { it.text == text.trim() && it.finishedAtMs == null && !it.cancelled &&
+                (requestId == null || requestId == it.requestId) }
             val entry = candidates.singleOrNull() ?: return@synchronized null
             replace(entry.copy(lane = lane, routedAtMs = entry.routedAtMs ?: nowMs,
                 why = why?.let { "handed up to $lane: $it" }?.take(160) ?: entry.why, taskId = taskId ?: entry.taskId,
@@ -126,9 +128,10 @@ object AskLedger {
 
     fun clear() = synchronized(lock) { entries.clear() }
 
-    private fun update(text: String, nowMs: Long, windowMs: Long, open: (Entry) -> Boolean): Entry? = synchronized(lock) {
+    private fun update(text: String, nowMs: Long, windowMs: Long, requestId: String?, open: (Entry) -> Boolean): Entry? = synchronized(lock) {
         val wanted = text.trim()
-        entries.lastOrNull { it.text == wanted && open(it) && nowMs - it.startedAtMs <= windowMs }
+        entries.singleOrNull { it.text == wanted && open(it) && nowMs - it.startedAtMs <= windowMs &&
+            (requestId == null || requestId == it.requestId) }
     }
 
     private fun replace(entry: Entry) = synchronized(lock) {

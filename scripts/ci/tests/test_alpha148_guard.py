@@ -22,10 +22,12 @@ class Alpha148Guard(unittest.TestCase):
 
     def test_no_answer_on_a_strong_proof_needs_a_second_read_that_holds(self):
         conductor = read("mind/one/Conductor.kt")
-        finish = conductor[conductor.index("    private fun finish(summary: String?) {"):conductor.index("        val why = when {")]
-        self.assertIn("if (code == Verdict.HELD && strongProof && yes == null)", finish)
+        finish = conductor[conductor.index("    private fun finish(summary: String?) {"):conductor.index("    /** The end report")]
+        self.assertIn("code == Verdict.HELD && predicate?.let(::strong) == true && yes == null && current(g)", finish)
+        self.assertIn("val (code, yes, again) = scoped(g)", finish)
+        self.assertLess(finish.index("runFence?.confirm(g)"), finish.index("end(RunEnd.DONE"))
         self.assertIn("sleep(DONE_SETTLE_MS)", finish)
-        self.assertIn("crew.check(predicate!!, score)", finish)
+        self.assertIn("if (current(g)) runCatching { crew.check(predicate, score) }", finish)
         self.assertIn("yes?.let { it >= FusedBoard.YES } ?: (again == Verdict.HELD)", conductor)
 
     def test_control_roles_order_the_choices_and_never_pick(self):
