@@ -191,6 +191,9 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
                 }) { Text(if (sharing) "Stop screen sharing" else "Share screen with PC (Wi-Fi)") }
             }
         }
+        if(review == null) TextButton(onClick = {
+            activity.startActivity(Intent(activity,TelepathicDistanceActivity::class.java))
+        }) { Text("Pair over internet · summaries only") }
         GatewayFold51("Connection settings", "", options, { options = !options }) {
             GatewayToggle51("PC Gateway", facts.enabled, ::changeGateway)
             val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }

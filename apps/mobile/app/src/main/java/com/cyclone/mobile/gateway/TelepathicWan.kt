@@ -78,11 +78,11 @@ internal object TelepathicWan {
         return try {TelepathicSummaryWire(root,e.binding,e.epoch)} finally {root.fill(0)}
     }
     fun recordCompletion(context:Context,id:String,started:Long,ended:Long,status:String) {
-        if(id.length !in 4..120 || ended<started || !GatewaySessionStore.enabled(context)) return
+        if(id.length !in 4..120 || ended<started) return
         val app=context.applicationContext
         worker.execute {
-            var added=false
-            configs(app).filter { started>=it.since }.forEach { cfg ->
+            var added=TelepathicDistanceLinks.record(app,id,started,ended,status)
+            if(GatewaySessionStore.enabled(app)) configs(app).filter { started>=it.since }.forEach { cfg ->
                 val state=when(status){"COMPLETED"->2;"FAILED"->3;else->4}
                 val run=UUID.nameUUIDFromBytes(cfg.binding+id.toByteArray(StandardCharsets.UTF_8))
                 GatewayV33TrustManager.withTelepathicTrust(app,cfg.trustId,cfg.epoch) {
@@ -100,9 +100,8 @@ internal object TelepathicWan {
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setBackoffCriteria(30_000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
     }
     fun resume(context:Context) {
-        if(!GatewaySessionStore.enabled(context))return
         worker.execute {
-            if(configs(context).any { e ->
+            if(TelepathicDistanceLinks.hasPending(context) || GatewaySessionStore.enabled(context) && configs(context).any { e ->
                 runCatching { TelepathicSenderQueue(context).use { it.peek(hex(e.binding),e.epoch)!=null } }.getOrDefault(false)
             })schedule(context)
         }
@@ -111,6 +110,7 @@ internal object TelepathicWan {
         worker.execute {
             var retry=false
             try {
+                retry=runCatching { TelepathicDistanceLinks.flush(context,stopped) }.getOrDefault(false)
                 if(GatewaySessionStore.enabled(context)) configs(context).forEach { cfg ->
                     if(stopped()||!live(context,cfg))return@forEach
                     TelepathicSenderQueue(context).use { queue ->

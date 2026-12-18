@@ -238,6 +238,12 @@
             android:label="Cyclone PC Gateway" />
 
         <activity
+            android:name=".gateway.TelepathicDistanceActivity"
+            android:exported="false"
+            android:label="Cyclone summary pairing"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".guided.RoutineTeachingHistoryActivity"
             android:exported="false" />
 
