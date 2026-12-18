@@ -153,7 +153,7 @@ object TaskPresentationProjector {
             it.status in setOf(OutcomeStageStatus.ACTIVE, OutcomeStageStatus.NEEDS_INPUT, OutcomeStageStatus.FAILED)
         } ?: stages.lastOrNull { it.status == OutcomeStageStatus.COMPLETED }
 
-        val currentMilestone = activeStage?.collapsedLine
+        val currentMilestone = task.controlTransition?.label ?: activeStage?.collapsedLine
             ?: compacted.lastOrNull {
                 it.state == SemanticStepState.ACTIVE || it.state == SemanticStepState.ACTION_NEEDED
             }?.label

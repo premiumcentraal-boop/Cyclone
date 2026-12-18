@@ -60,7 +60,10 @@ fun CycloneLiveMissionCard(mission: Mission) {
                 // Plan 38: a real pause (the mission holds at its next step) and Resume, through Task Kit.
                 TextButton(onClick = { com.cyclone.mobile.task.TaskCommands.send(context, "mission-${mission.id}",
                         if (mission.paused) com.cyclone.mobile.task.TaskCommand.Unpause else com.cyclone.mobile.task.TaskCommand.Pause) },
-                    shape = ContinuousRoundedRectangle(18.dp), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (mission.paused) "Resume" else "Pause") }
+                    enabled = mission.waitingFor != "Pausing…" && !mission.stopPending,
+                    shape = ContinuousRoundedRectangle(18.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (mission.waitingFor == "Pausing…") "Pausing…" else if (mission.paused) "Resume" else "Pause")
+                }
                 TextButton(onClick = { com.cyclone.mobile.task.TaskCommands.send(context, "mission-${mission.id}", com.cyclone.mobile.task.TaskCommand.Stop) }, shape = ContinuousRoundedRectangle(18.dp),
                     modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Stop the mission" }) { Text("Stop") }
             }
@@ -142,7 +145,11 @@ fun CycloneRecentMissions(limit: Int = 4) {
 
 private fun statusLabel(mission: Mission): String = when (mission.status) {
     MissionStatus.RUNNING -> "working · ${mission.turns} steps"
-    MissionStatus.WAITING -> "waiting for you"
+    MissionStatus.WAITING -> when {
+        mission.stopPending -> "stopping"
+        mission.paused -> if (mission.waitingFor == "Pausing…") "pausing" else "paused"
+        else -> "waiting for you"
+    }
     MissionStatus.COMPLETED -> "done"
     MissionStatus.GAVE_UP -> "not possible"
     MissionStatus.FAILED -> "failed"

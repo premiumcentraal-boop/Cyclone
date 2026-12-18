@@ -80,13 +80,14 @@ class PhoneMindToolbox(
      */
     private val nativeSkills: Boolean = true,
     private val fixtureOnly: Boolean = false,
+    private val runFence: com.cyclone.mobile.mind.mission.RunWorkFence? = null,
 ) : MindToolbox {
     /** The phone the Mind acts on; swapped by [rebind] when the mission changes plane. */
     @Volatile private var env: CycloneAgentEnvironmentApi = env
     /** Phone tools run one at a time inside this gate, so a plane switch happens only between steps. */
     val gate = MindStepGate()
     @Volatile private var planeNote: String? = null
-    private val refs = MindRefBook()
+    private var refs = MindRefBook()
     private var screen: AgentPageCard? = null
     private var controlsById: Map<String, AgentElementCandidate> = emptyMap()
     private var fresh = false
@@ -174,14 +175,45 @@ class PhoneMindToolbox(
             "\nOwner portrait attached: ${portPhoto != null}. Read its schema first using port_wait plugin=${s.optString("name")} port=value.in match={ask:schema}."
     }.orEmpty()
 
+    /** The newest live read only; invalidate coordinates and references created before the owner paused. */
+    fun freshAfterResume(): String? {
+        if (!allowed()) return null
+        invalidate()
+        screen = null
+        refs = MindRefBook()
+        controlsById = emptyMap()
+        fieldValues = emptyMap()
+        shotScale = null
+        shotSize = null
+        return observeAndRender(null).takeIf { it.ok }?.text
+    }
+
+    private fun allowed(): Boolean = !cancelled() && runFence?.permits() != false
+    private fun notAdmitted(waited: Long = 0L) = MindToolResult(
+        if (cancelled()) "NOT RUN: the owner stopped the mission."
+        else "NOT RUN: this decision ended at Pause. Look at the current screen before a new action.", ok = false, ownerWaitMs = waited)
+
+    private fun <T> admitted(denied: () -> T, block: () -> T): T {
+        if (!allowed()) return denied()
+        val control = runFence ?: return block()
+        return (control.begin() ?: return denied()).use { block() }
+    }
+
     override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult {
+        if (!allowed()) return notAdmitted()
         if (fixtureOnly && call.name !in FIXTURE_TOOLS) return MindToolResult.error("This benchmark tool is outside the fixture scope.")
         if (call.name !in PHONE_TOOLS) {
             // Handing the phone to the owner needs the main screen first.
-            if (call.name == "owner_takeover") runCatching { planes?.before(call.name, arguments) }
+            if (call.name == "owner_takeover" && planes != null) {
+                val refusal = admitted({ notAdmitted().text }) { runCatching { planes.before(call.name, arguments) }.getOrNull() }
+                if (refusal != null) return notAdmitted().takeIf { !allowed() } ?: MindToolResult.error(refusal)
+            }
+            if (!allowed()) return notAdmitted()
             return noted(dispatch(call, arguments))
         }
-        runCatching { planes?.before(call.name, arguments) }.getOrNull()?.let { refusal ->
+        (if (planes == null) null else admitted({ notAdmitted().text }) {
+            runCatching { planes.before(call.name, arguments) }.getOrNull()
+        })?.let { refusal ->
             return noted(MindToolResult(refusal, "${call.name}: not run here", ok = false))
         }
         val target = workspace?.let { workspaceTarget(call.name, arguments) }
@@ -195,7 +227,7 @@ class PhoneMindToolbox(
             }
         }
         val result = phoneStep(call, arguments)
-        runCatching { planes?.after(call.name, result) }
+        if (planes != null && !result.text.startsWith("NOT RUN:")) admitted({ Unit }) { runCatching { planes.after(call.name, result) }; Unit }
         workspace?.let { ws -> runCatching { if (result.changedScreen || !result.ok) ws.acted(call.name, target, result.ok) } }
         return noted(result)
     }
@@ -224,21 +256,21 @@ class PhoneMindToolbox(
 
     private fun phoneStep(call: MindToolCall, arguments: JSONObject): MindToolResult {
         // A locked phone or a dark screen is not the model's problem to solve: wait for the owner, then carry on.
-        val blocked = device.blocker() ?: return gate.step { dispatch(call, arguments) }
+        val blocked = device.blocker() ?: return gate.step { if (allowed()) dispatch(call, arguments) else notAdmitted() }
         owner.status("Unlock your phone to let Cyclone continue ($blocked)")
         var waited = 0L
-        while (device.blocker() != null && waited < ownerTimeoutMs && !cancelled()) {
+        while (device.blocker() != null && waited < ownerTimeoutMs && allowed()) {
             device.sleep(DEVICE_POLL_MS)
             waited += DEVICE_POLL_MS
         }
-        if (cancelled()) return MindToolResult("NOT RUN: the owner stopped the mission.", ok = false, ownerWaitMs = waited)
+        if (!allowed()) return notAdmitted(waited)
         device.blocker()?.let {
             return MindToolResult("NOT RUN: the phone is still unavailable ($it) after ${waited / 60_000} min. Wait with the wait tool or give up.",
                 "phone unavailable: $it", ok = false, ownerWaitMs = waited)
         }
         val result = gate.step {
             invalidate()
-            dispatch(call, arguments)
+            if (allowed()) dispatch(call, arguments) else notAdmitted()
         }
         return result.copy(text = "(The phone was $blocked; the owner made it available again.)\n\n${result.text}",
             ownerWaitMs = result.ownerWaitMs + waited)
@@ -446,6 +478,7 @@ class PhoneMindToolbox(
      * sensitive screen. Null when the screen can't be read.
      */
     fun stepScreen(image: Boolean = false): com.cyclone.mobile.mind.one.StepScreen? {
+        if (!allowed()) return null
         val observed = if (image) env.observeWithImage(goal) else env.observe(goal)
         val page = observed.page ?: return null
         val bound = bind(page)
@@ -951,7 +984,8 @@ class PhoneMindToolbox(
 
     private fun handoff(draft: String, result: MindToolResult): MindToolResult {
         typing.success()
-        val copied = device.copy(draft)
+        if (!allowed()) return notAdmitted()
+        val copied = admitted({ false }) { device.copy(draft) }
         val question = if (copied) "I wrote this but could not enter it. It's copied: tap the text box and paste, then tap Done. " +
             "Or tap Try again." else "I wrote this but could not enter it. Please type it in, then tap Done, or tap Try again:\n\n${draft.take(1_000)}"
         val reply = owner.ask(question, listOf("Done", "Try again"), ownerTimeoutMs)
@@ -1107,7 +1141,7 @@ class PhoneMindToolbox(
         val params = JSONObject().put("seconds", seconds)
         arguments.optString("label").takeIf { it.isNotBlank() }?.let { params.put("label", it.take(60)) }
         // Plan 29 (direct first): the clock's own contract without its screen; the clock app only when that is missing.
-        val direct = device.direct("timer", JSONObject(params.toString()))
+        val direct = admitted({ MindDirect(error = notAdmitted().text) }) { device.direct("timer", JSONObject(params.toString())) }
         if (direct.ok) return MindToolResult(
             if (direct.payload?.optBoolean("verified") == true) "Started a ${duration(seconds)} timer directly, without opening the clock app. " +
                 "The clock app shows it running in its notification."
@@ -1125,7 +1159,7 @@ class PhoneMindToolbox(
         val params = JSONObject().put("hour", hour).put("minute", minute)
         arguments.optString("label").takeIf { it.isNotBlank() }?.let { params.put("label", it.take(60)) }
         val time = "%02d:%02d".format(hour, minute)
-        val direct = device.direct("alarm", JSONObject(params.toString()))
+        val direct = admitted({ MindDirect(error = notAdmitted().text) }) { device.direct("alarm", JSONObject(params.toString())) }
         if (direct.ok) return MindToolResult(
             if (direct.payload?.optBoolean("verified") == true) "Set an alarm for $time directly, without opening the clock app. " +
                 "Android now lists it as the next alarm."
@@ -1143,11 +1177,11 @@ class PhoneMindToolbox(
      * consent that matters), and the action runs once more if they allow it.
      */
     private fun directCall(tool: String, params: JSONObject, what: String): MindDirect {
-        val first = device.direct(tool, params)
+        val first = admitted({ MindDirect(error = notAdmitted().text) }) { device.direct(tool, params) }
         if (first.ok || first.permissions.isEmpty()) return first
         owner.status("Asking you for access to $what")
-        if (!device.requestAccess(first.permissions)) return MindDirect(error = "The owner did not allow access to $what.")
-        return device.direct(tool, params)
+        if (!admitted({ false }) { device.requestAccess(first.permissions) }) return MindDirect(error = "The owner did not allow access to $what.")
+        return admitted({ MindDirect(error = notAdmitted().text) }) { device.direct(tool, params) }
     }
 
     private fun directRefusal(direct: MindDirect, what: String, alternative: String): MindToolResult =
@@ -1226,7 +1260,7 @@ class PhoneMindToolbox(
     }
 
     private fun actOnce(tool: String, params: JSONObject, done: String, ref: MindRef? = null, changesScreen: Boolean = true): MindToolResult {
-        if (cancelled()) return MindToolResult("NOT RUN: the owner stopped the mission.", ok = false)
+        if (!allowed()) return notAdmitted()
         if (!fresh) {
             // Mutations need the current observation in scope; refs survive the re-read by identity.
             env.observe(goal).page?.let(::bind)
@@ -1237,12 +1271,12 @@ class PhoneMindToolbox(
             }
         }
         humanPause(tool, ref)
-        if (cancelled()) return MindToolResult("NOT RUN: the owner stopped the mission.", ok = false)
+        if (!allowed()) return notAdmitted()
         owner.status(workspace?.narrate(done) ?: done)
         fresh = false
         // Read before the tap: what is in the message box now is what a send tap sends.
         val boxBefore = composerDraft()
-        var envelope = env.act(tool, params, goal)
+        var envelope = admitted<AgentActionEnvelope?>({ null }) { env.act(tool, params, goal) } ?: return notAdmitted()
         var waited = 0L
         // The policy check raises GATE_REQUIRED; Accessibility's own click interceptor reports a refused click as a
         // policy denial while it puts the same approval card up. Either way the owner decides; with no card, it is a no.
@@ -1277,7 +1311,7 @@ class PhoneMindToolbox(
                             ?: return finishAction(tool, null, "The owner approved, but ${ref.ref} \"${ref.label}\" is no longer on the screen.", false, waited, changesScreen)
                         retryParams.put("elementId", again.elementId)
                     }
-                    envelope = env.act(tool, retryParams, goal)
+                    envelope = admitted<AgentActionEnvelope?>({ null }) { env.act(tool, retryParams, goal) } ?: return notAdmitted(waited)
                     if (draft != null && envelope.androidExecutionOk) workspace?.sent(chatApp.orEmpty(), chat.orEmpty())
                 }
                 MindApproval.DECLINED -> return finishAction(tool, null, approval.change?.let { change ->
@@ -1538,7 +1572,7 @@ class PhoneMindToolbox(
         // The approval carries the exact text that replyNotification sends below: what the owner approves is what goes.
         val approval = owner.awaitApproval("send \"${text.take(300)}\" as a reply to $recipient in $app", ownerTimeoutMs, MindSend(text, recipient, app))
         return when (approval.outcome) {
-            MindApproval.APPROVED -> device.replyNotification(key, text)?.let { failure ->
+            MindApproval.APPROVED -> admitted({ notAdmitted(approval.waitedMs).text }) { device.replyNotification(key, text) }?.let { failure ->
                 MindToolResult("Not sent: $failure", "reply $id: failed", ok = false, ownerWaitMs = approval.waitedMs)
             } ?: MindToolResult("Sent the reply to ${target.title.take(60)} in $app from its notification (the owner approved it). " +
                 "Check it in the app only if the owner asked you to.", "reply $id: sent", ownerWaitMs = approval.waitedMs)
@@ -1875,7 +1909,7 @@ class PhoneMindToolbox(
         val boxes = codeBoxes(field)
         val split = boxes.size >= MIN_BOXES && boxes.size == code.length
         val ok = if (split) fillBoxes(boxes.map { it.identity }, code)
-        else link.fill(page, field, code) || (boxes.size == code.length && boxes.size >= MIN_BOXES && fillBoxes(boxes.map { it.identity }, code))
+        else admitted({ false }) { link.fill(page, field, code) } || (boxes.size == code.length && boxes.size >= MIN_BOXES && fillBoxes(boxes.map { it.identity }, code))
         invalidate()
         if (!ok) return CodeFill.FAILED
         device.sleep(CODE_SETTLE_MS)
@@ -1890,7 +1924,7 @@ class PhoneMindToolbox(
             val page = env.observe(goal).page ?: return false
             bind(page)
             val box = refs.all().firstOrNull { it.identity == identity } ?: return false
-            if (!link.fill(page, box, code[index].toString())) return false
+            if (!admitted({ false }) { link.fill(page, box, code[index].toString()) }) return false
         }
         return true
     }
@@ -1955,7 +1989,7 @@ class PhoneMindToolbox(
                 if (arguments.optString("source") != "attachment") return MindToolResult.error("Employee portraits must come from an owner attachment.")
                 portPhoto ?: return MindToolResult.error("Ask the owner to attach the employee portrait (PNG, JPEG or WebP, at most 4 MB).")
             } else null
-            val refused = link.sendTo(target, port, data, photo?.bytes, photo?.mime ?: "image/png", screen?.packageName)
+            val refused = admitted({ notAdmitted().text }) { link.sendTo(target, port, data, photo?.bytes, photo?.mime ?: "image/png", screen?.packageName) }
             return if (refused == null) MindToolResult("Queued $port for $target. This is not confirmation that an ID was generated; wait for its correlated completion result.", "port_send $port: queued")
                 else MindToolResult.error("Not sent: $refused")
         }
@@ -2005,7 +2039,7 @@ class PhoneMindToolbox(
                 }
             }
         }
-        val refused = runCatching { link.send(port, data, image, screen?.packageName) }.getOrElse { it.message ?: "it could not be queued" }
+        val refused = runCatching { admitted({ notAdmitted().text }) { link.send(port, data, image, screen?.packageName) } }.getOrElse { it.message ?: "it could not be queued" }
         return if (refused == null) MindToolResult("Sent on $port to the owner's PC.", "port_send $port: sent")
         else MindToolResult("Not sent on $port: $refused.", "port_send $port: not sent", ok = false)
     }

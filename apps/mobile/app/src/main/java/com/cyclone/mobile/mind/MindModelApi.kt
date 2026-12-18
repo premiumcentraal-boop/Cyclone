@@ -27,6 +27,7 @@ sealed class MindModelError(message: String) : Exception(message) {
     class RateLimited(message: String, val retryAfterMs: Long = 2_000) : MindModelError(message)
     class Transient(message: String) : MindModelError(message)
     class Deadline(message: String) : MindModelError(message)
+    class Paused : MindModelError("The decision was retired by Pause. Read the current screen before continuing.")
     class Cancelled : MindModelError("The mission was stopped.")
     class ToolsUnsupported(message: String) : MindModelError(message)
     class Fatal(message: String) : MindModelError(message)

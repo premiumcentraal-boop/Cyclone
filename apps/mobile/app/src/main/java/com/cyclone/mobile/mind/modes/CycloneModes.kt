@@ -82,7 +82,8 @@ object CycloneModes {
 
     private class Running(val id: String) : OverlayChromeRuntime.MissionHooks {
         @Volatile var stopped = false
-        override fun stop() { stopped = true }
+        override val taskId: String get() = id
+        override fun stopInstant(): Boolean { stopped = true; return true }
         override fun ownerText(text: String): Boolean {
             if (!CANCEL.matches(text.trim())) return false
             stopped = true
@@ -95,6 +96,7 @@ object CycloneModes {
 
     /** Stops a running Instant action (a new request, the owner's stop, "no" in Live). */
     fun cancel() { current?.stopped = true }
+    fun cancelExact(id: String): Boolean = current?.takeIf { it.id == id }?.stopInstant() == true
 
     /**
      * Routes [request] and carries it out. Returns at once; the work runs on its own thread and [done] is called with
@@ -105,9 +107,10 @@ object CycloneModes {
         val app = context.applicationContext
         MindMissions.live.value?.let { live ->
             AskLedger.routed(request, "mind", "mission", "a mission is running: the request goes to it", 0)
-            if (!MindMissions.start(app, request, attachment)) MindMissions.offer(app, request)
-            // Alpha 144: the request ends with the mission it went to, instead of staying "running" for good.
-            AskLedger.handed(request, "mind", "a mission was running", taskId = (MindMissions.live.value ?: live).let { "mission-${it.id}" })
+            // This new request may steer that mission or queue behind it. It must not get permission to cancel it.
+            val exact = MindMissions.startExact(app, request, attachment, onAccepted = { id -> AskLedger.bindTask(request, id) })
+            if (exact == null) MindMissions.offer(app, request, expectedFrontId = live.id)
+            AskLedger.handed(request, "mind", "a mission was running", taskId = exact)
             done(ModeResult(Mode.MIND, null, true, promoted = true))
             return
         }
@@ -176,6 +179,7 @@ object CycloneModes {
     private fun run(context: Context, request: String, settings: ModeSettings, voice: Boolean, reply: (ModeResult) -> Unit) {
         val running = Running("instant-${UUID.randomUUID()}")
         current = running
+        AskLedger.bindTask(request, running.id)
         OverlayChromeRuntime.attachMission(running)
         // Alpha.78: every run is timed and logged to the run history, stage by stage.
         val trace = ModesTrace(context, request, voice)
@@ -372,11 +376,10 @@ object CycloneModes {
     private fun mission(context: Context, request: String, attachment: com.cyclone.mobile.ui.overlay.TaskAttachment?, mode: Mode,
                         baton: RunBaton?, done: (ModeResult) -> Unit) {
         current?.let { OverlayChromeRuntime.detachMission(it) }
-        val started = MindMissions.start(context, request, attachment, handover = baton?.note(), flash = mode == Mode.FLASH)
-        if (!started) MindMissions.offer(context, request)
         val lane = if (mode == Mode.FLASH) Mode.FLASH else Mode.MIND
-        // Only a mission this request started is its own; a request queued behind another mission isn't that one's.
-        val taskId = if (started) MindMissions.live.value?.let { "mission-${it.id}" } else null
+        val taskId = MindMissions.startExact(context, request, attachment, handover = baton?.note(), flash = mode == Mode.FLASH,
+            onAccepted = { id -> AskLedger.handed(request, lane.name.lowercase(), baton?.reason, id) })
+        if (taskId == null) MindMissions.offer(context, request)
         // The handle() paths (an attachment, Always Mind) never pass through run()'s done: write the hand-over here too.
         if (baton == null) AskLedger.handed(request, lane.name.lowercase(), taskId = taskId)
         done(ModeResult(lane, null, true, promoted = true, handoverWhy = baton?.reason, taskId = taskId))

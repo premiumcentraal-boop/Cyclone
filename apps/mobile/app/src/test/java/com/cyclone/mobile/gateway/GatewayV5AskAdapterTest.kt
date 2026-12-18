@@ -27,7 +27,7 @@ class GatewayV5AskAdapterTest {
         GatewayV5AskAdapter.submit = { submitted += it }
         GatewayV5AskAdapter.currentTask = { snapshot }
         GatewayV5AskAdapter.stopTask = { stopped += it; true }
-        GatewayV5AskAdapter.stopInstant = { stopped += "instant" }
+        GatewayV5AskAdapter.stopInstant = { stopped += it; true }
         com.cyclone.mobile.mind.modes.AskLedger.clear()
     }
 
@@ -39,6 +39,7 @@ class GatewayV5AskAdapterTest {
         val id = GatewayV5AskAdapter.start(JSONObject().put("goal", "make it louder")).getString("requestId")
         assertTrue(id.startsWith("req-"))
         assertEquals("waiting", GatewayV5AskAdapter.status(JSONObject().put("requestId", id)).getJSONObject("request").getString("state"))
+        ledger.bindTask("make it louder", "instant-volume-own")
         ledger.routed("make it louder", "instant", "phone", "the phone model knows this one", 3)
         val running = GatewayV5AskAdapter.status(JSONObject().put("requestId", id))
         assertEquals("instant", running.getJSONObject("request").getString("lane"))
@@ -48,7 +49,7 @@ class GatewayV5AskAdapterTest {
         assertEquals("idle", running.getString("state"))
         val cancel = GatewayV5AskAdapter.cancel(JSONObject().put("requestId", id))
         assertTrue(cancel.getBoolean("cancelled"))
-        assertEquals(listOf("instant"), stopped)
+        assertEquals(listOf("instant-volume-own"), stopped)
         assertEquals("cancelled", cancel.getJSONObject("request").getString("state"))
         assertFalse(GatewayV5AskAdapter.cancel(JSONObject().put("requestId", id)).getBoolean("cancelled"))
         ledger.finished("thanks", "ignore", true, null)
@@ -178,6 +179,15 @@ class GatewayV5AskAdapterTest {
         ledger.handed("open reels", "flash", taskId = "mission-reels")
         assertTrue(GatewayV5AskAdapter.cancel(JSONObject().put("requestId", again)).getBoolean("cancelled"))
         assertEquals(listOf("mission-reels"), stopped)
+    }
+
+    @Test fun anUnboundOrQueuedRequestCannotStopAnotherRun() {
+        val ledger = com.cyclone.mobile.mind.modes.AskLedger
+        snapshot = task("mission-existing", TaskConsumerState.WORKING)
+        val queued = GatewayV5AskAdapter.start(JSONObject().put("goal", "queue after current")).getString("requestId")
+        ledger.routed("queue after current", "mind", "router", "goes next", 0)
+        assertFalse(GatewayV5AskAdapter.cancel(JSONObject().put("requestId", queued)).getBoolean("cancelled"))
+        assertTrue(stopped.isEmpty())
     }
 
     @Test

@@ -43,7 +43,7 @@ internal object GatewayV5AskAdapter {
     internal var stopTask: (String) -> Boolean = { taskId ->
         context?.let { TaskCommands.send(it, taskId, TaskCommand.Stop).handled } == true
     }
-    internal var stopInstant: () -> Unit = { OverlayChromeRuntime.stopVoiceRequest() }
+    internal var stopInstant: (String) -> Boolean = { com.cyclone.mobile.mind.modes.CycloneModes.cancelExact(it) }
     internal var currentTask: () -> TaskPresentationSnapshot? = {
         WorkspaceTasks.state.value?.let { TaskPresentationProjector.project(it) }
     }
@@ -108,15 +108,14 @@ internal object GatewayV5AskAdapter {
         if (entry.state in setOf("done", "failed", "cancelled")) {
             return JSONObject().put("cancelled", false).put("detail", "That request already ended.").put("request", entryJson(entry))
         }
-        val stopped = if (entry.lane in MISSION_LANES) {
-            (entry.taskId ?: currentTask()?.taskId)?.let(stopTask) == true
-        } else {
-            stopInstant()
-            true
-        }
-        val after = if (stopped) AskLedger.cancel(entry.requestId) ?: entry else entry
+        // An Ask request that hasn't bound an exact task cannot stop whichever task happens to be foreground.
+        val instant = entry.taskId?.startsWith("instant-") == true
+        val stopped = entry.taskId?.let { id ->
+            if (instant) stopInstant(id) else if (entry.lane in MISSION_LANES) stopTask(id) else false
+        } == true
+        val after = if (instant && stopped) AskLedger.cancel(entry.requestId) ?: entry else AskLedger.get(entry.requestId) ?: entry
         return JSONObject().put("cancelled", stopped)
-            .put("detail", if (stopped) "Stopped." else "Nothing was running for that request.")
+            .put("detail", if (stopped) "Stop requested for that mission." else "No active task is bound to that request; use its on-phone Stop control.")
             .put("request", entryJson(after))
     }
 

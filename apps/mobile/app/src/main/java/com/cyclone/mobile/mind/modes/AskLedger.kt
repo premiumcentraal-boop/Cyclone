@@ -31,11 +31,13 @@ object AskLedger {
         val taskId: String? = null,
         /** Plan 75: where the request's time and money went ([RunRecord]); the mission's part joins it when it ends. */
         val record: org.json.JSONObject? = null,
+        val budgetPaused: Boolean = false,
     ) {
         /** waiting (not routed yet), running, done, failed or cancelled. */
         val state: String get() = when {
             cancelled -> "cancelled"
             finishedAtMs != null -> if (ok == false) "failed" else "done"
+            budgetPaused -> "paused"
             routedAtMs != null -> "running"
             else -> "waiting"
         }
@@ -49,6 +51,12 @@ object AskLedger {
         entries += Entry(id, text.trim(), nowMs)
         while (entries.size > KEEP) entries.removeAt(0)
         id
+    }
+
+    /** Bind only a uniquely attributable request; equal concurrent prompts are not identity proof. */
+    fun bindTask(text: String, taskId: String) = synchronized(lock) {
+        entries.filter { it.text == text.trim() && it.taskId == null && it.finishedAtMs == null && !it.cancelled }
+            .singleOrNull()?.let { replace(it.copy(taskId = taskId)) }
     }
 
     /** The router decided: [lane] is the mode's name, [decider] who settled it. */
@@ -75,11 +83,26 @@ object AskLedger {
      */
     fun handed(text: String, lane: String, why: String? = null, taskId: String? = null, nowMs: Long = System.currentTimeMillis(),
                record: org.json.JSONObject? = null) =
-        update(text, nowMs, Long.MAX_VALUE) { it.finishedAtMs == null && !it.cancelled }?.let { entry ->
+        synchronized(lock) {
+            val candidates = entries.filter { it.text == text.trim() && it.finishedAtMs == null && !it.cancelled }
+            val entry = candidates.singleOrNull() ?: return@synchronized null
             replace(entry.copy(lane = lane, routedAtMs = entry.routedAtMs ?: nowMs,
                 why = why?.let { "handed up to $lane: $it" }?.take(160) ?: entry.why, taskId = taskId ?: entry.taskId,
                 record = record ?: entry.record))
         }
+
+    /** Workbench can keep following the same request; a parked budget is never a failed or stopped result. */
+    fun missionPaused(taskId: String, say: String) = synchronized(lock) {
+        entries.filter { it.taskId == taskId && it.finishedAtMs == null && !it.cancelled }.forEach {
+            replace(it.copy(budgetPaused = true, say = say.take(240)))
+        }
+    }
+
+    fun missionResumed(taskId: String) = synchronized(lock) {
+        entries.filter { it.taskId == taskId && it.budgetPaused && it.finishedAtMs == null && !it.cancelled }.forEach {
+            replace(it.copy(budgetPaused = false, say = null))
+        }
+    }
 
     /** Alpha 144: the mission [taskId] ended; every request it carried is done, failed or cancelled with it. */
     fun missionEnded(taskId: String, ok: Boolean, say: String?, cancelled: Boolean = false, nowMs: Long = System.currentTimeMillis(),
@@ -87,7 +110,7 @@ object AskLedger {
         synchronized(lock) {
             entries.filter { it.taskId == taskId && it.finishedAtMs == null && !it.cancelled }.forEach { entry ->
                 replace(entry.copy(finishedAtMs = nowMs, ok = ok, say = say?.take(240), cancelled = cancelled,
-                    record = RunRecord.merge(entry.record, record)))
+                    record = RunRecord.merge(entry.record, record), budgetPaused = false))
             }
         }
 

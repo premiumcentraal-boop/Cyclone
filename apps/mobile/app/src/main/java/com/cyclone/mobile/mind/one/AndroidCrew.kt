@@ -4,6 +4,8 @@ import com.cyclone.mobile.decisions.DReply
 import com.cyclone.mobile.decisions.DecisionsResult
 import com.cyclone.mobile.decisions.DecisionsWire
 import com.cyclone.mobile.mind.PhoneMindToolbox
+import com.cyclone.mobile.mind.mission.RunWorkFence
+import com.cyclone.mobile.mind.modes.TypedBox
 import com.cyclone.mobile.mind.decide.DecisionProvider
 import com.cyclone.mobile.mind.decide.Decisions
 import com.cyclone.mobile.mind.decide.ProviderTypedBox
@@ -68,23 +70,33 @@ object AndroidCrew {
      * provider that keeps missing the deadline is set aside for the run ([LaneMisses]). A move that can't be undone keeps
      * waiting for both, as before.
      */
-    fun board(key: String, ledger: Ledger, zdr: Boolean, clock: () -> Long = System::currentTimeMillis): StepBoard {
+    fun board(key: String, ledger: Ledger, zdr: Boolean, clock: () -> Long = System::currentTimeMillis,
+              runFence: RunWorkFence? = null): StepBoard {
         val misses = LaneMisses()
-        return StepBoard { request, ask -> race(key, ledger, zdr, clock, misses, request, ask) }
+        return StepBoard { request, ask -> race(key, ledger, zdr, clock, misses, request, ask, runFence) }
+    }
+
+    /** The race runs on other threads. Carry the caller's action generation into every outbound provider lane. */
+    private fun fenced(box: TypedBox, control: RunWorkFence?, version: Long): TypedBox = if (control == null) box else TypedBox { s, q ->
+        val admitted = control.begin(version) ?: return@TypedBox null
+        admitted.use { box.ask(s, q).takeIf { control.permits(version) } }
     }
 
     private fun race(key: String, ledger: Ledger, zdr: Boolean, clock: () -> Long, misses: LaneMisses,
-                     request: FusedBoard.Request, ask: FusedBoard.Ask): List<FusedBoard.Reading> {
+                     request: FusedBoard.Request, ask: FusedBoard.Ask, runFence: RunWorkFence?): List<FusedBoard.Reading> {
         val usable = DecisionProvider.entries.filter { it.usable }
         val waited = usable.filter { misses.waited(it.wire) }.ifEmpty { usable }
         if (waited.isEmpty()) return emptyList()
         val providers = waited
-        val lanes = providers.map { Lane(it.wire, ProviderTypedBox(key, it, STEP_DEADLINE_MS, "step", zdr), it.wire) }
+        val version = runFence?.generation() ?: 0L
+        if (runFence?.permits(version) == false) return emptyList()
+        val lanes = providers.map { Lane(it.wire, fenced(ProviderTypedBox(key, it, STEP_DEADLINE_MS, "step", zdr), runFence, version), it.wire) }
         val early = ask.step.risk == Risk.UNDOABLE && !ask.tripwire
         val result = DecisionRace(lanes, STEP_DEADLINE_MS, quorumGraceMs = EARLY_GRACE_MS).run(prompt = { lane ->
             val sees = providers.firstOrNull { it.wire == lane.provider }?.vision == true
             Prompt(if (sees) request.state else FusedBoard.textOnly(request.state), request.questions)
         }, quorum = { arrived -> early && arrived.any { settled(it.answer?.reply, ask) } })
+        if (runFence?.permits(version) == false) return emptyList()
         providers.forEach { p -> misses.record(p.wire, result.decided.any { it.provider == p.wire && it.answer != null }) }
         return result.decided.mapNotNull { arrival ->
             val answer = arrival.answer
@@ -101,10 +113,13 @@ object AndroidCrew {
      * screenshot only if it reads images, and the careful (lowest) yes counts ([FusedBoard.doneRead]). Before, one model
      * answered it while the comments said every model did.
      */
-    fun doneBoard(key: String, ledger: Ledger, zdr: Boolean, clock: () -> Long = System::currentTimeMillis): DoneBoard = DoneBoard { request ->
+    fun doneBoard(key: String, ledger: Ledger, zdr: Boolean, clock: () -> Long = System::currentTimeMillis,
+                  runFence: RunWorkFence? = null): DoneBoard = DoneBoard { request ->
         val providers = DecisionProvider.entries.filter { it.usable }
         if (providers.isEmpty()) return@DoneBoard emptyList()
-        val lanes = providers.map { Lane(it.wire, ProviderTypedBox(key, it, DONE_DEADLINE_MS, "done", zdr), it.wire) }
+        val version = runFence?.generation() ?: 0L
+        if (runFence?.permits(version) == false) return@DoneBoard emptyList()
+        val lanes = providers.map { Lane(it.wire, fenced(ProviderTypedBox(key, it, DONE_DEADLINE_MS, "done", zdr), runFence, version), it.wire) }
         DecisionRace(lanes, DONE_DEADLINE_MS).run(prompt = { lane ->
             val sees = providers.firstOrNull { it.wire == lane.provider }?.vision == true
             Prompt(if (sees) request.state else FusedBoard.textOnly(request.state), request.questions)

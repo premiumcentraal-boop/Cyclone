@@ -100,7 +100,11 @@ class MissionStore(private val root: File, private val keep: Int = 40) {
     /** After a restart nothing is running: live missions become interrupted, and old ones are pruned. */
     @Synchronized fun recover(now: Long, liveId: String? = null): List<Mission> {
         val all = list()
-        all.filter { it.status.live && it.id != liveId }.forEach { save(it.copy(status = MissionStatus.INTERRUPTED, waitingFor = null, updatedAtMs = now)) }
+        all.filter { it.status.live && it.id != liveId }.forEach {
+            save(if (it.stopPending) it.copy(status = MissionStatus.CANCELLED, stopPending = false, paused = false,
+                waitingFor = null, updatedAtMs = now, summary = "Stopped. Check the phone for any action already submitted.")
+            else it.copy(status = MissionStatus.INTERRUPTED, waitingFor = null, updatedAtMs = now))
+        }
         all.drop(keep).filter { !it.status.live }.forEach { delete(it.id) }
         return list()
     }

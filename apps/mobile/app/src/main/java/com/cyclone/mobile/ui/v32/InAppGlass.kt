@@ -263,7 +263,7 @@ internal fun InAppForegroundIndicator(snapshot: OverlayChromeSnapshot) {
                 com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.dispatch(com.cyclone.mobile.ui.overlay.OverlayUserAction.TAKE_CONTROL)
             },
             onStop = {
-                com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.dispatch(com.cyclone.mobile.ui.overlay.OverlayUserAction.STOP_TASK)
+                com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.dispatch(com.cyclone.mobile.ui.overlay.OverlayUserAction.STOP_TASK, expectedTaskId = snapshot.sessionId)
             },
         )
     }

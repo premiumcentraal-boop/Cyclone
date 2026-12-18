@@ -11,6 +11,7 @@ internal data class HomeCurrentTaskStatus(
 ) {
     companion object {
         fun from(task: WorkspaceTaskUi, moment: MomentKind?): HomeCurrentTaskStatus {
+            task.controlTransition?.let { return HomeCurrentTaskStatus(chipLabel = it.label) }
             val phase = task.phase
             if (phase == TaskPhase.STOPPED || phase == TaskPhase.DONE || phase == TaskPhase.FAILED)
                 return HomeCurrentTaskStatus()

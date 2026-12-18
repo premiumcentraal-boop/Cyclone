@@ -9,6 +9,7 @@ import com.cyclone.mobile.ai.ProviderLifecycleException
 import com.cyclone.mobile.ai.ProviderRequestPurpose
 import com.cyclone.mobile.ai.ProviderRequests
 import com.cyclone.mobile.ai.model.ModelRegistry
+import com.cyclone.mobile.mind.mission.RunWorkFence
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -25,9 +26,26 @@ class OpenRouterMindModel(
     private val traceId: String,
     private val cancellation: ProviderCancellation,
     private val cancelled: () -> Boolean,
+    private val runFence: RunWorkFence? = null,
     private val onPhase: (String, Long) -> Unit = { _, _ -> },
 ) : MindModel {
     override fun complete(request: MindModelRequest): MindModelReply {
+        val control = runFence ?: return request(request, cancelled)
+        val generation = control.generation()
+        fun retired(): Nothing = if (cancelled() || control.snapshot().stopping) throw MindModelError.Cancelled() else throw MindModelError.Paused()
+        val admission = control.begin(generation) ?: retired()
+        return admission.use {
+            try {
+                val result = request(request) { cancelled() || !control.permits(generation) }
+                if (!control.permits(generation)) retired()
+                result
+            } catch (error: MindModelError.Cancelled) {
+                if (!control.permits(generation)) retired() else throw error
+            }
+        }
+    }
+
+    private fun request(request: MindModelRequest, requestCancelled: () -> Boolean): MindModelReply {
         val body = body(request)
         val http = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
@@ -38,7 +56,7 @@ class OpenRouterMindModel(
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         val context = ProviderRequests.context(traceId, apiKey, id, ProviderRequestPurpose.MISSION, request.budgetMs,
-            cancellation, externallyCancelled = cancelled, onPhase = onPhase)
+            cancellation, externallyCancelled = requestCancelled, onPhase = onPhase)
         val started = System.currentTimeMillis()
         val reply = try {
             ProviderRequests.execute(http, context, ProviderRequests.missionHttp)

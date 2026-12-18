@@ -4,6 +4,7 @@ import com.cyclone.mobile.mind.MindConversation
 import com.cyclone.mobile.mind.MindMessage
 import com.cyclone.mobile.mind.MindModel
 import com.cyclone.mobile.mind.MindModelError
+import com.cyclone.mobile.mind.mission.RunWorkFence
 import com.cyclone.mobile.mind.MindModelReply
 import com.cyclone.mobile.mind.MindModelRequest
 import com.cyclone.mobile.mind.MindToolSpec
@@ -22,6 +23,7 @@ sealed interface WheelEnd {
     data class HandedBack(val lines: String) : WheelEnd
     data class Finished(val summary: String, val evidence: String? = null) : WheelEnd
     data class GaveUp(val summary: String) : WheelEnd
+    data class Paused(val summary: String) : WheelEnd
     data class Failed(val summary: String) : WheelEnd
     data object Cancelled : WheelEnd
 }
@@ -55,7 +57,7 @@ interface ConductorListener {
     fun onCheckpoint(score: Score, conversation: MindConversation) {}
 }
 
-enum class RunEnd { DONE, UNCONFIRMED, GAVE_UP, FAILED, STOPPED, CANCELLED }
+enum class RunEnd { DONE, UNCONFIRMED, GAVE_UP, FAILED, STOPPED, CANCELLED, PAUSED }
 
 data class ConductorOutcome(
     val end: RunEnd,
@@ -147,9 +149,11 @@ class Conductor(
     /** Plan 75: the owner's working time for this run (time waiting on the owner and paused doesn't count). Null: none. */
     private val workingMs: Long? = null,
     /** Working time a resumed run already spent. */
-    spentMs: Long = 0L,
+    private val spentMs: Long = 0L,
     /** Plan 75 alpha 147: the first officer's model for a Flash run (null: the captain answers everything, as before). */
     private val firstOfficer: ((Effort) -> MindModel)? = null,
+    private val runFence: RunWorkFence? = null,
+    private val afterResume: () -> Unit = {},
 ) {
     private var profile = profile
     var score: Score = (start ?: Score.start(runId, profile.difficulty, goalText, clock())).copy(difficulty = profile.difficulty)
@@ -185,6 +189,12 @@ class Conductor(
     private val startedAt = clock() - spentMs
     /** Time spent waiting for the owner (a check-in, a question) or paused: not working time. */
     private var waitedMs = 0L
+    private var observedGeneration = runFence?.generation() ?: 0L
+
+    private fun generation() = runFence?.snapshot()?.generation ?: 0L
+    private fun current(generation: Long) = !owner.cancelled() && !owner.paused() && runFence?.permits(generation) != false
+    private fun <T> scoped(generation: Long, work: () -> T): T =
+        if (runFence == null) work() else runFence.withGeneration(generation, work)
 
     /** The model for [effort]: the selected one, or the backup once the run switched to it. */
     /** Plan 75 alpha 147: the officer's model once built; set aside when it failed (the captain answers from then on). */
@@ -262,25 +272,48 @@ class Conductor(
             val next = nextStep()
             if (next == null) { finish(crew.finalAnswer()); continue }
             val (milestone, step) = next
+            val generation = generation()
+            if (!current(generation)) continue
             enter(milestone)
             profile.maxSteps?.let { max -> if (stepsRun.add(step.id) && stepsRun.size > max) { handover("the Flash run passed $max steps"); continue } }
             score = score.mark(step.id, StepState.RUNNING)
-            val outcome = runCatching { crew.run(step, score) }
-                .getOrElse { StepOutcome.NeedsMind(step, "crew_error", "The crew failed: ${it.message ?: it.javaClass.simpleName}") }
+            val outcome = scoped(generation) {
+                runCatching { crew.run(step, score) }
+                    .getOrElse { StepOutcome.NeedsMind(step, "crew_error", "The crew failed: ${it.message ?: it.javaClass.simpleName}") }
+            }
             drainCrew()
-            handle(outcome)
+            if (!current(generation) && outcome !is StepOutcome.Done) {
+                // A stale decision was not permission to cross a barrier or try the same mutation blindly.
+                if (owner.cancelled()) end(RunEnd.CANCELLED, "Stopped by the owner.")
+                holdWhilePaused()
+                retry(step)
+                wake(WakeKind.REPLAN, "resumed", "The owner paused this step. Read the current screen before any action; do not repeat an effect that may already have happened", step, screen = true)
+            } else handle(outcome)
             publish()
             checkpoint()
         }
     }
 
     private fun holdWhilePaused() {
-        if (!owner.paused()) return
-        score = score.event("pause", "Paused by the owner", clock())
-        publish()
-        waiting { while (owner.paused() && !owner.cancelled()) sleep(PAUSE_POLL_MS) }
         if (owner.cancelled()) end(RunEnd.CANCELLED, "Stopped by the owner.")
-        score = score.event("pause", "Resumed", clock())
+        val paused = owner.paused()
+        if (paused) {
+            score = score.event("pause", "Paused by the owner", clock())
+            publish()
+            waiting { while (owner.paused() && !owner.cancelled()) sleep(PAUSE_POLL_MS) }
+        }
+        if (owner.cancelled()) end(RunEnd.CANCELLED, "Stopped by the owner.")
+        val latest = generation()
+        if (paused || latest != observedGeneration) {
+            observedGeneration = latest
+            glance = null
+            movesSinceGlance.clear()
+            conversation.invalidateScreenImages()
+            conversation.forgetReasoning()
+            // Forget cached screen references; the next briefing or crew step must observe again.
+            scoped(latest, afterResume)
+            score = score.event("pause", "Resumed with fresh observations", clock())
+        }
     }
 
     private fun checkpoint() = runCatching { listener.onCheckpoint(score, conversation) }
@@ -359,6 +392,8 @@ class Conductor(
 
     /** Plan 69 §5.4: no work crosses a barrier while a review is open. */
     private fun barrier(o: StepOutcome.AtBarrier) {
+        holdWhilePaused()
+        val generation = generation()
         val milestone = milestoneOf(o.step.id)
         if (profile.reviews || profile.barrierReview) {
             if (awaitGlance()) return
@@ -380,8 +415,15 @@ class Conductor(
             }
         }
         score = score.event("barrier", "Crossing the barrier: ${line(o.step)}", clock(), o.step.id)
-        val res = runCatching { crew.actAt(o, score) }
-            .getOrElse { StepOutcome.NeedsMind(o.step, "crew_error", "The crew failed at the barrier: ${it.message}") }
+        if (!current(generation)) {
+            holdWhilePaused()
+            retry(o.step)
+            wake(WakeKind.REPLAN, "resumed", "The reviewed barrier became stale during Pause. Read the current screen; do not repeat an uncertain effect", o.step, screen = true)
+            return
+        }
+        val res = scoped(generation) {
+            runCatching { crew.actAt(o, score) }.getOrElse { StepOutcome.NeedsMind(o.step, "crew_error", "The crew failed at the barrier: ${it.message}") }
+        }
         drainCrew()
         // Acting at a barrier never stops at the same barrier again.
         if (res is StepOutcome.AtBarrier) { retry(o.step); wake(WakeKind.CONSULT, "barrier", "The move at the barrier couldn't be made", o.step, screen = true) }
@@ -395,7 +437,9 @@ class Conductor(
         val milestone = currentStep()?.let { milestoneOf(it.id)?.id } ?: ""
         if (milestone !in recovered) {
             recovered += milestone
-            val done = runCatching { crew.recover() }.getOrNull()
+            holdWhilePaused()
+            val g = generation()
+            val done = scoped(g) { runCatching { if (current(g)) crew.recover() else null }.getOrNull() }
             drainCrew()
             if (done != null) {
                 breaker.checkedIn()
@@ -492,7 +536,8 @@ class Conductor(
     /** The first call of a run, and of a handover: a plan must come back. */
     private fun plan(kind: WakeKind, trigger: String, reason: String, notes: List<String> = emptyList()) {
         val model = modelFor(kind)
-        if (profile.streams && model is StreamingMindModel) { streamPlan(model, kind, trigger, reason, notes); return }
+        // The current Android provider is nonstreaming. No speculative plan feed may cross a live Pause fence.
+        if (runFence == null && profile.streams && model is StreamingMindModel) { streamPlan(model, kind, trigger, reason, notes); return }
         var reply = think(kind, trigger, reason, screen = true, notes = notes)
         if (reply.plan == null && reply.kind in NEEDS_A_PLAN) {
             reply = think(kind, "no_plan", "No plan lines came back. Write the plan now, one JSON object per line.")
@@ -506,12 +551,20 @@ class Conductor(
 
     /** Appends a briefing, asks the mind, appends its reply and reads the typed decision. */
     private fun think(kind: WakeKind, trigger: String, reason: String, screen: Boolean = false, notes: List<String> = emptyList()): WakeReply {
-        awaitGlance()
-        awaitFeed()
-        if (profile.compacts && compactor.due(conversation, atBoundary = false)) compact((conversation.size() - KEEP_RECENT).coerceAtLeast(1))
-        val brief = brief(kind, trigger, reason, screen, notes)
-        conversation.add(MindMessage.User(brief.text, brief.imageDataUrl, MindMessage.User.Origin.HARNESS))
-        return answer(kind, trigger, reason, call(kind))
+        var needsFresh = screen
+        while (true) {
+            holdWhilePaused()
+            val generation = generation()
+            awaitGlance()
+            awaitFeed()
+            if (profile.compacts && compactor.due(conversation, atBoundary = false))
+                scoped(generation) { compact((conversation.size() - KEEP_RECENT).coerceAtLeast(1)) }
+            val brief = scoped(generation) { brief(kind, trigger, reason, needsFresh, notes) }
+            conversation.add(MindMessage.User(brief.text, brief.imageDataUrl, MindMessage.User.Origin.HARNESS))
+            val result = call(kind, generation)
+            if (result != null && current(generation)) return answer(kind, trigger, reason, result)
+            needsFresh = true
+        }
     }
 
     private fun brief(kind: WakeKind, trigger: String, reason: String, screen: Boolean, notes: List<String>): Briefing.Brief {
@@ -541,20 +594,23 @@ class Conductor(
      * which keeps it to the end; with no backup left, a rate limit is waited out (its Retry-After, at most
      * [MAX_RATE_WAIT_MS], [MAX_RATE_WAITS] times). Only then does the run fail.
      */
-    private fun call(kind: WakeKind): MindModelReply {
+    private fun call(kind: WakeKind, generation: Long): MindModelReply? {
         var lastError: Exception? = null
         var failures = 0
         var waits = 0
         while (true) {
             val model = modelFor(kind)
             if (owner.cancelled()) end(RunEnd.CANCELLED, "Stopped by the owner.")
+            if (!current(generation)) return null
             val started = clock()
             try {
-                val reply = model.complete(request())
+                val reply = scoped(generation) { model.complete(request()) }
                 record(kind, model, reply, clock() - started, ok = true)
                 lastAnswerFromOfficer = model === officerModel
                 lastAnswerKind = kind
                 return reply
+            } catch (_: MindModelError.Paused) {
+                return null
             } catch (error: MindModelError.Cancelled) {
                 end(RunEnd.CANCELLED, "Stopped by the owner.")
             } catch (error: Exception) {
@@ -596,10 +652,10 @@ class Conductor(
     /** Plan 75: the owner's working time is used up: an honest stop that can be continued, never a silent one. */
     private fun outOfTime() {
         val limit = workingMs ?: return
-        if (workedMs() < limit) return
+        if (workedMs() - spentMs < limit) return
         val minutes = (limit / 60_000L).coerceAtLeast(1L)
         score = score.event("time", "Working time used up ($minutes min)", clock())
-        end(RunEnd.GAVE_UP, "Used the $minutes minutes of working time before finishing. ${report()}")
+        end(RunEnd.PAUSED, "Paused after $minutes minutes of working time. Resume to continue. ${report()}")
     }
 
     private fun request() = MindModelRequest(conversation.toWire(true), if (usedWheel) wheel?.specs().orEmpty() else emptyList(), true, callMs)
@@ -784,6 +840,7 @@ class Conductor(
             }
             is WheelEnd.Finished -> finish(e.summary)
             is WheelEnd.GaveUp -> end(RunEnd.GAVE_UP, e.summary)
+            is WheelEnd.Paused -> end(RunEnd.PAUSED, e.summary)
             is WheelEnd.Failed -> end(RunEnd.FAILED, e.summary)
             WheelEnd.Cancelled -> end(RunEnd.CANCELLED, "Stopped by the owner.")
         }
@@ -823,7 +880,7 @@ class Conductor(
 
     // ---- glances ----------------------------------------------------------------------------------------------------
 
-    private class PendingGlance {
+    private class PendingGlance(val generation: Long) {
         private val lock = Object()
         @Volatile var result: Pair<WakeReply, MindModelReply?>? = null
             private set
@@ -844,7 +901,9 @@ class Conductor(
         awaitFeed()
         val brief = brief(WakeKind.GLANCE, trigger, reason, screen = false, notes = emptyList())
         conversation.add(MindMessage.User(brief.text, brief.imageDataUrl, MindMessage.User.Origin.HARNESS))
-        val pending = PendingGlance()
+        val generation = generation()
+        if (!current(generation)) return
+        val pending = PendingGlance(generation)
         glance = pending
         movesSinceGlance.clear()
         // Plan 75 alpha 150: a glance is the captain's review, in the background; the first officer answers the barrier check instead.
@@ -852,7 +911,7 @@ class Conductor(
         val request = request()
         glanceRunner {
             val started = clock()
-            val reply = runCatching { model.complete(request) }.getOrNull()
+            val reply = scoped(generation) { runCatching { if (current(generation)) model.complete(request) else null }.getOrNull() }
             pending.finish((reply?.let { WakeReply.read(it.text, goalText, "g$wakes.") } ?: WakeReply(WakeReply.Kind.CONTINUE, "the glance failed")) to reply)
             ledger.add(LedgerEntry(clock(), "mind", model.id, reply?.usage?.promptTokens ?: 0, 0, reply?.usage?.completionTokens ?: 0,
                 reply?.usage?.costUsd ?: 0.0, clock() - started, reply != null, stage = "glance"))
@@ -863,7 +922,7 @@ class Conductor(
         val g = glance ?: return
         val r = g.result ?: return
         glance = null
-        applyGlance(r)
+        if (current(g.generation)) scoped(g.generation) { applyGlance(r) }
     }
 
     /** Waits for an open glance and applies it. True when it changed the plan. */
@@ -871,7 +930,7 @@ class Conductor(
         val g = glance ?: return false
         val r = g.await(owner::cancelled) ?: end(RunEnd.CANCELLED, "Stopped by the owner.")
         glance = null
-        return applyGlance(r)
+        return current(g.generation) && scoped(g.generation) { applyGlance(r) }
     }
 
     private fun applyGlance(r: Pair<WakeReply, MindModelReply?>): Boolean {

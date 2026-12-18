@@ -97,14 +97,12 @@ object MindTaskController : TaskController {
     /** The task a command is for: its own open request first; the front card also answers what the owner sees now. */
     private val target = ThreadLocal<WorkspaceTaskUi?>()
 
-    private fun missionOf(task: WorkspaceTaskUi?): String? = task?.taskId?.removePrefix("mission-")
+    private fun missionOf(task: WorkspaceTaskUi?): String? = task?.taskId?.takeIf { it.startsWith(TaskEngines.MIND_TASK_PREFIX) }
+        ?.removePrefix(TaskEngines.MIND_TASK_PREFIX)?.takeIf(String::isNotBlank)
 
     private fun open(kind: OwnerRequestKind): com.cyclone.mobile.mind.mission.OwnerRequest? {
-        val id = missionOf(target.get())
-        id?.let { MindMissions.inbox.openFor(it) }?.takeIf { it.kind == kind }?.let { return it }
-        // A task behind the screen answers only its own requests; the front card answers the one on screen.
-        if (id != null && MindMissions.isBehind(id)) return null
-        return MindMissions.inbox.pending.value?.takeIf { it.kind == kind }
+        val id = missionOf(target.get()) ?: return null
+        return MindMissions.inbox.openFor(id)?.takeIf { it.kind == kind }
     }
 
     private fun answer(kind: OwnerRequestKind, response: OwnerResponse, ok: String): TaskCommandResult {
@@ -122,12 +120,12 @@ object MindTaskController : TaskController {
     override fun handle(task: WorkspaceTaskUi, command: TaskCommand): TaskCommandResult {
         target.set(task)
         try {
-            val id = missionOf(task)
-            // Plan 26 §6: a task working behind the screen can be stopped and answered; the screen stays the owner's.
+            val id = missionOf(task) ?: return TaskCommandResult.refused(engine, "That mission id is not valid.")
+            // Re-resolve the exact run after the bus matched the presentation; promotion can race with a button press.
+            if (command == TaskCommand.Stop) return stop(task, id)
+            if (MindMissions.find(id) == null) return TaskCommandResult.refused(engine, "That mission is not running.")
             ask(id, command)?.let { return it }
-            if (id != null && MindMissions.isBehind(id)) {
-                if (command == TaskCommand.Stop) return if (MindMissions.stop(id)) TaskCommandResult.done(engine, "Stopping that task.")
-                    else TaskCommandResult.refused(engine, "That task is not running.")
+            if (MindMissions.isBehind(id)) {
                 if (command.javaClass !in BEHIND_COMMANDS) return TaskCommandResult.refused(engine,
                     "That task works behind your screen; it comes to the front when the current one ends.")
             }
@@ -135,6 +133,18 @@ object MindTaskController : TaskController {
         } finally {
             target.remove()
         }
+    }
+
+    private fun stop(task: WorkspaceTaskUi, missionId: String): TaskCommandResult {
+        if (MindMissions.stop(missionId)) return TaskCommandResult.done(engine, "Stopping that mission.")
+        // Closing old presentation is allowed only if the matching task is visibly terminal. Never stop its successor.
+        if (task.phase in setOf(com.cyclone.mobile.runtime.background.TaskPhase.DONE,
+                com.cyclone.mobile.runtime.background.TaskPhase.FAILED, com.cyclone.mobile.runtime.background.TaskPhase.STOPPED) &&
+            WorkspaceTasks.clearClosedTask(task.taskId, task.sessionId)) {
+            AgentTaskNotificationRuntime.cancel(TaskCommands.context())
+            return TaskCommandResult.done(engine, "Closed the finished mission.")
+        }
+        return TaskCommandResult.refused(engine, "That mission is not running.")
     }
 
     private fun handleFront(task: WorkspaceTaskUi, command: TaskCommand): TaskCommandResult = when (command) {
@@ -147,14 +157,6 @@ object MindTaskController : TaskController {
         }
         is TaskCommand.Fill -> if (command.values.values.none { it.isNotBlank() }) TaskCommandResult.refused(engine, "No values were given.")
             else answer(OwnerRequestKind.VALUES, OwnerResponse.Values(command.values.filterValues { it.isNotBlank() }, command.remember), "Details sent.")
-        TaskCommand.Stop -> if (MindMissions.isLive()) {
-            OverlayChromeRuntime.dispatch(OverlayUserAction.STOP_TASK)
-            TaskCommandResult.done(engine, "Stopping the mission.")
-        } else {
-            WorkspaceTasks.clearClosedTask(task.taskId, task.sessionId)
-            AgentTaskNotificationRuntime.cancel(TaskCommands.context())
-            TaskCommandResult.done(engine, "Closed the finished mission.")
-        }
         TaskCommand.Done -> if (MindMissions.ownerDone()) TaskCommandResult.done(engine, "Cyclone has the phone back and continues.")
             else TaskCommandResult.refused(engine, "The mission is not running.")
         // Take over from an open question or check-in card: the mission hands the phone over itself and waits.
@@ -189,7 +191,7 @@ object MindTaskController : TaskController {
      * Plan 38: what the owner sends from the Ask bar while Cyclone works (Steer, Queue, Parallel) and a real Pause and
      * Resume, for the task they are viewing. Null for every other command.
      */
-    private fun ask(id: String?, command: TaskCommand): TaskCommandResult? {
+    private fun ask(id: String, command: TaskCommand): TaskCommandResult? {
         val context = TaskCommands.context()
         return when (command) {
             is TaskCommand.Steer -> if (MindMissions.steerTask(id, command.text)) TaskCommandResult.done(engine, "Changed: ${command.text.take(80)}")
@@ -198,9 +200,14 @@ object MindTaskController : TaskController {
                 ?: TaskCommandResult.refused(engine, "The queue is full.")
             is TaskCommand.Parallel -> MindMissions.parallelTask(context, command.text)?.let { TaskCommandResult.refused(engine, it) }
                 ?: TaskCommandResult.done(engine, "Also working on it, behind your screen.")
-            TaskCommand.Pause -> if (MindMissions.pause(context, id)) TaskCommandResult.done(engine, "Paused. Tap Resume to continue.")
-                else TaskCommandResult.refused(engine, "The mission is not running.")
-            TaskCommand.Unpause -> if (MindMissions.unpause(context, id)) TaskCommandResult.done(engine, "Continuing.")
+            TaskCommand.Pause -> when (MindMissions.pause(id)) {
+                com.cyclone.mobile.mind.mission.RunWorkFence.Phase.PAUSING ->
+                    TaskCommandResult.done(engine, "Pausing. Waiting for the current action to settle.")
+                com.cyclone.mobile.mind.mission.RunWorkFence.Phase.PAUSED ->
+                    TaskCommandResult.done(engine, "Paused. Tap Resume to continue.")
+                else -> TaskCommandResult.refused(engine, "That mission is not running.")
+            }
+            TaskCommand.Unpause -> if (MindMissions.unpause(id)) TaskCommandResult.done(engine, "Continuing.")
                 else TaskCommandResult.refused(engine, "The mission is not paused.")
             else -> null
         }

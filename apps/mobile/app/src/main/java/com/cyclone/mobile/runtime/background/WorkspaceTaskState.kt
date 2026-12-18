@@ -19,6 +19,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 enum class TaskPhase { STARTING, WORKING, PAUSED, REVIEW, HUMAN, DONE, FAILED, STOPPED }
+/** Ownership is still active until an admitted action settles; these are not terminal task phases. */
+enum class TaskControlTransition(val label: String) { PAUSING("Pausing…"), STOPPING("Stopping…") }
 data class WorkspaceTaskUi(
     val taskId: String,
     val sessionId: String? = null,
@@ -52,6 +54,7 @@ data class WorkspaceTaskUi(
     val startedAtMs: Long = 0L,
     /** The engine that runs this task (Task Kit). Null for tasks created before it was recorded; see TaskEngines.of. */
     val engine: com.cyclone.mobile.task.TaskEngine? = null,
+    val controlTransition: TaskControlTransition? = null,
 ) {
     val foreground get() = sessionId == "default-foreground" && workspaceId == null
     val working get() = phase == TaskPhase.STARTING || phase == TaskPhase.WORKING

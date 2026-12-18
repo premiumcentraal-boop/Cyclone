@@ -13,6 +13,7 @@ import com.cyclone.mobile.mind.MindToolResult
 import com.cyclone.mobile.mind.MindToolSpec
 import com.cyclone.mobile.mind.MindToolbox
 import com.cyclone.mobile.mind.OpenRouterMindModel
+import com.cyclone.mobile.mind.mission.RunWorkFence
 import com.cyclone.mobile.mind.PhoneMindToolbox
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,15 +33,15 @@ object AndroidMinds {
     const val OWNER_WAIT_MS = 30 * 60_000L
 
     fun brain(key: String, modelId: String, label: String, vision: Boolean, ownerEffort: String?, traceId: String,
-              cancellation: ProviderCancellation, cancelled: () -> Boolean): (Effort) -> MindModel {
-        val low = OpenRouterMindModel(key, modelId, label, vision, "low", traceId, cancellation, cancelled)
-        val full = OpenRouterMindModel(key, modelId, label, vision, ownerEffort, traceId, cancellation, cancelled)
+              cancellation: ProviderCancellation, runFence: RunWorkFence? = null, cancelled: () -> Boolean): (Effort) -> MindModel {
+        val low = OpenRouterMindModel(key, modelId, label, vision, "low", traceId, cancellation, cancelled, runFence)
+        val full = OpenRouterMindModel(key, modelId, label, vision, ownerEffort, traceId, cancellation, cancelled, runFence)
         return { effort -> if (effort == Effort.LOW) low else full }
     }
 
     fun luna(key: String, traceId: String, cancellation: ProviderCancellation, cancelled: () -> Boolean, ledger: Ledger,
-             clock: () -> Long = System::currentTimeMillis): StoryWriter {
-        val model = OpenRouterMindModel(key, LUNA, "GPT-6 Luna", false, null, traceId, cancellation, cancelled)
+             clock: () -> Long = System::currentTimeMillis, runFence: RunWorkFence? = null): StoryWriter {
+        val model = OpenRouterMindModel(key, LUNA, "GPT-6 Luna", false, null, traceId, cancellation, cancelled, runFence)
         return StoryWriter { instructions, material ->
             val started = clock()
             val messages = JSONArray()
@@ -82,7 +83,8 @@ object AndroidMinds {
         MindToolSpec.objectSchema("lines" to MindToolSpec.string("The plan lines, one JSON object per line."), required = listOf("lines")))
 
     fun wheel(primary: MindModel, backup: MindModel?, toolbox: MindToolbox, compactAt: CompactAt, listener: MindListener,
-              cancelled: () -> Boolean, paused: () -> Boolean): Wheel = object : Wheel {
+              cancelled: () -> Boolean, paused: () -> Boolean, runFence: RunWorkFence? = null,
+              freshAfterResume: () -> String? = { null }): Wheel = object : Wheel {
         override fun specs(): List<MindToolSpec> = toolbox.specs() + PLAN_WRITE
 
         override fun drive(conversation: MindConversation, why: String): WheelEnd {
@@ -100,13 +102,14 @@ object AndroidMinds {
             val chars = (compactAt.tokens ?: OFF_TOKENS) * Compactor.CHARS_PER_TOKEN
             val budget = MindBudget(maxContextChars = chars, workspaceChars = chars)
             val outcome = MindLoop(primary, backup, hands, budget, listener, cancelled = cancelled, paused = paused,
-                handBack = { lines != null }).run(conversation)
+                handBack = { lines != null }, runFence = runFence, freshAfterResume = freshAfterResume).run(conversation)
             return when (outcome.status) {
                 MindStatus.HANDED_BACK -> WheelEnd.HandedBack(lines.orEmpty())
                 MindStatus.COMPLETED -> WheelEnd.Finished(outcome.summary, outcome.evidence)
                 MindStatus.GAVE_UP -> WheelEnd.GaveUp(outcome.summary)
                 MindStatus.CANCELLED -> WheelEnd.Cancelled
-                MindStatus.FAILED, MindStatus.OUT_OF_BUDGET -> WheelEnd.Failed(outcome.summary)
+                MindStatus.OUT_OF_BUDGET -> WheelEnd.Paused(outcome.summary)
+                MindStatus.FAILED -> WheelEnd.Failed(outcome.summary)
             }
         }
     }
@@ -116,7 +119,8 @@ object AndroidMinds {
 
     /** Plan 72: two that decide (the board), one that proves (the DONE board); no side calls per step. */
     fun crew(toolbox: PhoneMindToolbox, key: String, ledger: Ledger, zdr: Boolean, breaker: Breaker, memory: MoveMemory?,
-             driverActive: () -> Boolean): Crew =
-        EngineCrew(AndroidCrew.eyes(toolbox), AndroidCrew.board(key, ledger, zdr), AndroidCrew.doneBoard(key, ledger, zdr), toolbox, breaker,
+             runFence: RunWorkFence? = null, driverActive: () -> Boolean): Crew =
+        EngineCrew(AndroidCrew.eyes(toolbox), AndroidCrew.board(key, ledger, zdr, runFence = runFence),
+            AndroidCrew.doneBoard(key, ledger, zdr, runFence = runFence), toolbox, breaker,
             memory = memory, now = android.os.SystemClock::uptimeMillis, driverActive = driverActive)
 }

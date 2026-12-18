@@ -454,6 +454,13 @@ private fun ComposerPanel(
     // (offering Steer / Queue / Parallel for it sent the choice to nothing).
     val mindTask = mindLive?.let { "mission-${it.id}" } ?: mindTaskId?.takeIf { task?.working == true }
     val mindPaused = mindLive?.paused == true
+    val stopCaptured = {
+        val id = mindTask ?: task?.taskId
+        if (id != null) com.cyclone.mobile.task.TaskCommands.send(context, id, com.cyclone.mobile.task.TaskCommand.Stop)
+        else OverlayChromeRuntime.dispatch(OverlayUserAction.STOP_TASK, expectedTaskId = snapshot.sessionId)
+        Unit
+    }
+
     var askOptions by remember { mutableStateOf<List<com.cyclone.mobile.task.AskWhileWorking.Option>?>(null) }
     LaunchedEffect(mindTask) { if (mindTask == null) askOptions = null }
     val sendWhileWorking: (() -> Unit)? = mindTask?.let { id -> {
@@ -570,7 +577,7 @@ private fun ComposerPanel(
                                             else onAction(OverlayUserAction.TAKE_CONTROL)
                                         }
                                     },
-                                    onStop = { if (runCurrent()) onAction(OverlayUserAction.STOP_TASK) },
+                                    onStop = { if (runCurrent()) stopCaptured() },
                                 )
                             }
                         } else if (runCard != null && runRoute != null) {
@@ -607,7 +614,7 @@ private fun ComposerPanel(
                                     if (mindPaused) com.cyclone.mobile.task.TaskCommand.Unpause else com.cyclone.mobile.task.TaskCommand.Pause)
                                 else onAction(OverlayUserAction.TAKE_CONTROL)
                             },
-                            onStop = { if (!OverlayGesturePassthrough.injectedRecently()) onAction(OverlayUserAction.STOP_TASK) },
+                            onStop = { if (!OverlayGesturePassthrough.injectedRecently()) stopCaptured() },
                         )
                         }
                     }
@@ -665,7 +672,7 @@ private fun ComposerPanel(
                                 if (mindPaused) com.cyclone.mobile.task.TaskCommand.Unpause else com.cyclone.mobile.task.TaskCommand.Pause)
                             else onAction(OverlayUserAction.TAKE_CONTROL)
                         },
-                        onStop = { if (!OverlayGesturePassthrough.injectedRecently()) onAction(OverlayUserAction.STOP_TASK) },
+                        onStop = { if (!OverlayGesturePassthrough.injectedRecently()) stopCaptured() },
                         onSendWhileWorking = sendWhileWorking,
                         onMenu = {
                             focusManager.clearFocus()

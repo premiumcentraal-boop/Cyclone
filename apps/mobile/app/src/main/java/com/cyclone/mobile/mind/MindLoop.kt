@@ -1,6 +1,7 @@
 package com.cyclone.mobile.mind
 
 import org.json.JSONObject
+import com.cyclone.mobile.mind.mission.RunWorkFence
 
 /** Limits for one mission. Working time excludes time spent waiting for the owner. */
 data class MindBudget(
@@ -89,6 +90,8 @@ class MindLoop(
     private val plansEnabled: Boolean = true,
     private val adaptiveEvidence: AdaptiveEvidence? = null,
     private val recoveryModel: MindModel? = null,
+    private val runFence: RunWorkFence? = null,
+    private val freshAfterResume: () -> String? = { null },
 ) {
     private var goalNoted = false
     private var model: MindModel = primary
@@ -97,6 +100,7 @@ class MindLoop(
     private var usage = MindUsage()
     private var turn = 0
     private var workedBefore = 0L
+    private var priorTurns = 0
     private var ownerWaited = 0L
     private var startedAt = 0L
     private var warned = false
@@ -109,34 +113,49 @@ class MindLoop(
 
     private fun working(): Long = workedBefore + (clock() - startedAt - ownerWaited).coerceAtLeast(0)
 
+    private fun sliceWorked(): Long = (working() - workedBefore).coerceAtLeast(0)
+
     /** Continue [conversation] (a fresh mission or a resumed journal) until the mission ends. */
     fun run(conversation: MindConversation, resumeFrom: MindCheckpoint? = null): MindOutcome {
         startedAt = clock()
         resumeFrom?.let {
             turn = it.turn
+            priorTurns = it.turn
             workedBefore = it.workingMs
             usage = it.usage
             native = native && it.nativeTools
         }
         var silentTurns = 0
+        var observedGeneration = runFence?.generation() ?: 0L
         workspace?.attach { conversation.all() }
         while (true) {
             if (cancelled()) return end(MindStatus.CANCELLED, "Stopped by the owner.", null, conversation)
-            if (turn >= budget.maxTurns) return end(MindStatus.OUT_OF_BUDGET, outOfBudget("turn limit reached", conversation), null, conversation)
-            val remaining = budget.workingMs - working()
-            if (remaining <= 0) return end(MindStatus.OUT_OF_BUDGET, outOfBudget("working time used up", conversation), null, conversation)
-            if (!warned && remaining <= budget.warnBeforeEndMs) {
-                warned = true
-                conversation.add(MindMessage.User(MindPrompt.budgetWarning((remaining / 60_000).coerceAtLeast(1)), origin = MindMessage.User.Origin.HARNESS))
-            }
-            if (paused()) {
+            val wasPaused = paused()
+            if (wasPaused) {
                 val from = clock()
                 listener.onNotice(turn, "Paused by the owner.")
                 while (paused() && !cancelled()) sleep(PAUSE_POLL_MS)
                 ownerWaited += (clock() - from).coerceAtLeast(0)
                 if (cancelled()) return end(MindStatus.CANCELLED, "Stopped by the owner.", null, conversation)
-                conversation.add(MindMessage.User(MindPrompt.PAUSED, origin = MindMessage.User.Origin.HARNESS))
                 listener.onNotice(turn, "Resumed.")
+            }
+            val generation = runFence?.snapshot()?.generation ?: 0L
+            if (runFence?.permits(generation) == false) continue
+            if (wasPaused || generation != observedGeneration) {
+                observedGeneration = generation
+                conversation.invalidateScreenImages()
+                conversation.forgetReasoning()
+                goalNoted = false
+                val evidence = runFence?.withGeneration(generation, freshAfterResume) ?: freshAfterResume.takeIf { runFence == null }?.invoke()
+                conversation.add(MindMessage.User(MindPrompt.PAUSED + evidence?.let { "\n\nFresh observation: $it" }.orEmpty(),
+                    origin = MindMessage.User.Origin.HARNESS))
+            }
+            if (turn - priorTurns >= budget.maxTurns) return end(MindStatus.OUT_OF_BUDGET, outOfBudget("turn limit reached", conversation), null, conversation)
+            val remaining = budget.workingMs - sliceWorked()
+            if (remaining <= 0) return end(MindStatus.OUT_OF_BUDGET, outOfBudget("working time used up", conversation), null, conversation)
+            if (!warned && remaining <= budget.warnBeforeEndMs) {
+                warned = true
+                conversation.add(MindMessage.User(MindPrompt.budgetWarning((remaining / 60_000).coerceAtLeast(1)), origin = MindMessage.User.Origin.HARNESS))
             }
             ownerSteers().filter(String::isNotBlank).forEach { text ->
                 val version = runCatching { toolbox.onSteer(text) }.getOrDefault(0)
@@ -174,11 +193,16 @@ class MindLoop(
                     "choose another available action, or pause if there is no verified safe route. Do not retry a refused approval.",
                     origin = MindMessage.User.Origin.HARNESS))
             }
-            val reply = when (val attempt = ask(conversation, remaining, recoveryModel.takeIf { recover })) {
+            val reply = when (val attempt = ask(conversation, generation, recoveryModel.takeIf { recover })) {
                 is Attempt.Reply -> attempt.reply
                 is Attempt.Stop -> return end(attempt.status, attempt.summary, null, conversation)
+                Attempt.Paused -> { workspace?.let { ws -> guarded { ws.endTurn(conversation) } }; continue }
             }
             usage += reply.usage
+            if (paused() || runFence?.permits(generation) == false) {
+                workspace?.let { ws -> guarded { ws.endTurn(conversation) } }
+                continue
+            }
             val assistant = MindMessage.Assistant(reply.text, reply.toolCalls, reply.reasoningDetails)
             conversation.add(assistant)
             listener.onAssistant(turn, assistant)
@@ -193,7 +217,7 @@ class MindLoop(
                 continue
             }
             silentTurns = 0
-            val ending = executeCalls(reply.toolCalls, conversation)
+            val ending = executeCalls(reply.toolCalls, conversation, generation)
             workspace?.let { ws ->
                 guarded { ws.endTurn(conversation) }
                 if (ending == null) guarded { ws.stepAdvice()?.let { conversation.add(MindMessage.User(it, origin = MindMessage.User.Origin.HARNESS)) } }
@@ -210,7 +234,7 @@ class MindLoop(
     }
 
     /** Runs the calls of one model turn in order. Every call gets a result so the conversation stays well formed. */
-    private fun executeCalls(calls: List<MindToolCall>, conversation: MindConversation): MindToolResult? {
+    private fun executeCalls(calls: List<MindToolCall>, conversation: MindConversation, generation: Long): MindToolResult? {
         val screens = mutableListOf<MindMessage.User>()
         var ending: MindToolResult? = null
         var stoppedBy: String? = null
@@ -220,8 +244,12 @@ class MindLoop(
                 ending != null -> MindToolResult("NOT RUN: the mission already ended with ${ending!!.ending?.name?.lowercase()}.", ok = false)
                 stoppedBy != null -> MindToolResult("NOT RUN: $stoppedBy changed the screen first. Look at the new screen and decide again.", ok = false)
                 cancelled() -> MindToolResult("NOT RUN: the owner stopped the mission.", ok = false)
+                paused() || runFence?.permits(generation) == false ->
+                    MindToolResult("NOT RUN: the owner paused this decision. Check the current screen after resuming.", ok = false)
                 call.name !in known -> MindToolResult.error("There is no tool named ${call.name}. Available: ${known.sorted().joinToString()}.")
-                else -> call.argumentsJson()?.let { arguments -> runTool(call, arguments) }
+                else -> call.argumentsJson()?.let { arguments ->
+                    if (runFence == null) runTool(call, arguments) else runFence.withGeneration(generation) { runTool(call, arguments) }
+                }
                     ?: MindToolResult.error("The arguments for ${call.name} were not valid JSON: ${call.arguments.take(200)}")
             }
             ownerWaited += result.ownerWaitMs.coerceAtLeast(0)
@@ -269,17 +297,19 @@ class MindLoop(
     private sealed class Attempt {
         data class Reply(val reply: MindModelReply) : Attempt()
         data class Stop(val status: MindStatus, val summary: String) : Attempt()
+        data object Paused : Attempt()
     }
 
     /** One model decision, with recovery: wait out rate limits, retry transient trouble, switch to the backup model. */
-    private fun ask(conversation: MindConversation, remainingMs: Long, overrideModel: MindModel? = null): Attempt {
+    private fun ask(conversation: MindConversation, generation: Long, overrideModel: MindModel? = null): Attempt {
         var transient = 0
         var rateLimited = 0
         var deadlines = 0
         var toolsFallback = false
         while (true) {
             if (cancelled()) return Attempt.Stop(MindStatus.CANCELLED, "Stopped by the owner.")
-            val left = budget.workingMs - working()
+            if (paused() || runFence?.permits(generation) == false) return Attempt.Paused
+            val left = budget.workingMs - sliceWorked()
             if (left <= 0) return Attempt.Stop(MindStatus.OUT_OF_BUDGET, outOfBudget("working time used up", conversation))
             val attemptModel = overrideModel ?: model
             listener.onModelStart(turn, attemptModel)
@@ -287,7 +317,10 @@ class MindLoop(
             val request = MindModelRequest(conversation.toWire(native, tail), toolbox.specs(), native,
                 budget.perCallMs.coerceAtMost(left.coerceAtLeast(MIN_CALL_MS)))
             try {
-                return Attempt.Reply(attemptModel.complete(request))
+                return Attempt.Reply(if (runFence == null) attemptModel.complete(request)
+                    else runFence.withGeneration(generation) { attemptModel.complete(request) })
+            } catch (_: MindModelError.Paused) {
+                return Attempt.Paused
             } catch (error: MindModelError.Cancelled) {
                 return Attempt.Stop(MindStatus.CANCELLED, "Stopped by the owner.")
             } catch (error: MindModelError.ToolsUnsupported) {
@@ -350,7 +383,7 @@ class MindLoop(
 
     private fun pause(ms: Long) {
         val until = clock() + ms
-        while (clock() < until && !cancelled()) sleep(minOf(250L, until - clock()).coerceAtLeast(1))
+        while (clock() < until && !cancelled() && !paused()) sleep(minOf(250L, until - clock()).coerceAtLeast(1))
     }
 
     private fun outOfBudget(why: String, conversation: MindConversation): String {

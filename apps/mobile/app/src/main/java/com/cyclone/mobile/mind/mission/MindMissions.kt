@@ -80,12 +80,19 @@ object MindMissions {
     @Volatile private var memory: com.cyclone.mobile.mind.MindMemory? = null
 
     /** One running mission and everything that belongs to it alone. */
-    private class Run(initial: Mission, @Volatile var front: Boolean) {
+    private class Run(initial: Mission, @Volatile var front: Boolean, val context: Context) {
         val id: String = initial.id
         val taskId = "mission-$id"
         val startedAt = System.currentTimeMillis()
         @Volatile var mission: Mission = initial
         @Volatile var stopRequested = false
+        val fence = RunWorkFence()
+        val controlLock = Any()
+        val paused get() = fence.snapshot().holding
+        val hooks = object : OverlayChromeRuntime.MissionHooks {
+            override val taskId = this@Run.taskId
+            override fun ownerText(text: String): Boolean = steerExact(id, text)
+        }
         @Volatile var foregroundTicket: MissionForegroundHandoff.Ticket? = null
         @Volatile var foregroundProblem: String? = null
         /** Plan 42: the baton from a lower mode, and whether this is a Flash run. */
@@ -99,8 +106,6 @@ object MindMissions {
         val ownerMessages = ConcurrentLinkedQueue<String>()
         /** Plan 38: the owner's steers; each becomes a new goal version at the next step. */
         val steers = ConcurrentLinkedQueue<String>()
-        /** Plan 38: paused by the owner; the loop holds before its next step. */
-        @Volatile var paused = false
         /** Saves a change to the mission (set while it runs). */
         @Volatile var saver: (((Mission) -> Mission) -> Unit)? = null
         @Volatile var thread: Thread? = null
@@ -111,11 +116,6 @@ object MindMissions {
         @Volatile var trail: com.cyclone.mobile.mind.learn.MindTrailRecorder? = null
         /** The task card while behind; the front mission's card lives in [WorkspaceTasks]. */
         @Volatile var card: WorkspaceTaskUi? = null
-    }
-
-    private val hooks = object : OverlayChromeRuntime.MissionHooks {
-        override fun stop() = MindMissions.stop()
-        override fun ownerText(text: String): Boolean = steer(text)
     }
 
     fun enabled(context: Context): Boolean =
@@ -226,10 +226,15 @@ object MindMissions {
             val running = synchronized(lock) { runs.keys.toSet() }
             // A mission that was working moments ago died with the process, not by the owner's choice.
             resumeCandidate = missions.list().firstOrNull {
-                it.status == MissionStatus.RUNNING && it.id !in running &&
+                it.status == MissionStatus.RUNNING && !it.paused && !it.stopPending && it.id !in running &&
                     now - it.updatedAtMs <= AUTO_RESUME_WINDOW_MS && it.resumes < AUTO_RESUME_LIMIT
             }?.id
-            missions.recover(now, liveState.value?.id)
+            missions.recover(now, liveState.value?.id).filter { it.id !in running }.forEach { mission ->
+                // The mission metadata may have made it to disk just before the transaction that finalizes its trace.
+                // This writes only missing trace state; finish() is idempotent and never replays a phone action.
+                if (mission.status in setOf(MissionStatus.COMPLETED, MissionStatus.PAUSED, MissionStatus.CANCELLED,
+                        MissionStatus.GAVE_UP, MissionStatus.FAILED)) runCatching { persistTrace(context, mission, mission.traceId) }
+            }
         }
         historyState.value = missions.list()
     }
@@ -272,8 +277,9 @@ object MindMissions {
      * §6), otherwise it waits as "Runs next" (A42-8); anything else steers the front mission. Returns the new task's
      * goal, or null when it steered.
      */
-    fun offer(context: Context, text: String): String? {
-        if (!isLive() || !MissionQueue.isNewTask(text)) { steer(text); return null }
+    fun offer(context: Context, text: String, expectedFrontId: String? = null): String? {
+        val target = expectedFrontId ?: frontRun()?.id
+        if (!isLive() || !MissionQueue.isNewTask(text)) { target?.let { steerExact(it, text) }; return null }
         val goal = text.trim().take(2_000)
         if (admission(context, goal) is Crew.Admit.Behind) {
             val id = newId()
@@ -283,7 +289,7 @@ object MindMissions {
                 return goal
             }
         }
-        val next = queue(context).add(text) ?: run { steer(text); return null }
+        val next = queue(context).add(text) ?: run { target?.let { steerExact(it, text) }; return null }
         frontCard { it.copy(message = "Runs next: ${next.goal.take(80)}") }
         return next.goal
     }
@@ -309,11 +315,18 @@ object MindMissions {
      * [handover] is plan 42's baton: what a lower mode (Instant) already did and why it stopped, read before anything
      * else so the mission continues instead of redoing it. [flash] asks for a quick run (OneMind's Flash profile).
      */
-    fun start(context: Context, goal: String, attachment: TaskAttachment? = null, handover: String? = null, flash: Boolean = false): Boolean {
+    fun start(context: Context, goal: String, attachment: TaskAttachment? = null, handover: String? = null, flash: Boolean = false): Boolean =
+        startExact(context, goal, attachment, handover, flash) != null
+
+    internal fun startExact(context: Context, goal: String, attachment: TaskAttachment? = null, handover: String? = null,
+                            flash: Boolean = false, onAccepted: (String) -> Unit = {}): String? {
         val app = context.applicationContext
         val now = System.currentTimeMillis()
         val mission = Mission(newId(), goal.trim().take(2_000), MissionStatus.RUNNING, now, now, "", "")
-        return launch(app, mission, resume = null, attachment = attachment, front = true, handover = handover, flash = flash)
+        return "mission-${mission.id}".takeIf {
+            launch(app, mission, resume = null, attachment = attachment, front = true, handover = handover,
+                flash = flash, onAccepted = onAccepted)
+        }
     }
 
     /**
@@ -382,19 +395,21 @@ object MindMissions {
             MissionStatus.INTERRUPTED -> "Cyclone was stopped or restarted"
             else -> "it failed and the owner asked to try again"
         }
-        return launch(app, mission.copy(status = MissionStatus.RUNNING, resumes = mission.resumes + 1, summary = ""), journal, null, reason, front = true)
+        // A retry after a genuine failure is a new attempt; the previous terminal receipt remains immutable.
+        val next = if (mission.status == MissionStatus.FAILED) mission.copy(id = newId(), traceId = null,
+            createdAtMs = System.currentTimeMillis()) else mission
+        return launch(app, next.copy(status = MissionStatus.RUNNING, resumes = mission.resumes + 1, summary = "",
+            paused = false, stopPending = false, waitingFor = null), journal, null, reason, front = true)
     }
 
-    /** Stops the front mission (the overlay's Stop). Missions behind it keep working; the oldest comes to the front. */
-    fun stop() {
-        val front = synchronized(lock) { runs.values.firstOrNull { it.front } } ?: return
-        stop(front.id)
-    }
-
-    /** Stops one mission, front or behind. False when it is not running. */
+    /** Stops one exact mission, front or behind. A vanished id never addresses its successor. */
     fun stop(missionId: String): Boolean {
         val run = synchronized(lock) { runs[missionId] } ?: return false
-        run.stopRequested = true
+        synchronized(run.controlLock) {
+            if (!run.fence.stop()) return false
+            run.stopRequested = true
+            controlChanged(run)
+        }
         MindMissionService.cancelPending(run.foregroundTicket)
         run.planes?.releaseGate()
         run.cancellation.cancel()
@@ -406,8 +421,8 @@ object MindMissions {
 
     // ---- plan 38 (alpha.68): steer, queue, parallel, pause ------------------------------------------------------------
 
-    /** The task the owner is viewing, or the front task. */
-    private fun viewed(missionId: String?): Run? = synchronized(lock) { missionId?.let { runs[it] } } ?: frontRun()
+    /** Only an omitted id means the front task. A stale explicit id means no task. */
+    private fun viewed(missionId: String?): Run? = if (missionId == null) frontRun() else synchronized(lock) { runs[missionId] }
 
     /**
      * Steer: the owner changes the task they are viewing. An open question of that task takes it as the answer;
@@ -421,7 +436,7 @@ object MindMissions {
             if (inbox.respond(request.id, OwnerResponse.Answer(clean))) return true
         }
         run.steers += clean
-        if (run.paused) run.paused = false
+        // A new instruction does not implicitly release Pause.
         return true
     }
 
@@ -455,23 +470,41 @@ object MindMissions {
         } else "Cyclone could not start it."
     }
 
-    /** Pause: the mission holds before its next step. The screen and app stay as they are. */
-    fun pause(context: Context, missionId: String?): Boolean {
-        val run = viewed(missionId) ?: return false
-        if (run.paused) return true
-        run.paused = true
-        run.saver?.invoke { it.copy(paused = true, status = MissionStatus.WAITING, waitingFor = "Paused") }
-        card(context, run) { it.copy(phase = com.cyclone.mobile.runtime.background.TaskPhase.PAUSED, message = "Paused. Tap Resume to continue.") }
-        return true
+    /** The returned phase is what actually settled, not a promise that an Android gesture was revoked. */
+    fun pause(missionId: String): RunWorkFence.Phase? {
+        val run = viewed(missionId) ?: return null
+        return synchronized(run.controlLock) {
+            if (!run.fence.pause()) return null
+            controlChanged(run)
+            run.fence.snapshot().phase
+        }
     }
 
-    fun unpause(context: Context, missionId: String?): Boolean {
+    fun unpause(missionId: String): Boolean {
         val run = viewed(missionId) ?: return false
-        if (!run.paused) return false
-        run.paused = false
-        run.saver?.invoke { it.copy(paused = false, status = MissionStatus.RUNNING, waitingFor = null) }
-        card(context, run) { it.copy(phase = com.cyclone.mobile.runtime.background.TaskPhase.WORKING, message = "Continuing.") }
-        return true
+        return synchronized(run.controlLock) {
+            if (!run.fence.resume()) return false
+            run.saver?.invoke { it.copy(paused = false, status = MissionStatus.RUNNING, waitingFor = null) }
+            card(run.context, run) { it.copy(phase = TaskPhase.WORKING, message = "Checking the current screen…", controlTransition = null) }
+            if (run.front) OverlayChromeRuntime.missionStatus(run.taskId, "Checking the current screen…")
+            true
+        }
+    }
+
+    private fun controlChanged(run: Run) = synchronized(run.controlLock) {
+        val snapshot = run.fence.snapshot()
+        if (!snapshot.holding && !snapshot.stopping) return@synchronized
+        run.saver?.invoke { it.copy(status = MissionStatus.WAITING, paused = snapshot.holding,
+            stopPending = snapshot.stopping, waitingFor = controlCopy(snapshot.phase)) }
+        card(run.context, run) { it }
+        if (run.front) OverlayChromeRuntime.missionStatus(run.taskId, controlCopy(snapshot.phase))
+    }
+
+    private fun controlCopy(phase: RunWorkFence.Phase) = when (phase) {
+        RunWorkFence.Phase.PAUSING -> "Pausing…"
+        RunWorkFence.Phase.PAUSED -> "Paused"
+        RunWorkFence.Phase.STOPPING, RunWorkFence.Phase.STOPPED -> "Stopping…"
+        else -> "Checking the current screen…"
     }
 
     fun isPaused(missionId: String?): Boolean = viewed(missionId)?.paused == true
@@ -494,10 +527,15 @@ object MindMissions {
      * new instruction the model reads at its next turn.
      */
     fun steer(text: String): Boolean {
-        val front = frontRun() ?: return false
+        return frontRun()?.let { steerExact(it.id, text) } ?: false
+    }
+
+    private fun steerExact(id: String, text: String): Boolean {
+        val front = viewed(id) ?: return false
+        if (front.stopRequested) return false
         val clean = text.trim().take(2_000)
         if (clean.isBlank()) return true
-        (inbox.openFor(front.id) ?: inbox.pending.value)?.let { request ->
+        inbox.openFor(front.id)?.let { request ->
             when (request.kind) {
                 OwnerRequestKind.QUESTION -> if (inbox.respond(request.id, OwnerResponse.Answer(clean))) return true
                 OwnerRequestKind.CONTROL -> if (clean.lowercase() in setOf("done", "ok", "klaar", "go")) {
@@ -553,12 +591,13 @@ object MindMissions {
 
     private fun launch(context: Context, initial: Mission, resume: MissionJournal?, attachment: TaskAttachment?, resumeReason: String = "",
                        front: Boolean, handover: String? = null, flash: Boolean = false, signup: String? = null,
-                       setup: com.cyclone.mobile.mind.signup.AccountSetupPlan? = null): Boolean {
+                       setup: com.cyclone.mobile.mind.signup.AccountSetupPlan? = null, onAccepted: (String) -> Unit = {}): Boolean {
         synchronized(lock) {
             if (front && runs.values.any { it.front }) return false
             if (!front && runs.values.none { it.front }) return false
             if (initial.id in runs) return false
-            val run = Run(initial, front)
+            val run = Run(initial, front, context)
+            run.fence.onDrained = { controlChanged(run) }
             run.handover = handover?.trim()?.take(1_500)?.takeIf { it.isNotBlank() }
             run.flash = initial.lab?.variant?.mode?.let { it == LabMode.FLASH } ?: flash
             run.signup = signup
@@ -569,13 +608,14 @@ object MindMissions {
             runs[run.id] = run
             if (front) {
                 liveState.value = initial
-                OverlayChromeRuntime.attachMission(hooks)
+                OverlayChromeRuntime.attachMission(run.hooks)
             } else {
                 inbox.label(run.id, Crew.label(initial.goal))
                 publishBehind()
             }
             val thread = Thread({ execute(context, run, resume, attachment, resumeReason) }, "cyclone-mind-${run.id.takeLast(6)}")
             run.thread = thread
+            onAccepted(run.taskId)
             thread.start()
         }
         return true
@@ -589,11 +629,20 @@ object MindMissions {
 
     /** Updates [run]'s task card: the front card in [WorkspaceTasks], a behind card in its own notification. */
     private fun card(context: Context, run: Run, change: (WorkspaceTaskUi) -> WorkspaceTaskUi) {
+        fun project(next: WorkspaceTaskUi): WorkspaceTaskUi = when (val phase = run.fence.snapshot().phase) {
+            RunWorkFence.Phase.PAUSING -> next.copy(phase = TaskPhase.WORKING, message = controlCopy(phase),
+                controlTransition = com.cyclone.mobile.runtime.background.TaskControlTransition.PAUSING, interruption = null)
+            RunWorkFence.Phase.PAUSED -> next.copy(phase = TaskPhase.PAUSED, message = controlCopy(phase),
+                controlTransition = null, interruption = null)
+            RunWorkFence.Phase.STOPPING, RunWorkFence.Phase.STOPPED -> next.copy(phase = TaskPhase.WORKING, message = controlCopy(phase),
+                controlTransition = com.cyclone.mobile.runtime.background.TaskControlTransition.STOPPING, interruption = null)
+            else -> next
+        }
         if (run.front) {
-            WorkspaceTasks.update(run.taskId, change)
+            WorkspaceTasks.update(run.taskId) { project(change(it)) }
             return
         }
-        val next = change(run.card ?: baseCard(run.mission))
+        val next = project(change(run.card ?: baseCard(run.mission)))
         synchronized(lock) {
             run.card = next
             publishBehind()
@@ -627,6 +676,7 @@ object MindMissions {
     private fun failForeground(run:Run,why:String){
         run.foregroundProblem=why
         run.stopRequested=true
+        run.fence.stop()
         run.planes?.releaseGate()
         run.cancellation.cancel()
     }
@@ -647,7 +697,7 @@ object MindMissions {
         inbox.label(run.id, null)
         BehindNotifications.cancel(context, run.taskId)
         liveState.value = run.mission
-        OverlayChromeRuntime.attachMission(hooks)
+        OverlayChromeRuntime.attachMission(run.hooks)
         val task = (card ?: baseCard(run.mission)).copy(message = "Now in front: ${card?.message ?: "working"}".take(160))
         runCatching { WorkspaceTasks.publishStart(task) }.onFailure { WorkspaceTasks.update(run.taskId) { task } }
         com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.start(context)
@@ -672,11 +722,15 @@ object MindMissions {
     private fun execute(context: Context, run: Run, resume: MissionJournal?, attachment: TaskAttachment?, resumeReason: String) {
         val missions = store(context)
         val taskId = run.taskId
-        fun save(change: (Mission) -> Mission) {
-            val next = change(run.mission).copy(updatedAtMs = System.currentTimeMillis())
+        fun save(change: (Mission) -> Mission) = synchronized(run.controlLock) {
+            var next = change(run.mission).copy(updatedAtMs = System.currentTimeMillis())
+            val control = run.fence.snapshot()
+            if (next.status.live && (control.holding || control.stopping)) next = next.copy(status = MissionStatus.WAITING,
+                paused = control.holding, stopPending = control.stopping, waitingFor = controlCopy(control.phase))
             run.mission = next
             if (run.front) liveState.value = next else synchronized(lock) { publishBehind() }
             runCatching { missions.save(next) }
+            Unit
         }
         run.saver = ::save
         val mission0 = run.mission
@@ -706,12 +760,14 @@ object MindMissions {
             require(primaryId.isNotBlank()) { "Choose a verified model in Cyclone's AI settings first." }
             val backupId = if (variant != null) null else OpenRouterCatalogStore.backupId(context).takeIf { it.isNotBlank() }
             val effort = variant?.effort ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("openrouter_reasoning_effort", "medium")
-            traceId = run.mission.traceId?.takeIf { resume != null } ?: AgentTraceRuntime.start(context, run.mission.goal, primaryId)
+            traceId = run.mission.traceId?.takeIf { resume != null && AgentTraceRuntime.resumeMission(context, it) }
+                ?: AgentTraceRuntime.start(context, run.mission.goal, primaryId)
+            if (resume != null) com.cyclone.mobile.mind.modes.AskLedger.missionResumed(run.taskId)
             val trace = traceId
             fun model(id: String, reasoningEffort: String? = effort): MindModel {
                 val preset = OpenRouterCatalogStore.preset(context, id)
-                return OpenRouterMindModel(key, id, preset.label, preset.vision && variant?.fixtureOnly != true, reasoningEffort, trace, run.cancellation, { run.stopRequested }) { phase, _ ->
-                    if (phase.isNotBlank() && run.front) OverlayChromeRuntime.missionStatus("Thinking")
+                return OpenRouterMindModel(key, id, preset.label, preset.vision && variant?.fixtureOnly != true, reasoningEffort, trace, run.cancellation, { run.stopRequested }, runFence = run.fence) { phase, _ ->
+                    if (phase.isNotBlank() && run.front && !run.paused && !run.stopRequested) OverlayChromeRuntime.missionStatus(run.taskId, "Thinking")
                 }
             }
             val primary = model(primaryId)
@@ -790,7 +846,7 @@ object MindMissions {
                 portPhoto = com.cyclone.mobile.mind.MindPortPhoto.fromDataUrl(attachment?.imageDataUrl),
                 // Plan 49: codes sent by text to this phone's own number fill themselves; never in a Lab mission.
                 codes = if (run.mission.lab == null) com.cyclone.mobile.codes.AndroidMindCodes(context) else null,
-                nativeSkills = skillsOn)
+                nativeSkills = skillsOn, runFence = run.fence)
             // Lab missions keep a local copy of the screens the crew saw, for replay on a computer. Owner missions get none.
             if (run.mission.lab != null && fixturePackage == null) toolbox.traceSink = com.cyclone.mobile.mind.one.LabTrace.sinkFor(context, run.id)
             // Plan 26: the start question ("you are using WhatsApp: when you're done / now / take it") is the mission's
@@ -872,16 +928,18 @@ object MindMissions {
                 ownerSteers = { buildList { while (true) add(run.steers.poll() ?: break) } }, paused = { run.paused },
                 goalMet = if (fixturePackage != null) ({ null }) else PhoneSettingReader.checkFor(context, run.mission.goal),
                 plansEnabled = !noPlan, adaptiveEvidence = adaptive,
-                recoveryModel = adaptive?.let { model(primaryId, "high") })
+                recoveryModel = adaptive?.let { model(primaryId, "high") }, runFence = run.fence,
+                freshAfterResume = { if (run.front) toolbox.freshAfterResume() else null })
             outcome = loop.run(conversation, resume?.checkpoint())
             oneMindRecord = runCatching { recorder.toJson()
                 .put("adaptiveRecoveries", adaptive?.recoveries ?: 0) }.getOrNull()
             }
             run.foregroundProblem?.let { error(it) }
             val result = outcome!!
+            val stopped = synchronized(run.controlLock) { run.fence.finish() } || run.stopRequested
             save {
                 it.copy(
-                    status = when (result.status) {
+                    status = if (stopped) MissionStatus.CANCELLED else when (result.status) {
                         MindStatus.COMPLETED -> MissionStatus.COMPLETED
                         MindStatus.GAVE_UP -> MissionStatus.GAVE_UP
                         MindStatus.FAILED -> MissionStatus.FAILED
@@ -890,7 +948,8 @@ object MindMissions {
                         // Only OneMind's wheel hands back; a plain mission never does.
                         MindStatus.HANDED_BACK -> MissionStatus.PAUSED
                     },
-                    summary = result.summary, evidence = result.evidence.orEmpty(), turns = result.turns, workingMs = result.workingMs,
+                    summary = if (stopped) "Stopped." else result.summary, evidence = if (stopped) "" else result.evidence.orEmpty(),
+                    turns = result.turns, workingMs = result.workingMs, paused = false, stopPending = false,
                     usage = result.usage, modelLabel = result.modelLabel, waitingFor = null,
                     metrics = metrics.toJson().put("onemind", oneMindRecord ?: org.json.JSONObject.NULL),
                 )
@@ -899,7 +958,10 @@ object MindMissions {
             // Alpha 141 follow-up: the failure's type and its root cause, so a class that failed to load names why.
             failure = FailureText.describe(error)
             traceId?.let { trace -> runCatching { AgentTraceRuntime.event(context, trace, "MISSION_FAILED", failure, code = "MISSION_FAILED", ok = false) } }
-            save { it.copy(status = MissionStatus.FAILED, summary = "Cyclone could not run this mission: $failure", waitingFor = null) }
+            val stopped = synchronized(run.controlLock) { run.fence.finish() } || run.stopRequested
+            save { it.copy(status = if (stopped) MissionStatus.CANCELLED else MissionStatus.FAILED,
+                summary = if (stopped) "Stopped." else "Cyclone could not run this mission: $failure",
+                waitingFor = null, paused = false, stopPending = false) }
         } finally {
             finish(context, run, missions, traceId, ::save)
         }
@@ -921,23 +983,23 @@ object MindMissions {
         val preset = OpenRouterCatalogStore.preset(context, primaryId)
         val zdr = com.cyclone.mobile.mind.modes.CycloneModes.settings(context).strictPrivacy
         val brain = com.cyclone.mobile.mind.one.AndroidMinds.brain(key, primaryId, preset.label, primary.vision, effort, trace,
-            run.cancellation) { run.stopRequested }
+            run.cancellation, run.fence) { run.stopRequested }
         // Plan 75: the Conductor moves to the owner's backup model when the selected one can't answer (Lab runs have none).
         val backupBrain = backup?.let { b ->
-            backupId?.let { id -> com.cyclone.mobile.mind.one.AndroidMinds.brain(key, id, b.label, b.vision, effort, trace, run.cancellation) { run.stopRequested } }
+            backupId?.let { id -> com.cyclone.mobile.mind.one.AndroidMinds.brain(key, id, b.label, b.vision, effort, trace, run.cancellation, run.fence) { run.stopRequested } }
         }
         com.cyclone.mobile.mind.modes.CycloneModes.registerHomes(context)
         // Plan 72: what each app taught the crew, on by default, kept on this phone (structure only).
         val memory = com.cyclone.mobile.mind.one.FileMoveMemory(java.io.File(context.applicationContext.filesDir, "Cyclone Brain/Moves"))
         val crew = com.cyclone.mobile.mind.one.AndroidMinds.crew(toolbox, key, ledger, zdr, breaker,
-            if (run.mission.lab?.variant?.freshMemory == true && run.mission.lab?.variant?.useMap == false) null else memory) {
-            !run.stopRequested && !run.paused && !Thread.currentThread().isInterrupted
+            if (run.mission.lab?.variant?.freshMemory == true && run.mission.lab?.variant?.useMap == false) null else memory, run.fence) {
+            !run.stopRequested && run.fence.permits() && !Thread.currentThread().isInterrupted
         }
         val compactAt = com.cyclone.mobile.mind.one.OneMindStore.compactAt(context)
         val compactor = com.cyclone.mobile.mind.one.Compactor(compactAt,
-            com.cyclone.mobile.mind.one.AndroidMinds.luna(key, trace, run.cancellation, { run.stopRequested }, ledger))
+            com.cyclone.mobile.mind.one.AndroidMinds.luna(key, trace, run.cancellation, { run.stopRequested }, ledger, runFence = run.fence))
         val wheel = com.cyclone.mobile.mind.one.AndroidMinds.wheel(primary, backup, toolbox, compactAt, mindListener,
-            { run.stopRequested }, { run.paused })
+            { run.stopRequested }, { run.paused }, run.fence, freshAfterResume = { if (run.front) toolbox.freshAfterResume() else null })
         val line = com.cyclone.mobile.mind.one.AndroidMinds.owner(owner, { run.stopRequested },
             steers = { buildList { while (true) add(run.steers.poll() ?: break) } },
             messages = { drainOwnerMessages(run) }, paused = { run.paused })
@@ -966,7 +1028,7 @@ object MindMissions {
                 val index = com.cyclone.mobile.mind.one.ScoreCard.index(score)
                 val text = com.cyclone.mobile.mind.one.ScoreCard.line(score, ledger)
                 card(context, run) { it.copy(plannedMilestones = milestones, plannedMilestoneIndex = index, message = text.take(160)) }
-                if (run.front) OverlayChromeRuntime.missionStatus(text.take(120))
+                if (run.front && !run.paused && !run.stopRequested) OverlayChromeRuntime.missionStatus(run.taskId, text.take(120))
                 val shape = milestones.joinToString("|") + "#$index"
                 if (shape != lastPlan) {
                     lastPlan = shape
@@ -986,7 +1048,7 @@ object MindMissions {
                 val said = MindRedaction.scrubText(reason).take(200)
                 AgentTraceRuntime.event(context, trace, "ONEMIND_WAKE", "${kind.name.lowercase()}: $said", code = trigger)
                 save { it.withEvent(MissionEvent(System.currentTimeMillis(), "Thinking (${kind.name.lowercase()}): $said")) }
-                if (run.front) OverlayChromeRuntime.missionStatus("Thinking")
+                if (run.front && !run.paused && !run.stopRequested) OverlayChromeRuntime.missionStatus(run.taskId, "Thinking")
             }
 
             override fun onNotice(text: String) {
@@ -1006,10 +1068,11 @@ object MindMissions {
         // Plan 75 alpha 147: a Flash run's first officer is the fast model (DeepSeek Flash by default); it plans, consults and
         // checks barriers, and the captain re-plans. A Mind run has none.
         val officer = if (run.flash) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),
-            "First officer", false, "low", trace, run.cancellation) { run.stopRequested } else null
+            "First officer", false, "low", trace, run.cancellation, run.fence) { run.stopRequested } else null
         val conductor = com.cyclone.mobile.mind.one.Conductor(run.id, run.mission.goal, profile, crew, brain, line, wheel, compactor, breaker,
             ledger, listener, situation = { situation }, start = start, resumed = resume?.conversation, recipe = recipe, opening = opening,
-            backup = backupBrain, workingMs = workingMs, spentMs = resume?.workingMs ?: 0L, firstOfficer = officer)
+            backup = backupBrain, workingMs = workingMs, spentMs = resume?.workingMs ?: 0L, firstOfficer = officer,
+            runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() })
         worked = conductor::workedMs
         val result = conductor.run()
         com.cyclone.mobile.mind.one.OneMindLive.clear(run.taskId)
@@ -1018,6 +1081,7 @@ object MindMissions {
             com.cyclone.mobile.mind.one.RunEnd.DONE -> MindStatus.COMPLETED
             com.cyclone.mobile.mind.one.RunEnd.UNCONFIRMED, com.cyclone.mobile.mind.one.RunEnd.GAVE_UP -> MindStatus.GAVE_UP
             com.cyclone.mobile.mind.one.RunEnd.FAILED -> MindStatus.FAILED
+            com.cyclone.mobile.mind.one.RunEnd.PAUSED -> MindStatus.OUT_OF_BUDGET
             com.cyclone.mobile.mind.one.RunEnd.STOPPED, com.cyclone.mobile.mind.one.RunEnd.CANCELLED -> MindStatus.CANCELLED
         }
         val summary = com.cyclone.mobile.mind.one.ScoreCard.report(result.score, result.end, result.summary)
@@ -1037,7 +1101,7 @@ object MindMissions {
         }.getOrNull()
         run.runRecord = runRecord
         val outcome = MindOutcome(status, summary, result.evidence, result.wakes, usage(ledger),
-            System.currentTimeMillis() - started + (resume?.workingMs ?: 0), preset.label)
+            conductor.workedMs(), preset.label)
         val record = org.json.JSONObject()
             .put("engine", "onemind")
             .put("driver", com.cyclone.mobile.mind.one.Driver84.VERSION)
@@ -1059,6 +1123,7 @@ object MindMissions {
     }
 
     private fun finish(context: Context, run: Run, missions: MissionStore, traceId: String?, save: ((Mission) -> Mission) -> Unit) {
+        synchronized(run.controlLock) { run.fence.finish() }
         run.planes?.end()
         run.planes = null
         run.metrics?.let { live -> if (run.mission.metrics == null) save { it.copy(metrics = live.toJson()) } }
@@ -1088,22 +1153,20 @@ object MindMissions {
             runCatching { com.cyclone.mobile.market.Marketplace.regroundAfterRun(context, mission.id, mission.goal) }
         }
         val ok = mission.status == MissionStatus.COMPLETED
-        traceId?.let { trace ->
-            AgentTraceRuntime.finish(context, trace, when (mission.status) {
-                MissionStatus.COMPLETED -> "COMPLETED"
-                MissionStatus.CANCELLED -> "CANCELLED"
-                MissionStatus.PAUSED -> "PAUSED"
-                else -> "FAILED"
-            }, mission.summary.take(500), mission.turns)
-        }
+        val budgetPause = mission.status == MissionStatus.PAUSED
+        runCatching { persistTrace(context, mission, traceId) }
         inbox.withdrawMission(run.id)
-        // Alpha 144: the ask.start request this mission carried ends with it (it used to read "running" for good).
-        runCatching { com.cyclone.mobile.mind.modes.AskLedger.missionEnded(run.taskId, ok, mission.summary.take(240).ifBlank { null },
-            cancelled = mission.status == MissionStatus.CANCELLED, record = run.runRecord) }
+        // A budget pause releases the live slot, not the run id or the completion receipt.
+        runCatching {
+            if (budgetPause) com.cyclone.mobile.mind.modes.AskLedger.missionPaused(run.taskId, mission.summary.take(240))
+            else com.cyclone.mobile.mind.modes.AskLedger.missionEnded(run.taskId, ok, mission.summary.take(240).ifBlank { null },
+                cancelled = mission.status == MissionStatus.CANCELLED, record = run.runRecord)
+        }
         val wasFront = run.front
         if (wasFront) {
             finishTask(context, run.taskId, mission)
-            OverlayChromeRuntime.missionFinished(run.taskId, ok, mission.summary.take(200).ifBlank { "Mission ended." })
+            if (budgetPause) OverlayChromeRuntime.missionParked(run.taskId)
+            else OverlayChromeRuntime.missionFinished(run.taskId, ok, mission.summary.take(200).ifBlank { "Mission ended." })
         } else {
             finishBehind(context, run, mission)
         }
@@ -1111,7 +1174,7 @@ object MindMissions {
             runs.remove(run.id)
             publishBehind()
             if (wasFront) {
-                OverlayChromeRuntime.detachMission(hooks)
+                OverlayChromeRuntime.detachMission(run.hooks)
                 // A behind mission that already took the owner's screen (it needed it while this one was ending) comes
                 // to the front; otherwise the one that started first.
                 val screen = com.cyclone.mobile.runtime.plane.MissionPlanes.front
@@ -1130,6 +1193,21 @@ object MindMissions {
         WorkspaceTasks.scheduleQueuePromotion(context)
         // Plan 26 (A42-8): the next queued task starts once a mission has fully ended (not after a Stop).
         if (mission.status != MissionStatus.CANCELLED) startQueued(context)
+    }
+
+    private fun persistTrace(context: Context, mission: Mission, traceId: String?) {
+        if (traceId == null) return
+        if (mission.status == MissionStatus.PAUSED) {
+            AgentTraceRuntime.pauseForBudget(context, traceId, mission.summary.take(500), mission.turns)
+            return
+        }
+        val status = when (mission.status) {
+            MissionStatus.COMPLETED -> "COMPLETED"
+            MissionStatus.CANCELLED -> "CANCELLED"
+            MissionStatus.GAVE_UP, MissionStatus.FAILED -> "FAILED"
+            else -> return
+        }
+        AgentTraceRuntime.finish(context, traceId, status, mission.summary.take(500), mission.turns)
     }
 
     private fun startQueued(context: Context) {
@@ -1178,8 +1256,8 @@ object MindMissions {
 
     private fun status(context: Context, run: Run, text: String) {
         card(context, run) { it.copy(message = text.take(160), phase = TaskPhase.WORKING, interruption = null) }
-        if (!run.front) return
-        OverlayChromeRuntime.missionStatus(text.take(120))
+        if (!run.front || run.paused || run.stopRequested) return
+        OverlayChromeRuntime.missionStatus(run.taskId, text.take(120))
         com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.progress(context, text)
     }
 
@@ -1194,8 +1272,8 @@ object MindMissions {
             it.copy(phase = TaskPhase.HUMAN, message = instruction.take(160),
                 interruption = TaskInterruption(reason = "MIND_OWNER_HAS_PHONE", prompt = instruction.take(300), canResumeAfterHuman = true))
         }
-        if (!run.front) return
-        OverlayChromeRuntime.missionStatus("Your turn: ${instruction.take(100)}")
+        if (!run.front || run.paused || run.stopRequested) return
+        OverlayChromeRuntime.missionStatus(run.taskId, "Your turn: ${instruction.take(100)}")
         com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.waiting(context, instruction)
         OverlayChromeRuntime.refreshExternalSurface()
     }
@@ -1211,8 +1289,8 @@ object MindMissions {
             it.copy(phase = TaskPhase.REVIEW, message = question.take(160),
                 interruption = TaskInterruption(reason = "MIND_OWNER_REQUEST", prompt = question.take(300), canResumeAfterHuman = true))
         }
-        if (!run.front) return
-        OverlayChromeRuntime.missionStatus(question.take(120))
+        if (!run.front || run.paused || run.stopRequested) return
+        OverlayChromeRuntime.missionStatus(run.taskId, question.take(120))
         com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.waiting(context, question)
     }
 
@@ -1226,6 +1304,11 @@ object MindMissions {
     }
 
     private fun finishTask(context: Context, taskId: String, mission: Mission) {
+        if (mission.status == MissionStatus.PAUSED) {
+            WorkspaceTasks.clearClosedTask(taskId, "default-foreground")
+            com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.cancel(context)
+            return
+        }
         val phase = when (mission.status) {
             MissionStatus.COMPLETED -> TaskPhase.DONE
             MissionStatus.CANCELLED -> TaskPhase.STOPPED
@@ -1233,12 +1316,16 @@ object MindMissions {
         }
         val message = mission.summary.ifBlank { "Mission ended." }.take(300)
         WorkspaceTasks.update(taskId) { it.copy(phase = phase, message = message, outcome = message, interruption = null,
-            resumable = mission.status.resumable) }
+            resumable = mission.status.resumable, controlTransition = null) }
         com.cyclone.mobile.ui.overlay.AgentTaskNotificationRuntime.finish(context, mission.status == MissionStatus.COMPLETED, message)
     }
 
     /** A behind mission ended: its notification says how, once, and then stays dismissible. */
     private fun finishBehind(context: Context, run: Run, mission: Mission) {
+        if (mission.status == MissionStatus.PAUSED) {
+            BehindNotifications.cancel(context, run.taskId)
+            return
+        }
         val phase = when (mission.status) {
             MissionStatus.COMPLETED -> TaskPhase.DONE
             MissionStatus.CANCELLED -> TaskPhase.STOPPED
@@ -1246,7 +1333,7 @@ object MindMissions {
         }
         val message = mission.summary.ifBlank { "Mission ended." }.take(300)
         val done = (run.card ?: baseCard(mission)).copy(phase = phase, message = message, outcome = message, interruption = null,
-            resumable = mission.status.resumable)
+            resumable = mission.status.resumable, controlTransition = null)
         run.card = done
         if (mission.status == MissionStatus.CANCELLED) BehindNotifications.cancel(context, run.taskId)
         else BehindNotifications.post(context, done, null)

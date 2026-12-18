@@ -73,6 +73,15 @@ class MindConversation(initial: List<MindMessage> = emptyList()) {
         }
     }
 
+    /** A pre-pause screenshot is not evidence for the renewed action generation. Keep the text history. */
+    fun invalidateScreenImages() {
+        messages.indices.forEach { index ->
+            val m = messages[index] as? MindMessage.User ?: return@forEach
+            if (m.origin != MindMessage.User.Origin.OWNER && m.imageDataUrl != null)
+                messages[index] = m.copy(imageDataUrl = null, text = m.text + " [previous screen]")
+        }
+    }
+
     fun lastAssistant(): MindMessage.Assistant? = messages.lastOrNull { it is MindMessage.Assistant } as MindMessage.Assistant?
 
     /**

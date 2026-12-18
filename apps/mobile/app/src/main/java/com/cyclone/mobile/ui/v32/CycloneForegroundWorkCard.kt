@@ -73,7 +73,7 @@ fun CycloneForegroundWorkCard(
                     )
                 }
                 FilledIconButton(
-                    onClick = { OverlayChromeRuntime.dispatch(OverlayUserAction.STOP_TASK) },
+                    onClick = { OverlayChromeRuntime.dispatch(OverlayUserAction.STOP_TASK, expectedTaskId = snapshot.sessionId) },
                     modifier = Modifier.size(42.dp),
                 ) {
                     Icon(CycloneIcons.Stop, "Stop task", Modifier.size(19.dp))
@@ -118,7 +118,7 @@ fun CycloneForegroundWorkCard(
                         modifier = Modifier.weight(1f),
                     ) { Text("View progress") }
                     FilledIconButton(
-                        onClick = { OverlayChromeRuntime.dispatch(OverlayUserAction.STOP_TASK) },
+                        onClick = { OverlayChromeRuntime.dispatch(OverlayUserAction.STOP_TASK, expectedTaskId = snapshot.sessionId) },
                         modifier = Modifier.size(44.dp),
                     ) {
                         Icon(CycloneIcons.Stop, "Stop task", Modifier.size(20.dp))

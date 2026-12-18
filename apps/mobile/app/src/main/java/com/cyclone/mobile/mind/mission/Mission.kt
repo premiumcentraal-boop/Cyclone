@@ -57,6 +57,8 @@ data class Mission(
     val planHistory: List<List<MindPlanStep>> = emptyList(),
     /** Plan 38: the owner paused the mission; it holds at its next step until resumed. */
     val paused: Boolean = false,
+    /** A Stop request survives a crash and must never qualify for automatic resume. */
+    val stopPending: Boolean = false,
 ) {
     fun withEvent(event: MissionEvent): Mission = copy(events = (events + event).takeLast(MAX_EVENTS), updatedAtMs = event.atMs)
 
@@ -72,7 +74,7 @@ data class Mission(
         .put("planVersion", planVersion)
         .put("planLabel", planLabel ?: JSONObject.NULL)
         .put("planHistory", JSONArray().also { array -> planHistory.forEach { array.put(stepsJson(it)) } })
-        .put("paused", paused)
+        .put("paused", paused).put("stopPending", stopPending)
         .put("events", JSONArray().also { array -> events.forEach { array.put(it.toJson()) } })
         .put("traceId", traceId ?: JSONObject.NULL)
         .put("nativeTools", nativeTools)
@@ -116,6 +118,7 @@ data class Mission(
                 planLabel = json.optString("planLabel").takeUnless { json.isNull("planLabel") || it.isBlank() },
                 planHistory = json.optJSONArray("planHistory")?.let { a -> (0 until a.length()).map { steps(a.optJSONArray(it)) } }.orEmpty(),
                 paused = json.optBoolean("paused"),
+                stopPending = json.optBoolean("stopPending"),
                 events = json.optJSONArray("events")?.let { array ->
                     (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let(MissionEvent::fromJson) }
                 }.orEmpty(),

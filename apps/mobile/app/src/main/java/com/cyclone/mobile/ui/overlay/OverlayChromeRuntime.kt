@@ -65,7 +65,8 @@ object OverlayChromeRuntime {
 
     /** A running Cyclone Mind mission, which owns the foreground task while it lives. */
     interface MissionHooks {
-        fun stop()
+        val taskId: String
+        fun stopInstant(): Boolean = false
         /** Text from the composer while a mission runs: an answer or a new instruction. True when consumed. */
         fun ownerText(text: String): Boolean
 
@@ -170,6 +171,20 @@ object OverlayChromeRuntime {
     }
 
     fun missionStatus(status: String) = mutate { it.updateStatus(status) }
+
+    fun missionStatus(taskId: String, status: String) = mutate {
+        if (missionHooks?.taskId == taskId) it.updateStatus(status)
+    }
+
+    /** Budget pause parks the mission without displaying a stopped result. History owns Resume. */
+    fun missionParked(taskId: String) = mutate {
+        if (missionHooks?.taskId == taskId) {
+            if (autoFolded == taskId) autoFolded = null
+            pendingGateChallenge = null
+            approvedGateChallenge = null
+            it.resetIdle()
+        }
+    }
 
     /** The mission hands the phone to the owner: Cyclone's input stops and the overlay shows it paused. */
     fun missionHandoff() {
@@ -406,8 +421,21 @@ object OverlayChromeRuntime {
             matches
         }
 
-    fun dispatch(action: OverlayUserAction) {
+    fun dispatch(action: OverlayUserAction, expectedTaskId: String? = null) {
         val before = snapshot()
+        if (action == OverlayUserAction.STOP_TASK || action == OverlayUserAction.EXIT) {
+            val mission = missionHooks
+            if (mission != null) {
+                if (expectedTaskId != mission.taskId) return
+                if (mission.stopInstant()) {
+                    mutate { if (missionHooks === mission) it.dispatch(action) }
+                } else synchronized(lock) { service }?.let { context ->
+                    com.cyclone.mobile.task.TaskCommands.send(context, mission.taskId, com.cyclone.mobile.task.TaskCommand.Stop)
+                }
+                return
+            }
+            if (expectedTaskId != null && expectedTaskId != before.sessionId && expectedTaskId != foregroundTaskId) return
+        }
         if (action == OverlayUserAction.ASK_CYCLONE) {
             val waitingForSecret = WorkspaceTasks.state.value?.interruption?.kind ==
                 TaskInterruptionKind.NEEDS_SECRET
@@ -429,7 +457,6 @@ object OverlayChromeRuntime {
         mutate { it.dispatch(action) }
         when (action) {
             OverlayUserAction.EXIT, OverlayUserAction.STOP_TASK -> {
-                missionHooks?.stop()
                 val context = synchronized(lock) { service }
                 synchronized(lock) {
                     adaptiveAgent?.cancelActiveTask()
@@ -784,7 +811,7 @@ object OverlayChromeRuntime {
                 resumeForeground(id, task, requireResumeCapability = false)
             }
             "cancel" -> {
-                dispatch(OverlayUserAction.STOP_TASK)
+                dispatch(OverlayUserAction.STOP_TASK, expectedTaskId = id)
                 WorkspaceTasks.clearClosedTask(id, task.sessionId)
                 service?.let { AgentTaskNotificationRuntime.cancel(it) }
                 foregroundTaskId = null

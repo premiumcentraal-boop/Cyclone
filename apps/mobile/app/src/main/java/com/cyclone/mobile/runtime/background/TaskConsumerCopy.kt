@@ -3,6 +3,7 @@ package com.cyclone.mobile.runtime.background
 /** Provider prose is never used as consumer status. */
 object TaskConsumerCopy {
     fun subtitle(task: WorkspaceTaskUi): String {
+        task.controlTransition?.let { return it.label }
         task.interruption?.let { return it.prompt }
         task.plannedStages.firstOrNull {
             it.status == OutcomeStageStatus.ACTIVE || it.status == OutcomeStageStatus.NEEDS_INPUT
