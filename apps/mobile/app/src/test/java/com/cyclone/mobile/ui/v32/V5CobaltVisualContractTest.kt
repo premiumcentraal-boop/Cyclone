@@ -9,8 +9,11 @@ class V5CobaltVisualContractTest {
     @Test fun detachedAndRootSettingsShareCobalt() {
         val settings = source("v32/CycloneSettings426.kt")
         assertTrue(settings.contains("V5SettingsGroup"))
-        assertTrue(settings.contains("color = GlassPalette.ASK_COBALT.body.third"))
-        assertTrue(source("overlay/CycloneAiSettingsActivity.kt").contains("containerColor = GlassPalette.ASK_COBALT.body.third"))
+        assertTrue(settings.contains("color = if (focus) Color(0x35252B76) else Color(0x34404489)"))
+        val detached = source("overlay/CycloneAiSettingsActivity.kt")
+        assertTrue(detached.contains("containerColor = Color.Transparent"))
+        assertTrue(detached.contains("CycloneSettingsChrome(onBack = ::back)"))
+        assertTrue(detached.contains("AskGlassWorld(aiStage = false)"))
         assertFalse(settings.contains("0xFF171F2B"))
     }
 

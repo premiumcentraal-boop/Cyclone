@@ -42,17 +42,17 @@ import com.cyclone.mobile.ui.v32.CycloneMobileV32App
 
 class MainActivity : ComponentActivity() {
     private var rescueRedirect = false
+    private var initializedForLauncherResume = false
     private var assistantVoicePending = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.cyclone.mobile.ui.v32.ask.VisualQuality.load(this)
         if (com.cyclone.mobile.runtime.safe.SafeRuntime(this).needsStartupCheck()) {
             rescueRedirect = true
             startActivity(Intent(this, com.cyclone.mobile.runtime.safe.SafeActivity::class.java).putExtra("startup", true))
             finish()
             return
         }
-        // Compile the Teal Matrix shaders off the main thread before the first frame needs them.
-        com.cyclone.mobile.ui.v32.TealMatrixShaders.warmAsync()
         val needsRescue = com.cyclone.mobile.runtime.workspaces.ProfileSetupRuntime.currentUserId() > 0 &&
             !createDeviceProtectedStorageContext().getSharedPreferences("cyclone_profile_origin", MODE_PRIVATE).contains("source")
         if (needsRescue && !intent.getBooleanExtra("skip_profile_rescue", false)) {
@@ -61,8 +61,16 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
+        // Warm only after startup routing and quality selection. Lite does not draw this field.
+        if (com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.value !=
+            com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
+        ) {
+            com.cyclone.mobile.ui.v32.TealMatrixShaders.warmAsync()
+        }
         initializeCyclone()
-        com.cyclone.mobile.mind.local.NeedleRuntime.prepare(applicationContext)
+        initializedForLauncherResume = intent.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null &&
+            InstalledAppInventory.snapshot.isNotEmpty()
         migrateModelDefault()
         migrateCanonicalLearning()
         TaskResultNotifierV292.ensureChannel(this)
@@ -81,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        initializedForLauncherResume = false
         setIntent(intent)
         handlePairingIntent(intent)
         handleOverlayVoiceIntent(intent)
@@ -90,12 +99,21 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (rescueRedirect) return
-        initializeCyclone()
-        com.cyclone.mobile.mind.local.NeedleRuntime.prepare(applicationContext)
-        CycloneV31Runtime.servicesOrNull()?.refreshHealth()
+        if (initializedForLauncherResume) {
+            // onCreate has just installed every runtime and scanned the launcher. Still perform a
+            // fresh post-migration readiness check; never cache a policy or permission decision.
+            initializedForLauncherResume = false
+            CycloneV31Runtime.servicesOrNull()?.let { CycloneV31ProductIntegration.finalizeStartupWhenReady(it) }
+        } else {
+            // Every real return (including permission changes) gets a full refresh. Finalization
+            // already calls refreshHealth(), so there is no second supervisor pass here.
+            initializeCyclone()
+        }
     }
+
     override fun onStop() {
         super.onStop()
+        initializedForLauncherResume = false
         if (!rescueRedirect) runCatching { com.cyclone.mobile.runtime.safe.SafeSchedule.background(this) }
     }
 
@@ -120,19 +138,15 @@ class MainActivity : ComponentActivity() {
         val v31 = CycloneV31Runtime.initialize(this)
         CycloneV31ProductIntegration.install(this, v31)
         CycloneV31ProductIntegration.finalizeStartupWhenReady(v31)
+        com.cyclone.mobile.mind.local.NeedleRuntime.prepare(applicationContext)
     }
 
     private fun handlePairingIntent(value: Intent?) {
         val uri = value?.data ?: return
         if (value.action != Intent.ACTION_VIEW || uri.scheme != "cyclone" || uri.host != "pair") return
-        val approved = GatewayDesktopPairingManager.approveQrPayload(uri.toString())
-        Toast.makeText(
-            this,
-            if (approved) "PC pairing approved. Return to Cyclone on your PC."
-            else "This pairing QR code is invalid or expired. Request a new code on your PC.",
-            Toast.LENGTH_LONG,
-        ).show()
-        value.data = null
+        value.data = null // never copy the QR URI, nonce or session into another Activity or saved state
+        val offer = GatewayDesktopPairingManager.offerQrPayload(uri.toString())
+        startActivity(com.cyclone.mobile.gateway.GatewaySettingsActivity.reviewIntent(this, invalidQr = offer == null, fromQr = true, expectedQr = offer ?: 0L))
     }
 
     /**
@@ -162,8 +176,12 @@ class MainActivity : ComponentActivity() {
                     })
         }.getOrDefault(false) else false
         android.util.Log.d("CycloneAssistant", if (trustedSystem) "System gesture confirmed" else "Opening typed assistant only")
-        if (!trustedSystem || ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        val entry=com.cyclone.mobile.ui.overlay.IdleLauncherChoice
+        if (entry.shouldOpenTyped(entry.opensTyped(this),trustedSystem,
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)) {
+            assistantVoicePending=false
             OverlayChromeRuntime.dispatch(OverlayUserAction.ASK_CYCLONE)
+            if(trustedSystem)OverlayChromeRuntime.whenTypedAskShown { entry.verifiedAssistant(this,typedShown=true) }
             return
         }
         assistantVoicePending = true
@@ -188,7 +206,11 @@ class MainActivity : ComponentActivity() {
             val held = withTimeoutOrNull(1_800) {
                 com.cyclone.mobile.voice.VoiceService.foreground.first { it }
             } == true
-            if (held && hasWindowFocus() && !isFinishing) moveTaskToBack(true)
+            if (held && hasWindowFocus() && !isFinishing) {
+                if(com.cyclone.mobile.ui.overlay.DriverOverlay.panelOpen.value && getSystemService(KeyguardManager::class.java)?.isDeviceLocked==false)
+                    com.cyclone.mobile.ui.overlay.IdleLauncherChoice.verifiedAssistant(this@MainActivity,typedShown=false)
+                moveTaskToBack(true)
+            }
         }
     }
 

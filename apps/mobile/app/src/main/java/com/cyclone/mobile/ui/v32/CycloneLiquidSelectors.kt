@@ -19,9 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -194,10 +195,7 @@ internal fun CycloneSettingsReadableChoices(
     }
 }
 
-/**
- * Compact binary liquid control. The moving lens is visibly smaller than the tray and therefore
- * reads as a thumb travelling through one physical object rather than another box drawn inside it.
- */
+/** Native binary switch; the legacy symbol keeps existing settings callbacks unchanged. */
 @Composable
 internal fun CycloneLiquidToggle(
     checked: Boolean,
@@ -205,48 +203,20 @@ internal fun CycloneLiquidToggle(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    CycloneLiquidTray(
-        modifier = modifier.width(62.dp),
-        height = 38.dp,
-        contentPadding = 3.dp,
-    ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
-                .toggleable(
-                    value = checked,
-                    enabled = enabled,
-                    role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                ),
-        ) {
-            CycloneLiquidSelectionLens(
-                selectedIndex = if (checked) 1 else 0,
-                itemCount = 2,
-                totalWidth = maxWidth,
-                modifier = Modifier.align(Alignment.CenterStart),
-                height = 28.dp,
-                horizontalInset = 3.dp,
-            )
-            if (checked) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(maxWidth / 2)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        CycloneIcons.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-    }
+    val scheme = MaterialTheme.colorScheme
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = scheme.onPrimary,
+            checkedTrackColor = scheme.primary,
+            uncheckedThumbColor = scheme.onSurfaceVariant,
+            uncheckedTrackColor = scheme.surfaceVariant,
+            uncheckedBorderColor = scheme.outline,
+        ),
+    )
 }
 
 /**

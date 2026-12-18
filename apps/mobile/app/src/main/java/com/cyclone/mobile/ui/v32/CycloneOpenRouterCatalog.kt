@@ -44,12 +44,16 @@ import kotlinx.coroutines.withContext
 
 /** Selection is local and free: catalog requests never run a model completion. */
 @Composable
-internal fun CycloneOpenRouterCatalog(context: Context, onSelectionChanged: () -> Unit = {}) {
+internal fun CycloneOpenRouterCatalog(
+    context: Context,
+    apiControlsAfterModels: Boolean = false,
+    onSelectionChanged: () -> Unit = {},
+) {
     val revision by OpenRouterCatalogStore.revision.collectAsState()
     val models = remember(revision) { OpenRouterCatalogStore.models(context) }
     val selected = remember(revision) { OpenRouterCatalogStore.selectedIds(context) }
     var query by rememberSaveable { mutableStateOf("") }
-    var onlySelected by rememberSaveable { mutableStateOf(false) }
+    var onlySelected by rememberSaveable { mutableStateOf(true) }
     var keyGeneration by remember { mutableStateOf(0) }
     var refresh by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
@@ -90,114 +94,134 @@ internal fun CycloneOpenRouterCatalog(context: Context, onSelectionChanged: () -
     }
     val key = remember(revision, keyGeneration) { OpenRouterSecretStore.read(context) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val apiControls: @Composable () -> Unit = {
         CycloneApiKeyEditor(context) {
             OpenRouterCatalogStore.invalidateAvailability(context)
             hasKey = OpenRouterSecretStore.hasKey(context)
             keyGeneration++
         }
+    }
 
-        CycloneLiquidSearchField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = "Search OpenRouter models",
-            modifier = Modifier.fillMaxWidth(),
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!apiControlsAfterModels) apiControls()
+        Settings426Surface {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Settings426Heading(if (onlySelected) "Your models" else "Find and add models")
+                CycloneLiquidSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = if (onlySelected) "Search your models" else "Search OpenRouter models",
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                "${models.size} models · ${selected.size} selected",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            CycloneLiquidTextAction(
-                label = if (loading) "Refreshing…" else "Refresh",
-                onClick = { refresh++ },
-                enabled = hasKey && !loading,
-            )
-        }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "${models.size} models · ${selected.size} selected",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CycloneLiquidTextAction(
+                        label = if (loading) "Refreshing…" else "Refresh",
+                        onClick = { refresh++ },
+                        enabled = hasKey && !loading,
+                    )
+                }
 
-        CycloneLiquidFilterChip(
-            selected = onlySelected,
-            label = "Selected only",
-            onClick = { onlySelected = !onlySelected },
-        )
+                if (!onlySelected) Text(
+                    "Checked models appear in your picker.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!hasKey) {
+                    Text(
+                        "Add an API key to load models.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
-        Text(
-            "Tap a model to add or remove it from your picker. A green check means selected.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!hasKey) {
-            Text(
-                "Add your OpenRouter API key to load and verify the catalog.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-
-        if (rows.isEmpty()) {
-            Text(
-                if (models.isEmpty()) "Your catalog will appear here." else "No matching models.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().height(420.dp)) {
-                items(rows, key = { it.id }) { model ->
-                    val checked = model.id in selected
-                    val listed = models.any { it.id == model.id }
-                    val availability = if (hasKey) {
-                        OpenRouterCatalogStore.availability(context, key, model.id)
-                    } else OpenRouterModelAvailability.UNKNOWN
-                    val canSelect = checked || (hasKey && listed && model.textOutput && availability == OpenRouterModelAvailability.AVAILABLE)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .toggleable(checked, enabled = canSelect, role = Role.Checkbox) { value ->
-                                try {
-                                    OpenRouterCatalogStore.select(context, model.id, value)
-                                    onSelectionChanged()
-                                } catch (failure: Exception) {
-                                    error = ProviderFailure.sanitize(
-                                        failure.message ?: "Could not save your model selection. Please try again.",
+                if (rows.isEmpty()) {
+                    Text(
+                        if (onlySelected && selected.isEmpty()) "No models added yet."
+                        else if (models.isEmpty()) "Your catalog will appear here." else "No matching models.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().height((rows.size.coerceIn(1, 5) * if (onlySelected) 65 else 80).dp)) {
+                        items(rows, key = { it.id }) { model ->
+                            val checked = model.id in selected
+                            val listed = models.any { it.id == model.id }
+                            val availability = if (hasKey) {
+                                OpenRouterCatalogStore.availability(context, key, model.id)
+                            } else OpenRouterModelAvailability.UNKNOWN
+                            val canSelect = checked || (hasKey && listed && model.textOutput && availability == OpenRouterModelAvailability.AVAILABLE)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .toggleable(checked, enabled = canSelect, role = Role.Checkbox) { value ->
+                                        try {
+                                            OpenRouterCatalogStore.select(context, model.id, value)
+                                            onSelectionChanged()
+                                        } catch (failure: Exception) {
+                                            error = ProviderFailure.sanitize(
+                                                failure.message ?: "Could not save your model selection. Please try again.",
+                                            )
+                                        }
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(model.name, style = MaterialTheme.typography.bodyMedium)
+                                    if (!onlySelected) Text(model.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        when {
+                                            !listed -> "No longer in catalog · uncheck to remove"
+                                            !model.textOutput -> "Not a chat model"
+                                            availability == OpenRouterModelAvailability.UNKNOWN -> "Access not verified for this API key"
+                                            availability == OpenRouterModelAvailability.UNAVAILABLE -> "Unavailable under this API key's account settings"
+                                            model.imageInput -> "Available · text + images"
+                                            else -> "Available · text only"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Icon(
+                                    if (checked) CycloneIcons.CheckCircle else CycloneIcons.RadioButtonUnchecked,
+                                    contentDescription = if (checked) "Selected" else "Not selected",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = if (checked) Color(0xFF2EAD62) else MaterialTheme.colorScheme.outline,
+                                )
                             }
-                            .padding(vertical = 12.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(model.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(model.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                when {
-                                    !listed -> "No longer in catalog · uncheck to remove"
-                                    !model.textOutput -> "Not a chat model"
-                                    availability == OpenRouterModelAvailability.UNKNOWN -> "Access not verified for this API key"
-                                    availability == OpenRouterModelAvailability.UNAVAILABLE -> "Unavailable under this API key's account settings"
-                                    model.imageInput -> "Available · text + images"
-                                    else -> "Available · text only"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         }
-                        Icon(
-                            if (checked) CycloneIcons.CheckCircle else CycloneIcons.RadioButtonUnchecked,
-                            contentDescription = if (checked) "Selected" else "Not selected",
-                            modifier = Modifier.size(24.dp),
-                            tint = if (checked) Color(0xFF2EAD62) else MaterialTheme.colorScheme.outline,
-                        )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                }
+
+                CycloneLiquidTextAction(
+                    label = if (onlySelected) "Add models" else "Back to your models",
+                    onClick = {
+                        onlySelected = !onlySelected
+                        query = ""
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (apiControlsAfterModels) {
+            Settings426Surface {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Settings426Heading("API key")
+                    apiControls()
                 }
             }
         }

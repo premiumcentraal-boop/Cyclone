@@ -44,7 +44,8 @@ import com.cyclone.mobile.voice.VoiceFace
 internal fun DriverButtonFace(face: VoiceFace, level: Float, size: Dp) {
     Box(Modifier.size(size + DRIVER_GLOW * 2), contentAlignment = Alignment.Center) {
         if (face.warm || face.motion == OrbMotion.WORK) DriveHalo(face, Modifier.size(size + DRIVER_GLOW * 2))
-        Box(Modifier.size(size).tiltGlass(size / 2, dots = false, thin = true, seeThrough = 0.78f), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).tiltGlass(size / 2, dots = false, thin = true, seeThrough = 0.78f,
+            palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT), contentAlignment = Alignment.Center) {
             DriveOrb(face.motion, level, face.warm, Modifier.size(size * 0.8f))
         }
     }
@@ -53,21 +54,21 @@ internal fun DriverButtonFace(face: VoiceFace, level: Float, size: Dp) {
 /** The glow and the working ring around the button's glass. */
 @Composable
 private fun DriveHalo(face: VoiceFace, modifier: Modifier) {
-    val still = rememberReducedMotion()
-    val t = rememberInfiniteTransition(label = "Drive halo")
-    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "Ring")
-    val breath by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1_600), RepeatMode.Reverse), label = "Warm")
-    val tint = if (face.warm) GlassWarm else GlassTeal
+    val still = OverlayLite.active || rememberReducedMotion()
+    val t = if (!still) rememberInfiniteTransition(label = "Drive halo") else null
+    val spin = t?.animateFloat(0f, 360f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "Ring")
+    val breath = t?.animateFloat(0f, 1f, infiniteRepeatable(tween(1_600), RepeatMode.Reverse), label = "Warm")
+    val tint = if (face.warm) GlassWarm else GlassAccent
     Canvas(modifier) {
         val glass = (size.minDimension - DRIVER_GLOW.toPx() * 2) / 2f
         if (face.warm) {
-            val glow = glass + DRIVER_GLOW.toPx() * (0.75f + 0.25f * if (still) 1f else breath)
+            val glow = glass + DRIVER_GLOW.toPx() * (0.75f + 0.25f * (breath?.value ?: 1f))
             drawCircle(Brush.radialGradient(0f to tint.copy(alpha = 0f), (glass / glow) to tint.copy(alpha = 0.55f), 1f to tint.copy(alpha = 0f),
                 center = center, radius = glow), radius = glow)
         }
         if (face.motion == OrbMotion.WORK) {
             val ring = glass + 4.dp.toPx()
-            val start = if (still) -90f else spin - 90f
+            val start = (spin?.value ?: 0f) - 90f
             drawArc(tint.copy(alpha = 0.18f), 0f, 360f, false, Offset(center.x - ring, center.y - ring), Size(ring * 2, ring * 2),
                 style = Stroke(3.dp.toPx()))
             drawArc(tint.copy(alpha = 0.95f), start, if (still) 360f else 96f, false, Offset(center.x - ring, center.y - ring), Size(ring * 2, ring * 2),
@@ -77,23 +78,25 @@ private fun DriveHalo(face: VoiceFace, modifier: Modifier) {
 }
 
 /**
- * The orb: a lit teal sphere. It breathes calmly at rest, swells with the owner's voice while listening, swirls while
+ * The orb: a lit blue sphere. It breathes calmly at rest, swells with the owner's voice while listening, swirls while
  * thinking and pulses with Cyclone's voice while speaking. With animations off in Android settings it holds still.
  */
 @Composable
 internal fun DriveOrb(
     motion: OrbMotion, level: Float, warm: Boolean, modifier: Modifier,
-    palette: com.cyclone.mobile.ui.overlay.glass.GlassPalette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.TEAL,
+    palette: com.cyclone.mobile.ui.overlay.glass.GlassPalette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT,
 ) {
-    val still = rememberReducedMotion()
-    val t = rememberInfiniteTransition(label = "Drive orb")
-    val slow by t.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl slow")
-    val fast by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1_300, easing = LinearEasing)), label = "Swirl fast")
-    val breath by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2_800), RepeatMode.Reverse), label = "Breath")
-    val voice by animateFloatAsState(if (motion == OrbMotion.LISTEN || motion == OrbMotion.SPEAK) level else 0f, tween(90), label = "Level")
+    val still = OverlayLite.active || rememberReducedMotion()
+    val t = if (!still) rememberInfiniteTransition(label = "Drive orb") else null
+    val slow = t?.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl slow")
+    val fast = t?.animateFloat(0f, 360f, infiniteRepeatable(tween(1_300, easing = LinearEasing)), label = "Swirl fast")
+    val breath = t?.animateFloat(0f, 1f, infiniteRepeatable(tween(2_800), RepeatMode.Reverse), label = "Breath")
+    val levelNow = if (motion == OrbMotion.LISTEN || motion == OrbMotion.SPEAK) level else 0f
+    val levelAnimation = if (!still) animateFloatAsState(levelNow, tween(90), label = "Level") else null
     Canvas(modifier) {
-        val b = if (still) 0.5f else breath
-        val swirl = if (still) 0f else if (motion == OrbMotion.SWIRL) fast else slow
+        val voice = levelAnimation?.value ?: levelNow
+        val b = breath?.value ?: 0.5f
+        val swirl = (if (motion == OrbMotion.SWIRL) fast else slow)?.value ?: 0f
         val swell = when (motion) {
             OrbMotion.LISTEN -> 1f + 0.13f * voice + 0.02f * b
             OrbMotion.SPEAK -> 1f + 0.09f * voice
@@ -110,7 +113,7 @@ private fun DrawScope.drawDriveOrb(
 ) {
     val c = center
     val cobalt = palette == com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
-    val tint = if (warm) GlassWarm else if (cobalt) palette.glow else GlassTeal
+    val tint = if (warm) GlassWarm else if (cobalt) palette.glow else GlassAccent
     // The glow: soft all round, reaching zero inside the canvas so it has no edge.
     val glow = (r * (1.32f + 0.10f * breath + 0.30f * voice)).coerceAtMost(size.minDimension / 2f)
     drawCircle(Brush.radialGradient(0f to tint.copy(alpha = 0.50f + 0.15f * voice), 0.55f to tint.copy(alpha = 0.18f + 0.10f * voice),
@@ -127,15 +130,14 @@ private fun DrawScope.drawDriveOrb(
     val hy = ly / len
     val orb = Path().apply { addOval(Rect(c, r)) }
     val body = if (warm) listOf(Color(0xFFFFE3B0), Color(0xFFE0B066), Color(0xFF9C7336), Color(0xFF6E4E22))
-        else if (cobalt) com.cyclone.mobile.ui.overlay.glass.AskVoiceOrbColors
-        else listOf(Color(0xFF8FF3E8), Color(0xFF3CC4B8), Color(0xFF1B8C84), Color(0xFF116560))
+        else com.cyclone.mobile.ui.overlay.glass.AskVoiceOrbColors
     clipPath(orb) {
         drawCircle(Brush.radialGradient(0f to body[0], 0.45f to body[1], 0.85f to body[2], 1f to body[3],
             center = Offset(c.x + hx * r * 0.35f, c.y + hy * r * 0.35f), radius = r * 1.35f), radius = r, center = c)
         rotate(swirl, pivot = c) {
-            drawCircle(Brush.radialGradient(listOf(Color(0x59E6FFFB), Color(0x00E6FFFB)),
+            drawCircle(Brush.radialGradient(listOf(Color(0x59E6ECFF), Color(0x00E6ECFF)),
                 center = Offset(c.x - r * 0.32f, c.y - r * 0.28f), radius = r * 0.62f), radius = r, center = c)
-            drawCircle(Brush.radialGradient(listOf(Color(0x66074A46), Color(0x00074A46)),
+            drawCircle(Brush.radialGradient(listOf(Color(0x6605173F), Color(0x0005173F)),
                 center = Offset(c.x + r * 0.38f, c.y + r * 0.40f), radius = r * 0.7f), radius = r, center = c)
             if (motion == OrbMotion.SWIRL) drawCircle(Brush.radialGradient(listOf(Color(0x80FFFFFF), Color(0x00FFFFFF)),
                 center = Offset(c.x, c.y - r * 0.55f), radius = r * 0.35f), radius = r, center = c)

@@ -51,19 +51,24 @@ internal class AndroidGatewayPhoneIdentity(
     override val phoneId: String
         get() = GatewayTrustCrypto.sha256Base64Url(publicKeyBytes())
 
-    override fun sign(payload: String): String {
+    override fun sign(payload: String): String = signBytes(payload.toByteArray(Charsets.UTF_8))
+
+    private fun signBytes(payload: ByteArray): String {
         ensureKey()
         val privateKey = keyStore.getKey(ALIAS, null) as? PrivateKey
             ?: throw GatewayProtocolException("PHONE_LOCKED_OR_UNAVAILABLE", "Cyclone phone identity key is unavailable")
         return try {
             val signature = Signature.getInstance("SHA256withECDSA")
             signature.initSign(privateKey)
-            signature.update(payload.toByteArray(Charsets.UTF_8))
+            signature.update(payload)
             GatewayTrustCrypto.encodeBase64Url(signature.sign())
         } catch (_: Exception) {
             throw GatewayProtocolException("PHONE_LOCKED_OR_UNAVAILABLE", "Cyclone phone identity could not sign the trust transcript")
         }
     }
+
+    internal fun signTelepathic(tx: ByteArray): ByteArray =
+        GatewayTrustCrypto.decodeBase64Url(signBytes(TelepathicEnrollment.signatureInput(true,tx)))
 }
 
 internal class AndroidGatewayTrustRepository(
@@ -174,6 +179,7 @@ internal object GatewayV33TrustManager {
         return response
     }
 
+    @Synchronized
     fun completeTrust(context: Context, args: JSONObject): JSONObject {
         requirePhoneAvailable(context)
         return engine(context).completeTrust(args)
@@ -200,26 +206,59 @@ internal object GatewayV33TrustManager {
         return result
     }
 
+    @Synchronized
     fun rotate(context: Context, authToken: String, args: JSONObject): JSONObject =
-        engine(context).rotateSessionCredential(authToken, args)
+        engine(context).rotateSessionCredential(authToken, args).also { retireTelepathic(context,it.getString("trustId")) }
 
+    @Synchronized
     fun revoke(context: Context, authToken: String, args: JSONObject): JSONObject =
-        engine(context).revoke(authToken, args)
+        engine(context).revoke(authToken, args).also { retireTelepathic(context,it.getString("trustId")) }
+
+    private fun retireTelepathic(context: Context,trustId: String) {
+        // Original trust remains authoritative, even if cleanup has to be retried.
+        runCatching { TelepathicRootVault.retire(context,trustId) }
+        runCatching { TelepathicApprovalStore(context).use { it.revokeLocal(trustId) } }
+    }
+
+    /** Shared lock with Gateway generation changes and revocation. */
+    @Synchronized internal fun <T> withTelepathicTrust(
+        context: Context, trustId: String, epoch: Long, action: () -> T
+    ): Result<T> = runCatching {
+        check(GatewaySessionStore.enabled(context))
+        val record = AndroidGatewayTrustRepository(context).get(trustId) ?: error("No trust")
+        check(record.revokedAtMs == null && record.generation == epoch &&
+            record.phoneId == AndroidGatewayPhoneIdentity(context).phoneId)
+        action()
+    }
+
+    /** Local sync-only disable; does not remove the original USB pair. */
+    @Synchronized internal fun disableTelepathicSync(context: Context,trustId: String,epoch: Long): Boolean =
+        runCatching {
+            requirePhoneAvailable(context)
+            val binding = TelepathicRootVault.currentBinding(context,trustId,epoch)
+            val id = binding.joinToString("") { "%02x".format(it.toInt() and 255) }
+            TelepathicRootVault.retire(context,trustId)
+            TelepathicApprovalStore(context).use { it.revokeLocal(trustId) }
+            TelepathicSenderQueue(context).use { it.revokeLocally(id,epoch) }
+        }.isSuccess
 
     fun linkedPcs(context: Context): List<GatewayTrustedPc> = engine(context).linkedPcs()
 
     fun isSessionActive(context: Context, trustId: String): Boolean = engine(context).isSessionActive(trustId)
 
     /** Local user authority in Cyclone Settings: log out one PC; the others stay linked. */
-    fun revokeOneLocal(context: Context, trustId: String): Boolean = engine(context).revokeLocal(trustId) != null
+    @Synchronized
+    fun revokeOneLocal(context: Context, trustId: String): Boolean =
+        (engine(context).revokeLocal(trustId) != null).also { if(it) retireTelepathic(context,trustId) }
 
     /** Local user authority in Cyclone Settings; no PC credential is accepted or required. */
+    @Synchronized
     fun revokeAllLocal(context: Context): Int {
         val app = context.applicationContext
         val repository = AndroidGatewayTrustRepository(app)
         val active = repository.all().filter { it.revokedAtMs == null }
         val now = System.currentTimeMillis()
-        active.forEach { repository.revoke(it.trustId, now) }
+        active.forEach { repository.revoke(it.trustId, now); retireTelepathic(context,it.trustId) }
         engine(app).disconnectSessions()
         return active.size
     }
@@ -234,6 +273,7 @@ internal object GatewayV33TrustManager {
         return engine(context).decideTrust(challengeId, allow)
     }
 
+    @Synchronized
     fun disconnectSessions(context: Context) {
         engine(context).disconnectSessions()
     }
@@ -248,6 +288,82 @@ internal object GatewayV33TrustManager {
                 .put("confirmationRequired", false)
                 .put("reusableSecretExposed", false)
         }
+
+    /** Only product UI may start this. No gateway route invokes it. */
+    internal fun reviewTelepathicSync(activity: android.app.Activity, sessionToken: String,
+        epoch: Long, expiry: Long, challenge: ByteArray, consent: ByteArray,
+        phoneEphemeral: java.security.KeyPair, pcEphemeral: java.security.interfaces.ECPublicKey,
+        returnSignature: (ByteArray?) -> Unit) {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        val pending = synchronized(this) {
+            requirePhoneAvailable(activity)
+            val record = activeTelepathicRecord(activity,sessionToken,epoch)
+            val keys = telepathicKeys(activity,record,phoneEphemeral,pcEphemeral)
+            val tx = TelepathicEnrollment.transcript(keys,epoch,expiry,challenge,consent,System.currentTimeMillis()/1000)
+            Triple(record.trustId,record.pcLabel,tx)
+        }
+        val binding = java.security.MessageDigest.getInstance("SHA-256").digest(pending.third)
+        android.app.AlertDialog.Builder(activity)
+            .setTitle("Sync Cyclone runs away from this PC?")
+            .setMessage("Allow ${pending.second} to receive run status and elapsed time. No screen, prompts, files, or remote control.")
+            .setNegativeButton("Don't allow") { _, _ -> returnSignature(null) }
+            .setOnCancelListener { returnSignature(null) }
+            .setPositiveButton("Allow summary sync") { _, _ ->
+                val result = runCatching { synchronized(this) {
+                    requirePhoneAvailable(activity)
+                    val record = activeTelepathicRecord(activity,sessionToken,epoch)
+                    check(record.trustId == pending.first)
+                    val keys = telepathicKeys(activity,record,phoneEphemeral,pcEphemeral)
+                    val now=System.currentTimeMillis()/1000
+                    val live=TelepathicEnrollment.transcript(keys,epoch,expiry,challenge,consent,now)
+                    check(java.security.MessageDigest.isEqual(pending.third,live))
+                    TelepathicApprovalStore(activity).use { it.recordOwnerDecision(binding,record.trustId,epoch,expiry,now,true) }
+                    AndroidGatewayPhoneIdentity(activity).signTelepathic(live)
+                } }.getOrNull()
+                returnSignature(result)
+            }.show()
+    }
+
+    /** Completes only the exact consent under the same monitor used by trust rotation/revocation. */
+    @Synchronized internal fun completeTelepathicSync(context: Context,sessionToken: String,epoch: Long,expiry: Long,
+        challenge: ByteArray,consent: ByteArray,phoneEphemeral: java.security.KeyPair,
+        pcEphemeral: java.security.interfaces.ECPublicKey,phoneSignature: ByteArray,pcSignature: ByteArray): ByteArray {
+        requirePhoneAvailable(context)
+        val record=activeTelepathicRecord(context,sessionToken,epoch)
+        val keys=telepathicKeys(context,record,phoneEphemeral,pcEphemeral)
+        val now=System.currentTimeMillis()/1000
+        val tx=TelepathicEnrollment.transcript(keys,epoch,expiry,challenge,consent,now)
+        val binding=java.security.MessageDigest.getInstance("SHA-256").digest(tx)
+        val root = TelepathicApprovalStore(context).use { approval ->
+            TelepathicEnrollment.completePhone(keys,phoneEphemeral,epoch,expiry,challenge,consent,now,
+                phoneSignature,pcSignature) { proposed,expires ->
+                    approval.compareAndConsume(proposed,record.trustId,epoch,expires,System.currentTimeMillis()/1000) {
+                        runCatching { activeTelepathicRecord(context,sessionToken,epoch).trustId == record.trustId }.getOrDefault(false)
+                    }
+                }
+        }
+        try {
+            TelepathicRootVault.protect(context,record.trustId,epoch,binding,root)
+        } finally { root.fill(0) }
+        return binding
+    }
+
+    private fun activeTelepathicRecord(context: Context,token: String,epoch: Long): GatewayTrustedPc {
+        val session = engine(context).authenticateSession(token) ?: error("No active trusted PC session")
+        val record = AndroidGatewayTrustRepository(context).get(session.trustId) ?: error("No active trust record")
+        check(record.revokedAtMs == null && record.generation == epoch && session.generation == epoch
+            && record.phoneId == session.phoneId && record.pcId == session.pcId)
+        return record
+    }
+
+    private fun telepathicKeys(context: Context,record: GatewayTrustedPc,phoneEphemeral: java.security.KeyPair,
+        pcEphemeral: java.security.interfaces.ECPublicKey): Array<java.security.interfaces.ECPublicKey> {
+        val factory = java.security.KeyFactory.getInstance("EC")
+        fun key(encoded: String) = factory.generatePublic(java.security.spec.X509EncodedKeySpec(
+            GatewayTrustCrypto.decodeBase64Url(encoded))) as java.security.interfaces.ECPublicKey
+        return arrayOf(key(AndroidGatewayPhoneIdentity(context).publicKeyBase64),key(record.pcPublicKeyBase64),
+            phoneEphemeral.public as java.security.interfaces.ECPublicKey,pcEphemeral)
+    }
 
     private fun requirePhoneAvailable(context: Context) {
         val keyguard = context.getSystemService(KeyguardManager::class.java)

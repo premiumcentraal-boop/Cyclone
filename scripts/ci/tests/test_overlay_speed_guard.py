@@ -39,8 +39,16 @@ class TheConstantWorkStaysGone(unittest.TestCase):
     def test_no_always_on_frame_sources(self):
         plane = read(OVERLAY / "PlanePill.kt")
         symbol = plane[plane.index("internal fun PlaneSymbol"):plane.index("private fun DrawScope.screen")]
-        self.assertIn("if (look == PlanePillLook.SWITCHING) rememberInfiniteTransition", symbol)
-        self.assertIn("sweep?.value ?: settled.value", symbol, "read while drawing, not composing")
+        setup, drawing = symbol.split("Canvas(", 1)
+        self.assertRegex(setup, r"val\s+lite\s*=\s*OverlayLite\.active")
+        self.assertRegex(setup, r"val\s+settled\s*=\s*if\s*\(\s*!lite\s*\)\s*animateFloatAsState\([^\n]+\)\s*else\s+null")
+        self.assertRegex(setup, r"(?s)val\s+sweep\s*=\s*if\s*\(\s*!lite\s*&&\s*look\s*==\s*PlanePillLook\.SWITCHING\s*\)\s*"
+                                r"rememberInfiniteTransition\([^)]*\)\s*\.animateFloat\(.*?\)\s*else\s+null")
+        self.assertEqual(symbol.count("rememberInfiniteTransition("), 1, "no unconditional or duplicate animation clock")
+        self.assertEqual(symbol.count("animateFloatAsState("), 1, "no ungated settled animation")
+        self.assertNotRegex(setup, r"(?:sweep|settled)\s*\??\.value", "state is read while drawing, not composing")
+        self.assertRegex(drawing, r"val\s+light\s*=\s*sweep\?\.value\s*\?:\s*settled\?\.value\s*\?:\s*"
+                                  r"if\s*\(look == PlanePillLook\.SWITCHING\)\s*0\.5f\s*else\s*target")
         composer = read(OVERLAY / "OverlayAppleLiquidComposer.kt")
         self.assertIn("while (working && gesture.live(", composer)
         stack = read(OVERLAY / "OverlayGlassStack.kt")
@@ -60,6 +68,34 @@ class TheConstantWorkStaysGone(unittest.TestCase):
         self.assertIn("if (dots && !com.cyclone.mobile.ui.overlay.OverlayLite.active", tilt)
         self.assertIn("if (com.cyclone.mobile.ui.overlay.OverlayLite.active) {", tilt)
         self.assertRegex(read(OVERLAY / "OverlayMotion.kt"), r"if \(OverlayLite\.active\) snap\(\)")
+
+    def test_the_overlay_moves_quickly(self):
+        motion = read(OVERLAY / "OverlayMotion.kt")
+        stiffness = float(re.search(r"const val STIFFNESS = ([0-9.]+)f", motion).group(1))
+        self.assertGreaterEqual(stiffness, 800, "the overlay's spring settles in about 230 ms or less")
+        swap_in = int(re.search(r"SWAP_IN_MS = (\d+)", motion).group(1))
+        self.assertLessEqual(swap_in, 120)
+
+
+class PresetsFollowThePhone(unittest.TestCase):
+    def test_three_presets_and_the_overlay_adapts_to_heat_and_battery_saver(self):
+        policy = read(MOBILE / "ui/v32/ask/AskQualityPolicy.kt")
+        self.assertIn('FULL("Premium"), STANDARD("Standard"), LITE("Lite")', policy)
+        controller = read(MOBILE / "ai/OverlayChromeController.kt")
+        self.assertIn("OverlayEffectsPolicy.adapt(quality", controller)
+        self.assertIn("PhoneLoad.start(service)", controller)
+        self.assertIn("PhoneLoad.stop(service)", controller)
+        effects = read(OVERLAY / "OverlayEffects.kt")
+        # Load is read from Android's own signals only: nothing polls and nothing measures frames.
+        self.assertIn("addThermalStatusListener", effects)
+        self.assertIn("ACTION_POWER_SAVE_MODE_CHANGED", effects)
+        for word in ("FLAG_", "TYPE_", "updateViewLayout", "addView", "LayoutParams"):
+            self.assertNotIn(word, effects, word)
+
+    def test_a_live_overlay_that_lost_its_window_comes_back(self):
+        controller = read(MOBILE / "ai/OverlayChromeController.kt")
+        self.assertIn("live && !hostStroke && (!hasRoot || (wasOnScreen && !attached))", controller)
+        self.assertIn("checkHealth()", controller[controller.index("private val lockCheck"):controller.index("private fun watchLockScreen")])
 
 
 if __name__ == "__main__":

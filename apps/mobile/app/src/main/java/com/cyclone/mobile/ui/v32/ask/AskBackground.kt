@@ -10,13 +10,14 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -82,61 +83,136 @@ object AskBackground {
  */
 @Composable
 fun AskVideoField(uri: String, modifier: Modifier = Modifier) {
+    if (LocalGlassQuality.current == GlassQuality.LITE) return
     val context = LocalContext.current
-    // The same lifecycle lookup as the app shell (CycloneV32App): the hosting activity.
-    val lifecycle = remember(context) { (context as? LifecycleOwner)?.lifecycle }
-    val still = remember { AskRain.animationsOff(context) }
-    val player = remember(uri) { MediaPlayer() }
-    DisposableEffect(player, lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            runCatching {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val still = remember(context) { AskRain.animationsOff(context) }
+    // AndroidView.factory is not reinvoked on ordinary recomposition. Replacing the selection
+    // must also retire the old TextureView and its callbacks, not just its player.
+    key(uri, lifecycle, still) {
+        val surface = remember { AskVideoSurface(uri, still) }
+        DisposableEffect(surface) {
+            val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_PAUSE -> if (player.isPlaying) player.pause()
-                    Lifecycle.Event.ON_RESUME -> if (!still && !player.isPlaying) player.start()
+                    Lifecycle.Event.ON_RESUME -> surface.visible(true)
+                    Lifecycle.Event.ON_PAUSE -> surface.visible(false)
                     else -> Unit
                 }
             }
+            lifecycle.addObserver(observer)
+            onDispose {
+                lifecycle.removeObserver(observer)
+                surface.dispose()
+            }
         }
-        lifecycle?.addObserver(observer)
-        onDispose {
-            lifecycle?.removeObserver(observer)
-            runCatching { player.release() }
-        }
+        AndroidView(
+            modifier = modifier,
+            factory = { viewContext ->
+                TextureView(viewContext).also { surface.attach(it) }
+            },
+        )
     }
-    AndroidView(
-        modifier = modifier,
-        factory = { viewContext ->
-            TextureView(viewContext).apply {
-                fun crop(videoW: Int, videoH: Int) {
-                    val (sx, sy) = AskBackground.coverScale(width.toFloat(), height.toFloat(), videoW.toFloat(), videoH.toFloat())
-                    setTransform(Matrix().apply { setScale(sx, sy, width / 2f, height / 2f) })
-                }
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
-                        runCatching {
-                            player.setDataSource(viewContext, Uri.parse(uri))
-                            player.setSurface(Surface(texture))
-                            player.isLooping = true
-                            player.setVolume(0f, 0f)
-                            player.setOnVideoSizeChangedListener { _, videoW, videoH -> crop(videoW, videoH) }
-                            player.setOnErrorListener { _, _, _ ->
-                                AskBackground.failed(uri)
-                                true
-                            }
-                            player.setOnPreparedListener { prepared ->
-                                crop(prepared.videoWidth, prepared.videoHeight)
-                                if (still) prepared.seekTo(0) else prepared.start()
-                            }
-                            player.prepareAsync()
-                        }.onFailure { AskBackground.failed(uri) }
-                    }
-                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) {
-                        runCatching { crop(player.videoWidth, player.videoHeight) }
-                    }
-                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean = true
-                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+}
+
+/** Main-thread owner of one player per surface. Late callbacks never target a replacement. */
+private class AskVideoSurface(
+    private val uri: String,
+    still: Boolean,
+) : TextureView.SurfaceTextureListener {
+    private val gate = AskVideoPlayback(still)
+    private var view: TextureView? = null
+    private var current: MediaPlayer? = null
+    private var surface: Surface? = null
+
+    fun attach(view: TextureView) {
+        this.view = view
+        view.surfaceTextureListener = this
+    }
+
+    fun visible(value: Boolean) = applyAction(gate.visible(value))
+
+    private fun applyAction(action: AskVideoPlayback.Action?) {
+        val player = current ?: return
+        runCatching {
+            when (action) {
+                AskVideoPlayback.Action.START -> player.start()
+                AskVideoPlayback.Action.PAUSE -> player.pause()
+                AskVideoPlayback.Action.SHOW_STILL -> player.seekTo(0)
+                null -> Unit
+            }
+        }.onFailure { fail(player) }
+    }
+
+    private fun crop(videoW: Int, videoH: Int) {
+        val view = view ?: return
+        val (sx, sy) = AskBackground.coverScale(
+            view.width.toFloat(), view.height.toFloat(), videoW.toFloat(), videoH.toFloat(),
+        )
+        view.setTransform(Matrix().apply { setScale(sx, sy, view.width / 2f, view.height / 2f) })
+    }
+
+    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        val context = view?.context ?: return
+        release()
+        val player = runCatching { MediaPlayer() }.getOrElse {
+            AskBackground.failed(uri)
+            return
+        }
+        current = player
+        runCatching {
+            player.setDataSource(context, Uri.parse(uri))
+            val output = Surface(texture)
+            surface = output
+            player.setSurface(output)
+            player.isLooping = true
+            player.setVolume(0f, 0f)
+            player.setOnVideoSizeChangedListener { source, w, h ->
+                if (source === current) crop(w, h)
+            }
+            player.setOnErrorListener { source, _, _ ->
+                fail(source)
+                true
+            }
+            player.setOnPreparedListener { source ->
+                if (source === current) {
+                    crop(source.videoWidth, source.videoHeight)
+                    applyAction(gate.ready())
                 }
             }
-        },
-    )
+            player.prepareAsync()
+        }.onFailure { fail(player) }
+    }
+
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+        val player = current ?: return
+        runCatching { crop(player.videoWidth, player.videoHeight) }
+    }
+
+    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        release()
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+
+    private fun fail(player: MediaPlayer) {
+        if (player !== current) return
+        release()
+        AskBackground.failed(uri)
+    }
+
+    private fun release() {
+        gate.detached()
+        val player = current
+        current = null
+        if (player != null) runCatching { player.release() }
+        surface?.release()
+        surface = null
+    }
+
+    fun dispose() {
+        view?.surfaceTextureListener = null
+        view = null
+        release()
+    }
 }

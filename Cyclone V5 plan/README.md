@@ -92,6 +92,7 @@ Each orch issues **three** agent handoffs (drafted under `orchestrators/<team>/a
 | 75 | [Every tier, one spine](75-every-tier-one-spine.md) | Built across alphas 145–150 (its status line predates the build) |
 | 76 | [The Cyclone platform](76-platform-management.md) | Stages 0–1 and run 2a built (alpha 156, unpublished); paused for plan 77 |
 | 77 | [**The true V5 launch**](77-true-v5-launch.md) | **Plan (2026-12-03)**: close the development line, decide the core, prove it on the phone, restart at 5.0.0-alpha.1 |
+| 78 | [The driver](78-the-driver.md) | **Proposal (2026-12-12)**: one model drives the whole run and sees the picture every turn; quick and deep effort per turn; checkers alongside that never block; a fast, independent finish; a Lab gate decides |
 
 ## Identity
 

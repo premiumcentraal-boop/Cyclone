@@ -9,7 +9,7 @@ import android.content.Intent
 
 /**
  * "Connect this PC?" on the phone, like linking WhatsApp Web: when a PC (Cyclone One / Glass) asks for trust,
- * a heads-up notification shows the PC name and the six-digit match code and opens the Allow card in one tap.
+ * a private notification opens the native code-comparison card in one tap.
  *
  * The decision itself stays in [GatewaySettingsActivity] (visible, unlocked phone). The notification carries no
  * credential and never allows anything on its own.
@@ -21,8 +21,13 @@ import android.content.Intent
 internal object GatewayTrustPrompt {
     private const val CHANNEL = "cyclone_pc_connect"
     private const val ID = 42_030
+    // Home gets only a deadline, never a PC name, ID, match code or decision control.
+    private val _homeDeadline = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val homeDeadline: kotlinx.coroutines.flow.StateFlow<Long> = _homeDeadline
+
 
     fun show(context: Context, challenge: GatewayPendingTrust) {
+        _homeDeadline.value = challenge.expiresAtMs
         runCatching {
             val app = context.applicationContext
             val manager = app.getSystemService(NotificationManager::class.java) ?: return
@@ -34,24 +39,24 @@ internal object GatewayTrustPrompt {
             val open = PendingIntent.getActivity(
                 app,
                 ID,
-                Intent(app, GatewaySettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                GatewaySettingsActivity.reviewIntent(app, fromPending = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val code = formatCode(GatewayTrustProtocolV33.matchCode(challenge))
+            // Only the native review screen shows the code and the PC identity.
             val lifetime = (challenge.expiresAtMs - System.currentTimeMillis()).coerceIn(5_000L, GatewayTrustProtocolV33.CHALLENGE_LIFETIME_MS)
             manager.notify(
                 ID,
                 Notification.Builder(app, CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("Connect ${challenge.pcLabel}?")
-                    .setContentText("Code $code · tap to check the code and allow")
+                    .setContentTitle("PC connection request")
+                    .setContentText("Open Cyclone on your phone to review.").setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
                     .setTimeoutAfter(lifetime)
                     .setContentIntent(open)
                     .build(),
             )
             if (canOpenDirectly(app)) {
-                app.startActivity(Intent(app, GatewaySettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                app.startActivity(GatewaySettingsActivity.reviewIntent(app, fromPending = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
     }
@@ -63,6 +68,7 @@ internal object GatewayTrustPrompt {
     }.getOrDefault(false)
 
     fun clear(context: Context) {
+        _homeDeadline.value = 0L
         runCatching { context.applicationContext.getSystemService(NotificationManager::class.java)?.cancel(ID) }
     }
 

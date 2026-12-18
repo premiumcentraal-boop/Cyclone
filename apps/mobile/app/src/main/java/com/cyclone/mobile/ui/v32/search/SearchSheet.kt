@@ -75,12 +75,13 @@ fun CycloneSearchSheet(
     onResult: (SearchItem) -> Unit,
     onAsk: (String) -> Unit,
     onDismiss: () -> Unit,
+    initialCategory: SearchCategory? = null,
 ) {
     val context = LocalContext.current
     var items by remember { mutableStateOf(SettingsIndex.items) }
     LaunchedEffect(Unit) { items = SearchSources.gather(context) }
     var query by remember { mutableStateOf("") }
-    var only by remember { mutableStateOf<SearchCategory?>(null) }
+    var only by remember { mutableStateOf(initialCategory) }
     val groups = remember(query, only, items) { CycloneSearch.search(query, items, only) }
     val counts = remember(query, items) { CycloneSearch.counts(query, items) }
     val focus = remember { FocusRequester() }
@@ -109,7 +110,7 @@ fun CycloneSearchSheet(
             ) {
                 Icon(CycloneIcons.Search, null, Modifier.size(20.dp), tint = AskGlass.Muted)
                 Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search settings, runs, routines, apps…", color = AskGlass.Faint, fontSize = 16.sp, maxLines = 1)
+                    if (query.isEmpty()) Text(if (only == SearchCategory.SETTINGS) "Search settings…" else "Search settings, runs, routines, apps…", color = AskGlass.Faint, fontSize = 16.sp, maxLines = 1)
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it.take(80) },

@@ -311,11 +311,15 @@ class GuidedRecorderOverlayController(
 private class PlacementView(
     context: android.content.Context,
     private val kind: GuidedActionKind,
-    private val hint: String,
+    hint: String,
     private val done: (GuidedPlacement) -> Unit,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(98, 86, 245); strokeWidth = 8f; style = Paint.Style.STROKE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(210, 25, 24, 34); style = Paint.Style.FILL; textSize = 40f }
+    private val visibleHint = hint.take(55)
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 30f }
+    private val dotPaint = Paint(paint).apply { style = Paint.Style.FILL }
+    private val arrow = Path()
     private var sx = 0f; private var sy = 0f; private var ex = 0f; private var ey = 0f; private var dragging = false
 
     init { setBackgroundColor(Color.argb(22, 0, 0, 0)) }
@@ -345,13 +349,12 @@ private class PlacementView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawRoundRect(24f, 36f, width - 24f, 110f, 24f, 24f, fill)
-        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 30f }
-        canvas.drawText(hint.take(55), 48f, 84f, hintPaint)
+        canvas.drawText(visibleHint, 48f, 84f, hintPaint)
         if (!dragging) return
         if (kind == GuidedActionKind.SWIPE) drawArrow(canvas, sx, sy, ex, ey)
         else {
             canvas.drawCircle(ex, ey, if (kind == GuidedActionKind.HOLD) 44f else 32f, paint)
-            canvas.drawCircle(ex, ey, 8f, Paint(paint).apply { style = Paint.Style.FILL })
+            canvas.drawCircle(ex, ey, 8f, dotPaint)
         }
     }
 
@@ -362,12 +365,13 @@ private class PlacementView(
         val len = 44.0
         val a1 = angle + Math.PI * 0.82
         val a2 = angle - Math.PI * 0.82
-        val path = Path().apply {
+        arrow.apply {
+            rewind()
             moveTo(x2, y2)
             lineTo((x2 + len * cos(a1)).toFloat(), (y2 + len * sin(a1)).toFloat())
             moveTo(x2, y2)
             lineTo((x2 + len * cos(a2)).toFloat(), (y2 + len * sin(a2)).toFloat())
         }
-        canvas.drawPath(path, paint)
+        canvas.drawPath(arrow, paint)
     }
 }

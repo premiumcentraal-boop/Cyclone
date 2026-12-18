@@ -83,6 +83,7 @@ internal object GatewayProtocol {
     )
 
     val operations = linkedSetOf(
+        "telepathic.usb.begin", "telepathic.usb.status", "telepathic.usb.complete",
         "trust.negotiate",
         "trust.begin",
         "trust.complete",

@@ -124,9 +124,9 @@ class DriveIntroActivity : ComponentActivity() {
     }
 }
 
-private val NightTop = Color(0xFF020B10)
-private val NightMid = Color(0xFF05191D)
-private val NightLow = Color(0xFF082A2C)
+private val NightTop = Color(0xFF02040F)
+private val NightMid = Color(0xFF060C24)
+private val NightLow = Color(0xFF0A1238)
 
 @Composable
 internal fun DriveIntro(needsMic: Boolean, onDone: (allowMic: Boolean) -> Unit) {
@@ -241,8 +241,8 @@ private fun Pill(frame: DriveIntroFrame) {
 
 private fun pillIcon(kind: PillIcon): Pair<ImageVector?, Color> = when (kind) {
     PillIcon.YOU -> CycloneIcons.Mic to GlassMuted
-    PillIcon.CYCLONE -> CycloneIcons.GraphicEq to GlassTeal
-    PillIcon.DONE -> CycloneIcons.CheckCircle to GlassTeal
+    PillIcon.CYCLONE -> CycloneIcons.GraphicEq to GlassAccent
+    PillIcon.DONE -> CycloneIcons.CheckCircle to GlassAccent
     PillIcon.WAIT -> CycloneIcons.PauseCircle to GlassWarm
     PillIcon.READY -> CycloneIcons.LocalParking to GlassWarm
     PillIcon.NONE -> null to GlassInk
@@ -271,7 +271,7 @@ private fun Controls(frame: DriveIntroFrame, needsMic: Boolean, onDone: (Boolean
                 repeat(DriveIntroScript.SCENES) { i ->
                     val on = i == frame.scene
                     Box(Modifier.size(width = if (on) 22.dp else 7.dp, height = 7.dp).clip(RoundedCornerShape(50))
-                        .background(if (on) GlassTeal else Color.White.copy(alpha = 0.22f)))
+                        .background(if (on) GlassAccent else Color.White.copy(alpha = 0.22f)))
                 }
             }
         } else {
@@ -280,7 +280,7 @@ private fun Controls(frame: DriveIntroFrame, needsMic: Boolean, onDone: (Boolean
                     color = GlassMuted, fontSize = 14.sp, modifier = Modifier.widthIn(max = 340.dp))
             }
             Text(if (needsMic) "Allow the microphone" else "Got it", color = NightTop, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.graphicsLayer { alpha = frame.captionAlpha }.clip(RoundedCornerShape(50)).background(GlassTeal)
+                modifier = Modifier.graphicsLayer { alpha = frame.captionAlpha }.clip(RoundedCornerShape(50)).background(GlassAccent)
                     .clickable(role = Role.Button) { onDone(true) }.padding(horizontal = 30.dp, vertical = 14.dp))
             if (needsMic) {
                 Text("Not now", color = GlassMuted, fontSize = 15.sp,
@@ -292,7 +292,7 @@ private fun Controls(frame: DriveIntroFrame, needsMic: Boolean, onDone: (Boolean
 }
 
 /**
- * A night road seen from the driver's seat: a soft teal horizon below the words, the road's edges, and the centre
+ * A night road seen from the driver's seat: a soft blue horizon below the words, the road's edges, and the centre
  * dashes flowing towards you on the left, so the middle stays clear for the captions and Got it. The dashes follow
  * [DriveIntroFrame.roadTravel], so the car visibly slows and stops in the third scene.
  */
@@ -302,8 +302,8 @@ private fun DrawScope.drawNightRoad(frame: DriveIntroFrame, still: Boolean) {
     val horizon = h * if (w > h) 0.58f else 0.64f
     val vx = w / 2f
     val span = h - horizon
-    // The glow on the horizon: teal while driving, warmer when a step waits.
-    val glow = if (frame.warm) GlassWarm else GlassTeal
+    // The glow on the horizon: blue while driving, warmer when a step waits.
+    val glow = if (frame.warm) GlassWarm else GlassAccent
     drawCircle(Brush.radialGradient(0f to glow.copy(alpha = 0.18f), 1f to glow.copy(alpha = 0f), center = Offset(vx, horizon), radius = w * 0.8f),
         radius = w * 0.8f, center = Offset(vx, horizon))
     // Where each line meets the bottom edge; everything else is on the ray from the vanishing point.
@@ -313,7 +313,7 @@ private fun DrawScope.drawNightRoad(frame: DriveIntroFrame, still: Boolean) {
     val road = Path().apply { moveTo(vx, horizon); lineTo(rightEdge, h); lineTo(leftEdge, h); close() }
     drawPath(road, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.01f), Color.White.copy(alpha = 0.045f)), startY = horizon, endY = h))
     for (edge in listOf(leftEdge, rightEdge)) {
-        drawLine(Brush.verticalGradient(listOf(GlassTeal.copy(alpha = 0f), GlassTeal.copy(alpha = 0.36f)), startY = horizon, endY = h),
+        drawLine(Brush.verticalGradient(listOf(GlassAccent.copy(alpha = 0f), GlassAccent.copy(alpha = 0.36f)), startY = horizon, endY = h),
             Offset(vx, horizon), Offset(edge, h), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
     }
     // Centre dashes: depth z from 1 (the bottom edge) to far away; a point at depth z sits 1/z of the way down the ray.

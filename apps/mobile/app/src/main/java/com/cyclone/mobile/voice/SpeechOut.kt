@@ -47,6 +47,8 @@ class SpeechOut(context: Context) {
         .build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(attributes).setOnAudioFocusChangeListener { }.build()
+    private val glassPlayback = GlassAudioEvidence()
+    internal val playbackEvidence = glassPlayback.state
     private val _level = MutableStateFlow(0f)
     /** The voice's loudness (0..1), for the orb's pulse. */
     val level: StateFlow<Float> = _level
@@ -74,24 +76,27 @@ class SpeechOut(context: Context) {
      */
     suspend fun say(line: String, openRouter: OpenRouterVoice?, model: String?, voice: String?, language: String, quick: String? = null): Spoken {
         val started = SystemClock.elapsedRealtime()
+        val epoch=glassPlayback.begin()
+        val output={ glassPlayback.output(epoch) }; val silence={ glassPlayback.outputIdle(epoch) }
         requestFocus()
         try {
             val cacheKey = key(model, voice, line)
             if (line in CACHEABLE) synchronized(cache) { cache[cacheKey] }?.let { (rate, bytes) ->
-                play(rate, bytes)
+                play(rate, bytes,output,silence)
                 return Spoken(SystemClock.elapsedRealtime() - started, "cache")
             }
             val quickAudio = quick?.let { q -> synchronized(cache) { cache[key(model, voice, q)] } }
             if (openRouter != null && model != null) {
-                val streamed = stream(line, openRouter, model, voice, started, quickAudio)
+                val streamed = stream(line, openRouter, model, voice, started, quickAudio,output,silence)
                 if (streamed != null) {
                     if (line in CACHEABLE) synchronized(cache) { cache[cacheKey] = streamed.second }
                     return Spoken(streamed.first, "openrouter")
                 }
             }
-            local.speak(line, language)
+            local.speak(line, language,output)
             return Spoken(SystemClock.elapsedRealtime() - started, "local")
         } finally {
+            glassPlayback.clear(epoch)
             _level.value = 0f
             audio?.abandonAudioFocusRequest(focus)
         }
@@ -118,6 +123,7 @@ class SpeechOut(context: Context) {
 
     /** Stops whatever is playing now (the coroutine that said it is cancelled by the session). */
     fun stop() {
+        glassPlayback.clear()
         call?.cancel()
         runCatching { track?.pause(); track?.flush() }
         local.stop()
@@ -134,7 +140,7 @@ class SpeechOut(context: Context) {
      * With [quick], the line's first bytes are held while the stock line plays, then flushed: never two voices at once.
      */
     private suspend fun stream(line: String, voiceApi: OpenRouterVoice, model: String, voice: String?, started: Long,
-                               quick: Pair<Int, ByteArray>? = null): Pair<Long, Pair<Int, ByteArray>>? = coroutineScope {
+                               quick: Pair<Int, ByteArray>?, onOutput:()->Unit, onSilence:()->Unit): Pair<Long, Pair<Int, ByteArray>>? = coroutineScope {
         val first = CompletableDeferred<Long>()
         val released = CompletableDeferred<Unit>().also { if (quick == null) it.complete(Unit) }
         val lock = Any()
@@ -145,7 +151,7 @@ class SpeechOut(context: Context) {
         var output: AudioTrack? = null
         fun write(bytes: ByteArray, n: Int) {
             val out = output ?: newTrack(rate).also { output = it; track = it; it.play() }
-            out.write(bytes, 0, n)
+            if (out.write(bytes, 0, n)>0 && out.playState==AudioTrack.PLAYSTATE_PLAYING) onOutput()
         }
         val job = async(Dispatchers.IO) {
             try {
@@ -167,7 +173,7 @@ class SpeechOut(context: Context) {
                 if (!first.isCompleted) first.complete(NO_SOUND)
                 false
             } finally {
-                output?.let { runCatching { it.stop() }; it.release() }
+                output?.let { onSilence();runCatching { it.stop() }; it.release() }
                 if (track === output) track = null
                 call = null
             }
@@ -178,7 +184,7 @@ class SpeechOut(context: Context) {
             if (early == null || early == NO_SOUND) {
                 // The line is not here yet: say "On it." now, then hand over.
                 firstSound = SystemClock.elapsedRealtime() - started
-                play(quick.first, quick.second)
+                play(quick.first, quick.second,onOutput,onSilence)
             }
             synchronized(lock) {
                 released.complete(Unit)
@@ -198,7 +204,7 @@ class SpeechOut(context: Context) {
         (firstSound ?: lineSound) to (rate to kept.toByteArray())
     }
 
-    private suspend fun play(rate: Int, bytes: ByteArray) = withContext(Dispatchers.IO) {
+    private suspend fun play(rate: Int, bytes: ByteArray, onOutput:(()->Unit)?=null, onSilence:(()->Unit)?=null) = withContext(Dispatchers.IO) {
         val out = newTrack(rate)
         track = out
         try {
@@ -207,11 +213,13 @@ class SpeechOut(context: Context) {
             while (offset < bytes.size) {
                 val n = out.write(bytes, offset, minOf(4_096, bytes.size - offset))
                 if (n <= 0) break
+                if(onOutput!=null && out.playState==AudioTrack.PLAYSTATE_PLAYING)onOutput()
                 _level.value = level(bytes.copyOfRange(offset, offset + n), n)
                 offset += n
             }
             drain(out, bytes.size / 2L)
         } finally {
+            onSilence?.invoke()
             runCatching { out.stop() }
             out.release()
             if (track === out) track = null
@@ -276,7 +284,7 @@ private class LocalTts(private val context: Context) {
         locale(language)?.let { l -> engine?.language = l }
     }
 
-    suspend fun speak(line: String, language: String) {
+    suspend fun speak(line: String, language: String,onOutput:()->Unit) {
         prepare(language)
         val ok = withTimeoutOrNull(3_000) { ready.await() } ?: false
         val tts = engine ?: return
@@ -285,7 +293,7 @@ private class LocalTts(private val context: Context) {
         val id = UUID.randomUUID().toString()
         suspendCancellableCoroutine { continuation ->
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
+                override fun onStart(utteranceId: String?) {if(utteranceId==id && continuation.isActive)onOutput()}
                 override fun onDone(utteranceId: String?) { if (utteranceId == id && continuation.isActive) continuation.resume(Unit) }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) { if (utteranceId == id && continuation.isActive) continuation.resume(Unit) }

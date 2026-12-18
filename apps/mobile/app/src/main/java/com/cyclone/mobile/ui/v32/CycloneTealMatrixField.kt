@@ -194,7 +194,10 @@ internal object TealMatrixShaders {
     @Volatile private var glass: RuntimeShader? = null
     @Volatile private var failed = false
 
+    private val warmScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun warmAsync() {
+        if (!warmScheduled.compareAndSet(false, true)) return
         Thread({ runCatching { field(); glass() } }, "teal-matrix-shaders").apply { priority = Thread.MIN_PRIORITY + 2 }.start()
     }
 

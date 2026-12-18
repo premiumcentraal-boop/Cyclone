@@ -6,12 +6,24 @@
         <exclude domain="sharedpref" path="cyclone_page_debug_v293.xml" />
         <exclude domain="sharedpref" path="cyclone_profile_setup.xml" />
         <exclude domain="sharedpref" path="live_phone.xml" />
+        <!-- A verified Assistant launch is handset-specific; never hide a new phone’s recovery shortcut. -->
+        <exclude domain="sharedpref" path="cyclone_ask_shortcut.xml" />
+        <!-- An automatic visual slowdown is measured on this handset, not the next one. -->
+        <exclude domain="sharedpref" path="cyclone_visual_auto_v2.xml" />
         <exclude domain="sharedpref" path="cyclone_ai_secrets.xml" />
         <exclude domain="sharedpref" path="cyclone_vault_secrets_v1.xml" />
         <exclude domain="sharedpref" path="cyclone_identities_v1.xml" />
         <exclude domain="sharedpref" path="cyclone_hive_v1.xml" />
         <exclude domain="sharedpref" path="cyclone_codes.xml" />
         <exclude domain="sharedpref" path="cyclone_sealed_leases.xml" />
+        <exclude domain="database" path="telepathic-summary-v1.db" />
+        <exclude domain="database" path="telepathic-summary-v1.db-wal" />
+        <exclude domain="database" path="telepathic-summary-v1.db-shm" />
+        <exclude domain="database" path="telepathic-summary-v1.db-journal" />
+        <exclude domain="database" path="telepathic-approval-v1.db" />
+        <exclude domain="database" path="telepathic-approval-v1.db-wal" />
+        <exclude domain="database" path="telepathic-approval-v1.db-shm" />
+        <exclude domain="database" path="telepathic-approval-v1.db-journal" />
         <exclude domain="sharedpref" path="cyclone_gateway_trust_v33.xml" />
         <exclude domain="sharedpref" path="cyclone_pc_gateway_v293.xml" />
         <exclude domain="file" path="Cyclone Brain/Mind memory.json" />

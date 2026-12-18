@@ -58,7 +58,9 @@ class CycloneSearchTest {
     }
 
     @Test fun `every settings entry opens a real section`() {
-        assertEquals(21, SettingsIndex.items.size)
+        assertEquals(20, SettingsIndex.items.size)
+        assertEquals("Model & API", CycloneSearch.search("default intelligence", SettingsIndex.items).single().hits.single().item.target)
+        assertTrue(SettingsIndex.items.none { it.target == "Default intelligence" })
         assertTrue(SettingsIndex.items.all { it.category == SearchCategory.SETTINGS && it.target.isNotBlank() && it.keywords.isNotEmpty() })
     }
 }

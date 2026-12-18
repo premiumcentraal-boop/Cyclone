@@ -417,15 +417,16 @@ internal fun V39AiChatPage(
         }
     }
 
-    // R3 (docs/design/redesign/rounds/R3-ai-screen.md): the Cyclone rain behind smoked glass. The rain is recorded
-    // once as the backdrop every glass surface on the page blurs; the shine crosses them every six seconds.
-    val backdrop = rememberLayerBackdrop()
-    val shine = rememberInfiniteTransition(label = "Ask shine").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+    // Inside the app the parent already owns decoration. Only a standalone Full host creates a local layer/clock.
+    val world = LocalAskWorld.current
+    val quality = if (world) com.cyclone.mobile.ui.v32.ask.LocalGlassQuality.current else com.cyclone.mobile.ui.v32.ask.resolvedVisualQuality()
+    val standaloneScene = !world && quality != com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE
+    val backdrop = if (standaloneScene) rememberLayerBackdrop() else null
+    val shine = if (standaloneScene && quality == com.cyclone.mobile.ui.v32.ask.GlassQuality.FULL) rememberInfiniteTransition(label = "Ask shine").animateFloat(
+        initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(AskGlass.SHINE_MS, easing = LinearEasing), RepeatMode.Restart),
         label = "Ask shine phase",
-    )
+    ) else null
     val modelLabel = remember(catalogRevision, selectedModelId) {
         AskCopy.modelLabel(com.cyclone.mobile.ai.OpenRouterCatalogStore.activeId(context).takeIf(String::isNotBlank)
             ?.let { com.cyclone.mobile.ai.OpenRouterCatalogStore.preset(context, it).label })
@@ -436,14 +437,24 @@ internal fun V39AiChatPage(
         modelMenuOpen = false
     }
     val homeCanvas = emptyCanvas && composer.isBlank()
-    val backgroundVideo by AskBackground.video.collectAsState()
-    LaunchedEffect(Unit) { AskBackground.load(context) }
+    val dockTask = task?.takeIf { current ->
+        !homeCanvas && !menuOpen && !toolsOpen && !modelMenuOpen && !logoOpen &&
+        !voiceOpen && !keyboardOpen && openRun==null &&
+        (liveMission==null || current.taskId=="mission-${liveMission?.id}")
+    }
+    val pinned = dockSeatEligible(dockTask)
+    val backgroundVideo = if (standaloneScene) {
+        LaunchedEffect(context) { AskBackground.load(context) }
+        AskBackground.video.collectAsState().value
+    } else null
 
     // R5: inside the app the glass world owns the rain (with the scene while this page is in front), the backdrop,
     // the shade, shine and quality. Standing alone it still draws its own.
-    val world = LocalAskWorld.current
     CompositionLocalProvider(
+        com.cyclone.mobile.ui.v32.ask.LocalGlassQuality provides quality,
         LocalAskBackdrop provides if (world) LocalAskBackdrop.current else backdrop,
+        com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides if(world)com.cyclone.mobile.ui.overlay.water.LocalWaterDecor.current
+            else if(backdrop!=null && backgroundVideo==null)com.cyclone.mobile.ui.overlay.water.WaterDecor(backdrop,false) else null,
         LocalAskShine provides if (world) LocalAskShine.current else shine,
         LocalGlassPalette provides GlassPalette.SMOKE,
     ) {
@@ -452,7 +463,7 @@ internal fun V39AiChatPage(
             .fillMaxSize()
             .then(if (world) Modifier else Modifier.background(Color(0xFF050608))),
     ) {
-        if (!world) {
+        if (backdrop != null) {
             // The owner may pick a local video. The app world applies the same shade behind its bottom navigation.
             val video = backgroundVideo
             if (video != null) AskVideoField(video, Modifier.matchParentSize().layerBackdrop(backdrop))
@@ -516,12 +527,15 @@ internal fun V39AiChatPage(
                         }
 
                         // Plan 27: the task on the same glass as the overlay (pill above, card, island, moments).
+                        if (pinned && dockTask!=null && dockTask.taskId.startsWith(com.cyclone.mobile.task.TaskEngines.MIND_TASK_PREFIX)) {
+                            item(key="plane-${dockTask.taskId}") { com.cyclone.mobile.ui.overlay.PlaneRow(dockTask.taskId) }
+                        }
                         val mission = liveMission
                         val missionTask = mission?.let { m -> task?.takeIf { it.taskId == "mission-${m.id}" } }
                         if (mission != null && missionTask == null) {
                             item(key = "mission-${mission.id}") { CycloneLiveMissionCard(mission) }
                             item(key = "behind-missions") { CycloneBehindMissions() }
-                        } else (missionTask ?: task)?.let { current ->
+                        } else (missionTask ?: task)?.takeUnless { pinned }?.let { current ->
                             item(key = "current-${current.taskId}") {
                                 InAppTaskStack(current)
                             }
@@ -588,7 +602,24 @@ internal fun V39AiChatPage(
                     RequestIntent.PHONE_TASK -> true
                     RequestIntent.CHAT -> hasKey && !session.busy
                 }
-                CycloneMinimizedComposerBar(
+                val ownerNow = com.cyclone.mobile.owner.rememberOwnerMoment()
+                val idleGlass = com.cyclone.mobile.ui.overlay.water.waterSelected() &&
+                    com.cyclone.mobile.ui.overlay.glassIdleEligible(task, liveMission!=null,foregroundActivity,session.busy,
+                        ownerNow!=null,keyboardOpen,attached,composer,voiceOpen) && com.cyclone.mobile.ui.overlay.glassIdleSurfaceClear()
+                if(pinned && dockTask!=null) {
+                    val run=com.cyclone.mobile.ui.overlay.SideRoutes.from(dockTask,ownerNow)
+                    if(run!=null)Box(Modifier.fillMaxWidth().padding(bottom=8.dp),contentAlignment=Alignment.Center){
+                        com.cyclone.mobile.ui.overlay.ActiveSideCard(dockTask,run,true,{drawerCollapsed=false})
+                    }
+                } else if(idleGlass){
+                    com.cyclone.mobile.ui.overlay.GlassIdleMini(onExpand={drawerCollapsed=false},onVoice={
+                        if(com.cyclone.mobile.ui.overlay.glassIdleCanAct(context)&&
+                            com.cyclone.mobile.ui.overlay.glassIdleEligible(WorkspaceTasks.state.value,
+                                com.cyclone.mobile.mind.mission.MindMissions.live.value!=null,OverlayChromeRuntime.snapshot().state,
+                                session.busy,com.cyclone.mobile.owner.OwnerMomentsRuntime.current()!=null,keyboardOpen,
+                                PendingTaskAttachment.present.value,composer,voiceOpen))startVoice()
+                    })
+                } else CycloneMinimizedComposerBar(
                     text = composer,
                     onTextChanged = { composer = it },
                     onExpand = { drawerCollapsed = false },
@@ -667,6 +698,7 @@ internal fun V39AiChatPage(
                 text = composer,
                 onTextChanged = { composer = it },
                 placeholder = V39AiChatContract.PLACEHOLDER,
+                premiumIdle = liveMission==null && task?.working!=true && !pinned && !session.busy,
                 onAdd = {
                     toolsOpen = !toolsOpen
                     if (toolsOpen) modelMenuOpen = false
@@ -683,6 +715,7 @@ internal fun V39AiChatPage(
         }
                 }
             }
+            if (pinned && !drawerCollapsed && dockTask!=null) LedgerDockSeat(dockTask, home=false)
             }
 
         AnimatedVisibility(
@@ -801,6 +834,19 @@ internal fun V39AiChatPage(
 
 @Composable
 private fun AskCycloneVoiceMode(onClose: () -> Unit) {
+    if (com.cyclone.mobile.ui.overlay.water.waterSelected()) {
+        // RecognizerIntent owns its microphone, surface and permission flow. No local listening claim.
+        androidx.activity.compose.BackHandler(onBack = onClose)
+        Box(Modifier.fillMaxSize().background(AskGlass.PaintedChrome.copy(alpha=.62f)),contentAlignment=Alignment.Center){
+            Column(Modifier.padding(24.dp).askGlass(32.dp,GlassTier.CHROME,smoke=AskGlass.SHEET_SMOKE).padding(24.dp),
+                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("System dictation",style=MaterialTheme.typography.titleLarge,color=AskGlass.Ink)
+                Text("Continue in the system voice window.",style=MaterialTheme.typography.bodyMedium,color=AskGlass.Muted)
+                AskRoundChip("Back to Ask",onClose,size=56.dp){Icon(CycloneIcons.Close,null,Modifier.size(22.dp),tint=AskGlass.Ink)}
+            }
+        }
+        return
+    }
     val palette = GlassPalette.ASK_COBALT
     androidx.activity.compose.BackHandler(onBack = onClose)
     Box(

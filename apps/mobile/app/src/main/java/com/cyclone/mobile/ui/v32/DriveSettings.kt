@@ -5,6 +5,14 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,42 +58,83 @@ import kotlinx.coroutines.withContext
 
 /** Settings → Driver mode (plan 32): the switch, the button size and the safety note. */
 @Composable
-internal fun DriverModeSettings(context: Context, refresh: () -> Unit) {
+internal fun DriverModeSettings(context: Context, refresh: () -> Unit, openVoice: () -> Unit) {
     val settings by DriverMode.settings.collectAsState()
     LaunchedEffect(Unit) { DriverMode.load(context) }
     val mic = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Voice button for the car", style = MaterialTheme.typography.titleMedium)
-                Text("Live voice is always one tap away: the button at the end of the empty Ask bar. Turn this on and the Ask " +
-                    "bubble becomes a large voice button too, for the car. Talk; Cyclone confirms in one line and tells you when it is done.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var safetyOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var sizeOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val sizes = listOf("Smaller", "Standard", "Larger")
+    val sizeIndex = DriverSettings.BUTTON_SIZES.indexOf(settings.buttonDp).coerceAtLeast(0)
+    Column(verticalArrangement = Arrangement.spacedBy(17.dp)) {
+        Settings426Surface {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Instructional illustration, not a clickable microphone surface.
+                Box(
+                    Modifier.size(54.dp).background(
+                        Brush.verticalGradient(listOf(Color.White, Color(0xFFDCE4FF))), CircleShape,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(CycloneIcons.GraphicEq, null, Modifier.size(26.dp), tint = Color(0xFF2D3AC3))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Talk from Ask", style = MaterialTheme.typography.titleMedium)
+                    DriveNote("Tap the voice orb to talk. Hold to move it. Stop is one tap.")
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            CycloneLiquidToggle(checked = settings.enabled, onCheckedChange = { on ->
-                DriverMode.setEnabled(context, on)
-                // Turning it on plays the short Drive film, which asks for the microphone at its end if needed.
-                if (on) DriveIntroActivity.start(context)
-                refresh()
-            })
         }
-        if (settings.enabled && !mic) {
-            Text("Cyclone needs the microphone to hear you. Allow it when Android asks, or in Set up Cyclone.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Settings426Heading("On screen")
+            V5SettingsGroup {
+                Column {
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp)) {
+                        ToggleRow("Voice button for the car", null, settings.enabled) { on ->
+                            DriverMode.setEnabled(context, on)
+                            if (on) DriveIntroActivity.start(context)
+                            refresh()
+                        }
+                    }
+                    CycloneHairline(Modifier.padding(start = 16.dp))
+                    Settings426ActionRow(CycloneIcons.Tune, "Button size", value = sizes[sizeIndex], onClick = { sizeOpen = !sizeOpen })
+                    if (sizeOpen) Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
+                        CycloneSettingsReadableChoices(
+                            options = sizes,
+                            selectedIndex = sizeIndex,
+                            onSelect = { i -> DriverMode.update(context) { it.copy(buttonDp = DriverSettings.BUTTON_SIZES[i]) } },
+                        )
+                    }
+                }
+            }
+            if (settings.enabled && !mic) Settings426Footer("Allow microphone access in Android or Set up Cyclone.")
         }
-        Text("Button size", style = MaterialTheme.typography.labelLarge)
-        CycloneLiquidChoiceBar(
-            options = listOf("Smaller", "Standard", "Larger"),
-            selectedIndex = DriverSettings.BUTTON_SIZES.indexOf(settings.buttonDp).coerceAtLeast(0),
-            onSelect = { i -> DriverMode.update(context) { it.copy(buttonDp = DriverSettings.BUTTON_SIZES[i]) } },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        DriveNote("Tap the orb to talk. Hold it for a second, then drag it anywhere; it stays there.")
-        if (settings.enabled) InTheCar(context, settings)
-        DriveNote("Stop is always one tap. Paying, deleting, permissions, passwords and handing the phone to you always wait until you're stopped.")
-        DriveNote("Use it hands-free with the phone mounted, and keep your eyes on the road. Cyclone is not a replacement for Android Auto.")
-        DriveNote("The microphone opens only when you tap. Recordings stay in memory and are never saved.")
+        if (settings.enabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Settings426Heading("In the car")
+                Settings426Surface { InTheCar(context, settings) }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Settings426Heading("Voice")
+            V5SettingsGroup {
+                Settings426ActionRow(CycloneIcons.GraphicEq, "Voice & recognition",
+                    value = if (settings.bestVoice) "Best" else "Fast", onClick = openVoice)
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            V5SettingsGroup {
+                Column {
+                    Settings426ActionRow(CycloneIcons.Security, "Safety while driving", "What waits until you stop",
+                        onClick = { safetyOpen = !safetyOpen })
+                    if (safetyOpen) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DriveNote("Payments, deleting, permissions, passwords and handoffs wait until you’re stopped.")
+                        DriveNote("Mount the phone and keep your eyes on the road. Cyclone does not replace Android Auto.")
+                    }
+                }
+            }
+            Settings426Footer("The microphone opens only when you tap. Recordings are never saved.")
+        }
     }
 }
 
@@ -97,13 +146,11 @@ private fun InTheCar(context: Context, settings: DriverSettings) {
     }
     var contacts by remember { mutableStateOf(settings.announceContacts.sorted().joinToString(", ")) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("In the car", style = MaterialTheme.typography.titleMedium)
-        ToggleRow("Car microphone", "When a car kit or headset is connected over Bluetooth, Cyclone listens through it. " +
-            "Its microphone is closer to you than the phone's.", settings.bluetoothMic) { on ->
+        ToggleRow("Car microphone", "Use a connected Bluetooth car kit or headset.", settings.bluetoothMic) { on ->
             DriverMode.update(context) { it.copy(bluetoothMic = on) }
         }
-        ToggleRow("Announce messages", "Cyclone reads new messages from the apps you pick: \"Louella wrote: '…'. Reply?\" " +
-            "Tap the orb within a minute to answer. Codes and long messages are never read out; groups by name only.", settings.announce) { on ->
+        CycloneHairline()
+        ToggleRow("Announce messages", "Read from selected apps. Tap within a minute to reply.", settings.announce) { on ->
             DriverMode.update(context) { it.copy(announce = on) }
         }
         if (settings.announce) {
@@ -124,21 +171,21 @@ private fun InTheCar(context: Context, settings: DriverSettings) {
                 placeholder = "Everyone (or names, separated by commas)",
                 modifier = Modifier.fillMaxWidth(),
             )
-            DriveNote("Cyclone needs notification access for this (Set up Cyclone). Messages are never saved; a reply is read back " +
-                "word for word and sent only when you say yes.")
+            DriveNote("Needs notification access. Codes and long messages are skipped. Only group names are read. Nothing is saved. Replies are read back and sent only after you say yes.")
         }
     }
 }
 
 @Composable
-private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun ToggleRow(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Spacer(Modifier.width(12.dp))
-        CycloneLiquidToggle(checked = checked, onCheckedChange = onChange)
+        CycloneLiquidToggle(checked = checked, onCheckedChange = onChange,
+            modifier = Modifier.semantics { contentDescription = title })
     }
 }
 
@@ -188,7 +235,7 @@ internal fun VoiceSettings(context: Context) {
             onSelect = { i -> DriverMode.update(context) { it.copy(bestVoice = i == 1, ttsModel = null, voice = null) } },
             modifier = Modifier.fillMaxWidth(),
         )
-        DriveNote("Fast is the quickest natural voice. Best is the most natural one OpenRouter lists, a little slower to start.")
+        DriveNote("Best can sound more natural but starts a little slower.")
         ModelPicker("Voice model", lists.tts, if (settings.bestVoice) VoiceModels.PREFERRED_TTS_BEST else VoiceModels.PREFERRED_TTS, choice.tts) { id ->
             DriverMode.update(context) { it.copy(ttsModel = id, voice = null) }
         }
@@ -213,8 +260,7 @@ internal fun VoiceSettings(context: Context) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(jev.summary(), style = MaterialTheme.typography.bodyMedium)
-                Text("JEV, a new decision model, answers each request next to the understanding model. It never decides: " +
-                    "this shows how often it agreed and how fast it was, so a drive can prove whether it may take over simple requests.",
+                Text("Compares with the understanding model. It never acts.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(12.dp))
@@ -235,7 +281,7 @@ internal fun VoiceSettings(context: Context) {
             onSelect = { i -> DriverMode.update(context) { it.copy(endSilenceMs = DriverSettings.END_SILENCE[i]) } },
             modifier = Modifier.fillMaxWidth(),
         )
-        DriveNote("How long Cyclone waits after you stop talking. Shorter answers sooner; longer lets you pause between words.")
+        DriveNote("How long Cyclone waits after you stop speaking.")
 
         Text("Test voice", style = MaterialTheme.typography.labelLarge)
         CycloneLiquidTextAction(

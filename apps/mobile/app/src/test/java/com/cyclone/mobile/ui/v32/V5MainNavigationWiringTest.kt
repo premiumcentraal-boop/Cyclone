@@ -28,7 +28,12 @@ class V5MainNavigationWiringTest {
             .map { header.indexOf(it) }
         assertTrue(order.all { it >= 0 } && order == order.sorted())
         assertTrue(header.contains("ProfileAvatar("))
-        assertTrue(header.contains("Text(\"Cyclone Chat\""))
+        assertFalse(header.contains("CycloneIcons.Settings"))
+        assertTrue(header.contains("Modifier.weight(1f).heightIn(min = 46.dp)"))
+        val chatButton = header.substringAfter("AskRoundChip(\"Open Cyclone Chat\"")
+        assertTrue(chatButton.contains("onClick = onAi, size = 48.dp"))
+        assertTrue(chatButton.contains("CycloneOrbitMark("))
+        assertFalse(chatButton.contains("Text("))
     }
 
     @Test fun chatMenuOrdersSettingsSearchAndRecentRunsWithoutDuplicateTabs() {

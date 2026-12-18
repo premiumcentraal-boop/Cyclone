@@ -206,6 +206,8 @@ object LiveVisionRuntime {
                     val bitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: wrapped
                     // Reuse this observation for the Trace Field's colour grid; no extra capture.
                     com.cyclone.mobile.ui.overlay.tracefield.TraceFieldBackdrop.ingest(bitmap)
+                    // The same observation feeds the Glass picture (downscaled, memory only): no extra capture.
+                    com.cyclone.mobile.ui.overlay.water.GlassSource.ingest(bitmap, rect.left, rect.top)
                     try {
                         val directory = File(cacheDir, "live-evidence").apply { mkdirs() }
                         val file = File(directory, "${UUID.randomUUID()}.png")
@@ -230,6 +232,8 @@ object LiveVisionRuntime {
             }
 
             override fun onFailure(errorCode: Int) {
+                if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)
+                    com.cyclone.mobile.ui.overlay.water.GlassSource.refused()
                 latch.countDown()
             }
         })

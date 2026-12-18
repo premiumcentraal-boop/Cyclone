@@ -34,6 +34,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
@@ -41,13 +44,9 @@ import androidx.core.content.ContextCompat
 import com.cyclone.mobile.ui.v32.CycloneBackRow
 import com.cyclone.mobile.ui.v32.CycloneGlassSurface
 import com.cyclone.mobile.ui.v32.CycloneLiquidTextAction
-import com.cyclone.mobile.ui.v32.CycloneSectionTitle
-import com.cyclone.mobile.ui.v32.CycloneSignatureSystemBars
 import com.cyclone.mobile.ui.v32.CycloneSpacing
-import com.cyclone.mobile.ui.v32.CycloneV32Theme
 import com.cyclone.mobile.ui.v32.cyclonePageInsets
 import com.cyclone.mobile.ui.v32.ask.AskGlass
-import com.cyclone.mobile.ui.v32.ask.AskGlassWorld
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -151,15 +150,25 @@ class TaskResultActivityV292 : ComponentActivity() {
 private fun TaskResultScreenV292(sessionId: String, onClose: () -> Unit, onDownload: (String) -> Unit) {
     val session = AgentTraceRuntime.store.session(sessionId)
     val events = if (session == null) emptyList() else AgentTraceRuntime.store.events(session.id)
-    val visible = events.filter { it.kind !in setOf("MODEL", "OBSERVE") }
-    val metrics = AgentRunDiagnosticV39.metrics(events)
-    val liveTurns = maxOf(
-        session?.decisions ?: 0,
-        events.count { it.kind == "PLAN" && it.code == "model.page_decision" },
-    )
+    TaskResultContentV292(sessionId, session, events, onClose, onDownload)
+}
 
+/** The Activity resolves the exact requested record; this screen never chooses a substitute run. */
+@Composable
+internal fun TaskResultContentV292(
+    sessionId: String,
+    session: AiTraceSession?,
+    events: List<AiTraceEvent>,
+    onClose: () -> Unit,
+    onDownload: (String) -> Unit,
+) {
+    val visible = events.filter { it.kind != "MODEL" && it.kind != "OBSERVE" }
     val learning = visible.lastOrNull { it.kind == "LEARNING" || it.kind.startsWith("LEARNING_") }
-    var showDiagnosticDetails by rememberSaveable(sessionId) { mutableStateOf(false) }
+    val lastCheck = visible.lastOrNull {
+        it.kind == "VERIFICATION" && it.ok != null && it.displayText.isNotBlank()
+    }
+    var evidenceExpanded by rememberSaveable(sessionId) { mutableStateOf(false) }
+    var diagnosticsExpanded by rememberSaveable(sessionId) { mutableStateOf(false) }
     Scaffold(containerColor = Color.Transparent) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -170,48 +179,84 @@ private fun TaskResultScreenV292(sessionId: String, onClose: () -> Unit, onDownl
             item(key = "title") { com.cyclone.mobile.ui.v32.CycloneV5PageHeading("Task result") }
             item(key = "result") { V4TraceOutcomeHeader(session) }
             if (session != null) {
+                item(key = "evidence") {
+                    TaskResultPanel {
+                        ResultSectionTitle("Evidence")
+                        if (visible.isEmpty()) {
+                            ResultCaption("No timeline entries are available for this run.")
+                        } else {
+                            if (lastCheck != null) {
+                                ResultCaption(if (lastCheck.ok == true) "Last check passed" else "Last check didn’t pass")
+                                Text(lastCheck.displayText, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            ResultDisclosure("Activity timeline", evidenceExpanded) {
+                                evidenceExpanded = !evidenceExpanded
+                            }
+                        }
+                    }
+                }
+                if (evidenceExpanded) {
+                    items(visible, key = { "event:${it.id}" }) { event ->
+                        TraceEventCardV292(event, session.status)
+                    }
+                }
+                if (learning != null) {
+                    item(key = "learning") {
+                        TaskResultPanel {
+                            Row(horizontalArrangement = Arrangement.spacedBy(CycloneSpacing.Small), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(CycloneIcons.Memory, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                ResultSectionTitle("Learning record", Modifier.weight(1f))
+                            }
+                            Text(learning.displayText, style = MaterialTheme.typography.bodyMedium)
+                            learning.detail?.takeIf(String::isNotBlank)?.let { ResultCaption(it) }
+                        }
+                    }
+                }
                 item(key = "diagnostics") {
                     TaskResultPanel {
-                        Text("Run diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            listOf("$liveTurns turns", "${metrics.toolCalls} tools", "${metrics.failures} failures", "${metrics.recoveries} recovery events").joinToString(" \u00B7 "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        ResultSectionTitle("Run diagnostics")
+                        ResultDisclosure("Diagnostic details", diagnosticsExpanded) {
+                            diagnosticsExpanded = !diagnosticsExpanded
+                        }
+                        if (diagnosticsExpanded) {
+                            val metrics = AgentRunDiagnosticV39.metrics(events)
+                            val liveTurns = maxOf(
+                                session.decisions,
+                                events.count { it.kind == "PLAN" && it.code == "model.page_decision" },
+                            )
+                            ResultCaption(
+                                listOf("$liveTurns turns", "${metrics.toolCalls} tools", "${metrics.failures} failures", "${metrics.recoveries} recovery events").joinToString(" · "),
+                            )
+                            ResultCaption("The log shows observed screens, decisions, requested tools, Android results, checks and recovery. It excludes private reasoning and secrets.")
+                        }
                         CycloneLiquidTextAction(
                             label = "Download diagnostic log",
                             onClick = { onDownload(AgentRunDiagnosticV39.suggestedFilename(session)) },
                         )
-                        TextButton(onClick = { showDiagnosticDetails = !showDiagnosticDetails }) {
-                            Text(if (showDiagnosticDetails) "Hide what gets recorded" else "What gets recorded")
-                        }
-                        if (showDiagnosticDetails) {
-                            Text(
-                                "The log shows what the model saw, its decisions, requested tools, Android results, verification and recovery. It excludes private reasoning and secrets.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            if (visible.isNotEmpty()) item(key = "timeline-header") { CycloneSectionTitle("Activity timeline") }
-            items(visible, key = { "event:${it.id}" }) { event -> TraceEventCardV292(event) }
-            if (learning != null) {
-                item(key = "learning") {
-                    TaskResultPanel {
-                        Row(horizontalArrangement = Arrangement.spacedBy(CycloneSpacing.Small), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(CycloneIcons.Memory, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("Compiled into Cyclone Brain", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text(learning.displayText, style = MaterialTheme.typography.bodyMedium)
-                        learning.detail?.takeIf(String::isNotBlank)?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ResultSectionTitle(label: String, modifier: Modifier = Modifier) {
+    Text(label, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun ResultCaption(label: String) {
+    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ResultDisclosure(label: String, expanded: Boolean, onClick: () -> Unit) {
+    TextButton(
+        modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+        onClick = onClick,
+    ) {
+        Text(if (expanded) "Hide ${label.lowercase(Locale.ROOT)}" else "Show ${label.lowercase(Locale.ROOT)}")
     }
 }
 
@@ -243,18 +288,23 @@ internal fun V4TraceOutcomeHeader(session: AiTraceSession?) {
                 V4TraceOutcomeKind.FAILED -> Icon(CycloneIcons.Error, null, modifier = Modifier.size(22.dp), tint = tint)
                 else -> Unit
             }
-            Text(V4TraceOutcomeCopy.title(session?.status), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                V4TraceOutcomeCopy.title(session?.status),
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
-        session?.result?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-        session?.goal?.takeIf(String::isNotBlank)?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        session?.endedAt?.let { Text(formatTraceTime(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        val recordedResult = session?.result?.takeIf(String::isNotBlank)
+        if (recordedResult != null) Text(recordedResult, style = MaterialTheme.typography.bodyLarge)
+        V4TraceOutcomeCopy.context(session?.status, recordedResult != null)?.let { ResultCaption(it) }
+        session?.goal?.takeIf(String::isNotBlank)?.let { ResultCaption("Requested task: $it") }
+        session?.endedAt?.let { ResultCaption("Ended ${formatTraceTime(it)}") }
     }
 }
 
 @Composable
-private fun TraceEventCardV292(event: AiTraceEvent) {
+private fun TraceEventCardV292(event: AiTraceEvent, sessionStatus: String) {
     val indicator = when (event.ok) {
         true -> AskGlass.Done
         false -> AskGlass.Problem
@@ -268,16 +318,17 @@ private fun TraceEventCardV292(event: AiTraceEvent) {
         "TOOL_REQUESTED", "ACTION_REQUESTED" -> "Tool requested"
         "TOOL_RESULT", "ANDROID_EXECUTION" -> "Tool result"
         "REPLAY" -> "Learned route"
-        "RESULT" -> "Verified"
+        "RESULT", "VERIFICATION" -> V4TraceOutcomeCopy.eventHeading(event.kind, event.ok, sessionStatus)
         "RECOVERY", "RECOVERY_SELECTED" -> "Recovery"
         "FREE_MODE_ENTER" -> "Free mode"
         "FREE_MODE_EXIT" -> "Structured mode"
         "VISION", "VISION_ESCALATION" -> "Visual check"
-        "BOUNDARY", "GATE", "GATE_SUSPEND" -> "Needs you"
+        "BOUNDARY", "GATE" -> "Approval check"
+        "GATE_SUSPEND" -> "Waiting for you"
         "GATE_RESUME" -> "Resumed"
         "LEARNING", "LEARNING_ACCEPTED", "LEARNING_REJECTED" -> "Learning"
         "DONE" -> "Completed"
-        "STOPPED" -> "Failed / stopped"
+        "STOPPED" -> V4TraceOutcomeCopy.eventHeading(event.kind, event.ok, sessionStatus)
         else -> event.kind.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
     }
     CycloneGlassSurface(Modifier.fillMaxWidth()) {

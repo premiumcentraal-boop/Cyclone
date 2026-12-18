@@ -618,7 +618,13 @@ object PhoneToolExecutor {
         val service = CycloneAccessibilityService.instance
         // Reuse the authoritative current gateway frame whenever possible. The old executor rebuilt
         // the Accessibility tree before every command, even phone.observe itself.
-        val before = if (mutating) service?.observe(markFresh = false)?.fingerprint else null
+        val precisionCandidate = mutating && request.tool == "phone.swipe" &&
+            com.cyclone.mobile.gesture.driver91.Driver91Foreground.selected(request.params)
+        val before = when {
+            !mutating -> null
+            precisionCandidate -> com.cyclone.mobile.gesture.driver91.Driver91Foreground.expectedFingerprint()
+            else -> service?.observe(markFresh = false)?.fingerprint
+        }
 
         if (mutating && !foregroundInputAllowed()) {
             return finish(request, started, before, before, error = PhoneToolError(PhoneToolErrorCode.HUMAN_HAS_CONTROL, "Human currently owns device input"))
@@ -765,6 +771,18 @@ object PhoneToolExecutor {
             }
             "phone.scroll" -> foregroundScroll(service, request, before, humanize)
             "phone.swipe" -> {
+                if (com.cyclone.mobile.gesture.driver91.Driver91Foreground.selected(p)) {
+                    // New in-process path. Even a rejected/uncertain gesture must never fall back to another stroke.
+                    val outcome = actionWithConfirmation(service, request, before) {
+                        val activeService = service ?: return@actionWithConfirmation false
+                        val prepared = com.cyclone.mobile.gesture.driver91.Driver91Foreground.prepare(activeService, p)
+                        HumanGestureDispatch.precisionSwipe(activeService, prepared, request.commandId)
+                    }
+                    val trace = HumanGestureDispatch.consumeTrace(request.commandId)
+                    return attachGestureEvidence(outcome,
+                        gestureEvidence(request, humanize, RuntimeGestureKind.SWIPE, trace,
+                            trace?.dispatchMode ?: "not_dispatched", "coordinate"))
+                }
                 // Plan 52: an intent (direction, amount, speed, region) is resolved here by the hand model, so the
                 // approval check below classifies the start point the finger will really use.
                 val stroke = swipeStroke(request, service?.let { foregroundViewport(it) })
@@ -1154,7 +1172,15 @@ object PhoneToolExecutor {
             .put("durationMs", trace?.durationMs ?: JSONObject.NULL)
             .put("sessionId", "default-foreground")
             .put("displayId", 0)
-            .also { if (trace?.facts?.get(HumanGestureDispatch.TOUCH_LAYER_STRAY) == true) it.put(HumanGestureDispatch.TOUCH_LAYER_STRAY, true) }
+            .also {
+                if (trace?.facts?.get(HumanGestureDispatch.TOUCH_LAYER_STRAY) == true)
+                    it.put(HumanGestureDispatch.TOUCH_LAYER_STRAY, true)
+                if (trace?.dispatchMode == "driver91_cardinal") {
+                    it.put("motionDriver", com.cyclone.mobile.gesture.driver91.Driver91Foreground.VERSION)
+                    for (field in listOf("strokeCount", "platformAccepted", "callbackCompleted", "callbackCancelled"))
+                        it.put(field, trace.facts?.get(field) ?: JSONObject.NULL)
+                }
+            }
     }
 
     private fun baseGestureEvidence(

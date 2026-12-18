@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,18 +103,14 @@ fun CycloneMobileV32App() {
         // The rain runs once for the whole app; the AI page in front adds the official scene (or the owner's video).
         com.cyclone.mobile.ui.v32.ask.AskGlassWorld(aiStage = destination == V32Destination.AI && !settingsOpen && !marketOpen) {
         CycloneSignatureTheme(enabled = destination == V32Destination.AI && !settingsOpen) {
-            Box(Modifier.fillMaxSize().then(if (settingsOpen || marketOpen || (destination != V32Destination.HOME && destination != V32Destination.AI)) Modifier.background(androidx.compose.ui.graphics.Color(0xF2111720)) else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if (!settingsOpen && (marketOpen || (destination != V32Destination.HOME && destination != V32Destination.AI))) Modifier.background(androidx.compose.ui.graphics.Color(0xF2111720)) else Modifier)) {
                 Scaffold(
                     containerColor = androidx.compose.ui.graphics.Color.Transparent,
                     topBar = {
                         if (settingsOpen) {
-                            CycloneV32TopBar(
-                                title = destination.label,
-                                settingsOpen = true,
-                                ready = phoneReady,
-                                onSettings = {},
-                                onBack = { backFromSettings() },
-                                onSearch = { searchOpen = true },
+                            CycloneSettingsChrome(
+                                onBack = ::backFromSettings,
+                                onSearch = if (settingsSection.isEmpty()) ({ searchOpen = true }) else null,
                             )
                         } else if (!marketOpen && destination != V32Destination.AI) {
                             CycloneMainTopBar(
@@ -212,6 +209,7 @@ fun CycloneMobileV32App() {
                             destination = V32Destination.AI
                         },
                         onDismiss = { searchOpen = false },
+                        initialCategory = if (settingsOpen) com.cyclone.mobile.ui.v32.search.SearchCategory.SETTINGS else null,
                     )
                 }
                 if (setupOpen) {
@@ -245,6 +243,14 @@ private fun V32HomePage(
     val routines = remember(refreshTick) { AutomationRuntime.store.listAutomations() }
     val profiles = rememberHomeProfiles(context, refreshTick)
     val readinessLabel = HomePhoneControlCopy.action(ready)
+    val pcDeadline by com.cyclone.mobile.gateway.GatewayTrustPrompt.homeDeadline.collectAsState()
+    var checkedAt by remember(pcDeadline) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(pcDeadline) {
+        if (pcDeadline > checkedAt) {
+            kotlinx.coroutines.delay((pcDeadline - System.currentTimeMillis()).coerceAtLeast(0L) + 1L)
+            checkedAt = System.currentTimeMillis()
+        }
+    }
     val live = task?.takeIf { it.phase != TaskPhase.STOPPED }
     // The live task is already shown as the full card; recent rows list everything else.
     val history = recent.filter { it.taskId != live?.taskId }
@@ -252,6 +258,8 @@ private fun V32HomePage(
     V32HomeContent(
         profiles = profiles,
         readinessLabel = readinessLabel,
+        pcReview = pcDeadline > checkedAt,
+        onPcReview = { context.startActivity(com.cyclone.mobile.gateway.GatewaySettingsActivity.reviewIntent(context, fromPending = true)) },
         live = live, history = history, routines = routines,
         onAi = onAi, onRoutines = onRoutines, onSettings = onSettings, onBrain = onBrain,
         onOpenRecent = onOpenRecent, onOpenRoutine = onOpenRoutine, onReadiness = onReadiness,
@@ -282,10 +290,13 @@ internal fun V32HomeContent(
     onProfile: (HomeProfile) -> Unit,
     onSubmit: (String) -> Unit,
     presentationOnly: Boolean = false,
+    pcReview: Boolean = false,
+    onPcReview: () -> Unit = {},
     onOpenRecent: (RecentActivityItem) -> Unit = {},
     onOpenRoutine: (AutomationDefinition) -> Unit = {},
     onReadiness: () -> Unit = {},
 ) {
+    val pinned = dockSeatEligible(live)
     // R6 (docs/design/redesign/rounds/R6-calm.md): Home on the calm blue, like a banking app's home. The header with the
     // shared scaffold header sits above the profile slider, quick actions and activity.
     com.cyclone.mobile.ui.v32.ask.AskGlassPage(withScene = false, greetingShade = false) {
@@ -300,6 +311,9 @@ internal fun V32HomeContent(
                     CycloneMainTopBar(onSettings, {}, onAi, presentationOnly = true)
                 }
 
+                if (pcReview) item(key = "gateway-review") {
+                    com.cyclone.mobile.gateway.GatewayHomeReview51(onPcReview)
+                }
                 item { ProfileSlider(profiles, onProfile) }
 
                 if (readinessLabel != null) {
@@ -312,7 +326,11 @@ internal fun V32HomeContent(
 
                 item { HomeActions(onAi = onAi, onRoutines = onRoutines, onBrain = onBrain, onMore = onSettings) }
 
-                live?.let { current ->
+                // Keep the existing actionable plane selector in the page, not in the tiny folded capsule.
+                if (pinned && live!=null && live.taskId.startsWith(com.cyclone.mobile.task.TaskEngines.MIND_TASK_PREFIX)) {
+                    item(key="plane-${live.taskId}") { com.cyclone.mobile.ui.overlay.PlaneRow(live.taskId) }
+                }
+                live?.takeUnless { pinned }?.let { current ->
                     item { com.cyclone.mobile.ui.v32.ask.AskSectionHeader("Current task") }
                     item(key = "home-task-${current.taskId}") {
                         HomeCurrentTaskCard(current)
@@ -362,6 +380,7 @@ internal fun V32HomeContent(
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 4.dp, bottom = 6.dp)) {
                 CycloneHomeComposer(seed = 0 to "", presentationOnly = presentationOnly, onSubmit = onSubmit)
             }
+            if (pinned && live != null) LedgerDockSeat(live, home = true)
         }
     }
 }

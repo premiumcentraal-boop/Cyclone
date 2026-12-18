@@ -437,6 +437,9 @@ internal object GatewayDispatcher {
         val bound = bindDispatchIdentity(request)
         LivePhoneMode.check(context, request)
         return when (request.op) {
+        "telepathic.usb.begin" -> TelepathicUsbBind.begin(context, request.auth, request.args)
+        "telepathic.usb.status" -> TelepathicUsbBind.status(context, request.auth, request.args)
+        "telepathic.usb.complete" -> TelepathicUsbBind.complete(context, request.auth, request.args)
         "trust.negotiate" -> GatewayV33TrustManager.negotiate(context, request.args)
         "trust.begin" -> GatewayV33TrustManager.beginTrust(context, request.args)
         "trust.complete" -> GatewayV33TrustManager.completeTrust(context, request.args).also {

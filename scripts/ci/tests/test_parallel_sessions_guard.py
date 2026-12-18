@@ -21,8 +21,19 @@ def test_a_behind_mission_never_reads_the_owners_screen_to_begin():
     assert "val situation = if (run.front) toolbox.situation() else Crew.BEHIND_SITUATION.format(device.now())" in missions
     # Front-only surfaces: the overlay, the phone's controller and the task service are touched only for the front run.
     execute = missions[missions.index("private fun execute("):missions.index("private fun finish(")]
-    assert "if (run.front) {\n            publishTask(context, taskId, mission0)" in execute
-    assert "DeviceState.setController(DeviceState.Controller.AGENT)" in execute.split("} else {")[0]
+    assert "if(run.front)publishTask(context,taskId,mission0)" in execute
+    # The phone is handed over only by MissionForegroundEntry's takeFront, which runs for a front run once Android
+    # acknowledged its task service (alpha 7); the overlay may show the run before that (announce), the phone may not.
+    entry = execute[execute.index("MissionForegroundEntry.check("):]
+    entry = entry[:entry.index("if(!admitted)")]
+    assert entry.count("DeviceState.setController(DeviceState.Controller.AGENT)") == 1
+    announce = entry[entry.index("announce="):entry.index(") {")]
+    assert "DeviceState" not in announce
+    assert execute.count("DeviceState.setController(DeviceState.Controller.AGENT)") == 1
+    handoff = read(MISSION / "MissionForegroundHandoff.kt")
+    gate = handoff[handoff.index("fun check("):handoff.index("fun message(")]
+    assert gate.index("if(!front)return true") < gate.index("announce()") < gate.index("val status=request()") < gate.index("takeFront()")
+    assert "check(status==MissionForegroundHandoff.Result.READY)" in gate
 
 
 def test_a_behind_mission_has_no_screen_until_it_has_its_own():

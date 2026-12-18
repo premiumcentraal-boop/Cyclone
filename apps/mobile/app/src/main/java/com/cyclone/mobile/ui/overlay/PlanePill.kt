@@ -65,7 +65,7 @@ import com.cyclone.mobile.ui.v32.CycloneSignatureGlass
 import com.cyclone.mobile.ui.v32.SignatureInk
 import com.cyclone.mobile.ui.v32.SignatureMuted
 
-private val PillTeal = Color(0xFF83DBD7)
+private val PillTeal = GlassAccent
 
 /** What the pill's symbol shows; pure so the states can be tested without Compose. */
 enum class PlanePillLook { SCREEN, BACKGROUND, SWITCHING, UNAVAILABLE, WAITING }
@@ -177,14 +177,15 @@ internal fun PlaneSymbol(look: PlanePillLook) {
         PlanePillLook.WAITING -> 0.5f
         else -> 0f
     }
-    val settled = animateFloatAsState(target, tween(320, easing = FastOutSlowInEasing), label = "Plane light")
+    val lite = OverlayLite.active
+    val settled = if (!lite) animateFloatAsState(target, tween(320, easing = FastOutSlowInEasing), label = "Plane light") else null
     // Alpha.134: the sweep runs only while the run is really moving between screens, and it is read when drawing, so
     // it costs one redraw a frame instead of a recomposition a frame for every Mind task.
-    val sweep = if (look == PlanePillLook.SWITCHING) rememberInfiniteTransition(label = "Plane switching")
+    val sweep = if (!lite && look == PlanePillLook.SWITCHING) rememberInfiniteTransition(label = "Plane switching")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse), label = "Plane sweep") else null
     val dim = if (look == PlanePillLook.UNAVAILABLE) .38f else 1f
     Canvas(Modifier.size(width = 26.dp, height = 22.dp)) {
-        val light = sweep?.value ?: settled.value
+        val light = sweep?.value ?: settled?.value ?: if (look == PlanePillLook.SWITCHING) 0.5f else target
         val w = size.width * .62f
         val h = size.height * .72f
         val back = Offset(size.width - w, 0f)
@@ -200,7 +201,7 @@ internal fun PlaneSymbol(look: PlanePillLook) {
 
 private fun DrawScope.screen(topLeft: Offset, size: Size, lit: Float) {
     val radius = CornerRadius(3.dp.toPx())
-    // The unlit screen is an outline; the lit one fills with the Ask capsule's teal.
+    // The unlit screen is an outline; the lit one fills with the overlay's accent blue.
     drawRoundRect(Color(0xFF0E2A2E), topLeft, size, radius)
     if (lit > 0.02f) drawRoundRect(PillTeal.copy(alpha = .85f * lit), topLeft, size, radius)
     drawRoundRect(SignatureInk.copy(alpha = .55f + .45f * lit), topLeft, size, radius, style = Stroke(1.3.dp.toPx()))

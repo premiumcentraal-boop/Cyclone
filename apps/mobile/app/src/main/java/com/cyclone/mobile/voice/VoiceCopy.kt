@@ -23,6 +23,8 @@ object VoiceCopy {
     const val DONE = "Done."
     const val STOPPED = "Stopped."
     const val BUSY = "I'm still on the last one. Say stop to end it."
+    /** Said after a spoken correction reaches the running task. */
+    const val STEERING = "Okay, changing course."
     const val NOTHING_OPEN = "I'm not waiting for an answer right now."
     /** Every approval but send, passwords and handovers (plan 32): never by voice. */
     const val NEEDS_SCREEN = "That needs you on screen when you're stopped."

@@ -21,7 +21,7 @@ class V4SettingsPickerLayoutTest {
                 .first(File::isFile).readText()
         val settings = src("CycloneSettings426")
         val picker = src("CycloneIntelligenceControls")
-        assertTrue(settings.contains("CycloneModelIntelligencePanel(selectedModel, reasoningEffort, readableSettingsNames = true)"))
+        assertTrue(settings.contains("CycloneModelIntelligencePanel(modelId, effort, readableSettingsNames = true"))
         assertTrue(picker.contains("readableSettingsNames: Boolean = false"))
         assertTrue(picker.contains("onSelect(option)"))
         val selected = picker.substringAfter("private fun InlineModelIntelligence(")

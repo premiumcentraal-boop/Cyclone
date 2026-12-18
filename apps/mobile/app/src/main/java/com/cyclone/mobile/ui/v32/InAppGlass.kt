@@ -1,5 +1,6 @@
 package com.cyclone.mobile.ui.v32
 
+import androidx.compose.ui.graphics.graphicsLayer
 import com.cyclone.mobile.ui.v32.ask.AskGlass
 import com.cyclone.mobile.ui.v32.ask.askGlass
 import com.cyclone.mobile.ui.v32.ask.GlassTier
@@ -65,6 +66,96 @@ import com.cyclone.mobile.ui.overlay.glass.tiltGlass
 internal fun InAppTaskStack(
     task: WorkspaceTaskUi,
     homePresentation: Boolean = false,
+    showPlane: Boolean = true,
+) {
+    if (!com.cyclone.mobile.ui.overlay.water.waterSelected()) { Alpha5TaskStack(task, homePresentation); return }
+    val context = LocalContext.current
+    val moment = com.cyclone.mobile.owner.rememberOwnerMoment()?.takeIf { it.taskId == task.taskId }
+    val homeStatus = if (homePresentation) HomeCurrentTaskStatus.from(task, moment?.kind) else null
+    // An attention phase must reopen progress on Home even if the previous working card was folded.
+    val side=com.cyclone.mobile.ui.overlay.SideRoutes.from(task,moment)
+    val needsControls = homeStatus?.revealControls == true && side==null
+    val runForm=if(side!=null)com.cyclone.mobile.ui.overlay.IconRun.of(task) else null
+    var folded by rememberSaveable(task.taskId, needsControls, runForm) { mutableStateOf(false) }
+    val quiet=com.cyclone.mobile.ui.overlay.rememberReducedMotion()
+    var manual by androidx.compose.runtime.remember(task.taskId,needsControls){ mutableStateOf(false) }
+    val shape=when { moment!=null->0; folded->2; else->1 }
+    com.cyclone.mobile.ui.overlay.cy.PocketSurface(task,ordinary=moment==null&&!needsControls) {
+    Column(Modifier.fillMaxWidth()) {
+        if (showPlane && task.taskId.startsWith(TaskEngines.MIND_TASK_PREFIX)) {
+            PlaneRow(task.taskId)
+            Spacer(Modifier.height(OverlayStackGeometry.PILL_GAP_DP.dp))
+        }
+        // One shared rail for ordinary work / owner-cleared ordinary pause. Both hit targets keep their
+        // physical slots; no crossfade can leave a stale card accepting touches. Every owner gate stays original.
+        if(side!=null){
+            val live by com.cyclone.mobile.mind.mission.MindMissions.live.collectAsState()
+            val diversion=live?.takeIf{task.taskId=="mission-${it.id}"}?.let(com.cyclone.mobile.ui.overlay.PlanDiversion::of)
+            com.cyclone.mobile.ui.overlay.ActiveSideCard(task,side,folded,{folded=!folded},diversion)
+        }else PocketFoldSwap(shape,manual,quiet,{manual=false}) { shown ->
+            when (shown) {
+                0 -> moment?.let { OverlayOwnerCard(it, statusLabel = homeStatus?.chipLabel) }
+                2 -> {
+                    val snapshot = TaskPresentationProjector.project(task)
+                    WorkIsland(
+                        appPackage = com.cyclone.mobile.ui.overlay.WorkingApp.forTask(task.taskId, task.packageName),
+                        lines = OverlayGlassCopy.island(snapshot.currentMilestone, snapshot.title, snapshot.completedCount, snapshot.totalCount),
+                        fraction = snapshot.progressFraction,
+                        working = task.working,
+                        paused = false,
+                        taskKey = task.taskId,
+                        onOpen = { manual=true; folded = false },
+                        onPause = { TaskCommands.send(context, task.taskId, TaskCommand.Pause) },
+                        onStop = { TaskCommands.send(context, task.taskId, TaskCommand.Stop) },
+                    )
+                }
+                else -> {
+                    val live by com.cyclone.mobile.mind.mission.MindMissions.live.collectAsState()
+                    val diversion = live?.takeIf { task.taskId == "mission-${it.id}" }
+                        ?.let(com.cyclone.mobile.ui.overlay.PlanDiversion::of)
+                    OverlayWorkCard(task, diversion, statusLabel = homeStatus?.chipLabel) { manual=true; folded = true }
+                }
+            }
+        }
+    }
+    }
+}
+
+/** Shared-origin luminance fade on positive controlled folds only. No added touch target or second
+ * active card. Unknown hosts retain Alpha 5's ordinary transition; an arriving decision is immediate. */
+@Composable private fun PocketFoldSwap(shape:Int,manual:Boolean,quiet:Boolean,settled:()->Unit,
+                                     content:@Composable (Int)->Unit) {
+    val clear=com.cyclone.mobile.ui.overlay.cy.LocalPocketFoldClear.current
+    if(!clear){
+        androidx.compose.runtime.LaunchedEffect(shape){settled()}
+        if(quiet||shape==0)androidx.compose.runtime.key(shape){content(shape)}
+        else AnimatedContent(targetState=shape,
+            transitionSpec={fadeIn(tween(220)) togetherWith fadeOut(tween(140))},
+            label="In-app task glass") { content(it) }
+        return
+    }
+    // Only the incoming real contents exist. An anchored fade-through replaces a phantom traveling orb.
+    androidx.compose.runtime.key(shape){
+        val ink=androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(
+            if(manual && !quiet && shape!=0) .72f else 1f) }
+        androidx.compose.runtime.LaunchedEffect(shape,quiet) {
+            if(quiet||shape==0)ink.snapTo(1f)
+            else if(ink.value<1f)ink.animateTo(1f,tween(150))
+            settled()
+        }
+        val birth=androidx.compose.runtime.remember { com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.value.epoch }
+        val fading=if(!quiet&&shape!=0)Modifier.graphicsLayer {
+            val capture=com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.value
+            alpha=if(!capture.held&&capture.epoch==birth&&android.animation.ValueAnimator.areAnimatorsEnabled())ink.value else 1f
+        }else Modifier
+        Box(Modifier.fillMaxWidth().then(fading),contentAlignment=androidx.compose.ui.Alignment.TopStart){content(shape)}
+    }
+}
+
+@Composable
+private fun Alpha5TaskStack(
+    task: WorkspaceTaskUi,
+    homePresentation: Boolean = false,
 ) {
     val context = LocalContext.current
     val moment = com.cyclone.mobile.owner.rememberOwnerMoment()?.takeIf { it.taskId == task.taskId }
@@ -115,9 +206,10 @@ internal fun InAppTaskStack(
 
 /** Home uses its original layout. A necessary status replaces an existing chip, never a new row. */
 @Composable
-internal fun HomeCurrentTaskCard(task: WorkspaceTaskUi) {
+internal fun HomeCurrentTaskCard(task: WorkspaceTaskUi, showPlane: Boolean = true) {
     com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight()
-    InAppTaskStack(task, homePresentation = true)
+    if (showPlane) InAppTaskStack(task, homePresentation = true)
+    else InAppTaskStack(task, homePresentation = true, showPlane = false)
 }
 
 /** The grabber colour of a glass sheet: the working card's grabber. */
@@ -159,6 +251,11 @@ internal fun InAppForegroundIndicator(snapshot: OverlayChromeSnapshot) {
             ending = null,
             taskKey = snapshot.sessionId,
             paused = snapshot.userPaused,
+            controlScope=listOf(snapshot.sessionId,snapshot.state,snapshot.minimized),
+            controlCurrent={com.cyclone.mobile.ui.overlay.compactSnapshotSame(snapshot,com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.snapshot()) &&
+                com.cyclone.mobile.owner.OwnerMomentsRuntime.current()==null &&
+                com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible!=true &&
+                com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.gateWait()!=com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.GateWait.PENDING},
             notice = snapshot.statusMessage?.takeIf {
                 com.cyclone.mobile.ui.overlay.RunPresentation.isInstant(snapshot.sessionId) && !snapshot.whisper
             },

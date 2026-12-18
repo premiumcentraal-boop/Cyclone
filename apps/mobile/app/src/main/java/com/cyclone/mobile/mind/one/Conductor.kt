@@ -304,6 +304,7 @@ class Conductor(
                     Branch.BranchAction.DONE -> { skipRestOfMilestone(); finish(crew.finalAnswer()) }
                 }
             }
+            is StepOutcome.UnconfirmedReveal -> replanReveal(o)
             is StepOutcome.Missed -> { retry(o.step); wake(WakeKind.REPLAN, "missed", o.reason, o.step, screen = true) }
             is StepOutcome.PreviousMissed -> {
                 retry(o.step)
@@ -337,6 +338,23 @@ class Conductor(
                 }
             }
         }
+    }
+
+    /** One chance to replan from verified no-effect evidence; a blind retry or an unverified finish is not a plan. */
+    private fun replanReveal(o: StepOutcome.UnconfirmedReveal) {
+        if (owner.cancelled()) end(RunEnd.CANCELLED, "Stopped by the owner.")
+        retry(o.step)
+        if (!o.mayReplan) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
+        holdWhilePaused()
+        outOfTime()
+        if (awaitGlance()) return
+        if (breaker.wake("driver_reveal") is Breaker.Call.CheckIn) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
+        val reply = think(WakeKind.REPLAN, "driver_reveal",
+            "The expected control did not appear on the same screen. Do not repeat the reveal or continue to the next action. " +
+                "If Back once is safe here, write an adjusted or new plan starting with that read-only move and then a distinct route. " +
+                "Otherwise stop and explain what was not verified.", screen = true)
+        if (reply.kind !in REVEAL_REPLANS || reply.plan == null) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
+        apply(reply, o.step)
     }
 
     /** Plan 69 §5.4: no work crosses a barrier while a review is open. */
@@ -461,10 +479,10 @@ class Conductor(
     // ---- wakes ------------------------------------------------------------------------------------------------------
 
     private fun wake(kind: WakeKind, trigger: String, reason: String, step: Step?, screen: Boolean = false) {
-        awaitGlance()
+        if (awaitGlance()) return
         val notes = mutableListOf<String>()
         when (val call = breaker.wake(trigger)) {
-            is Breaker.Call.CheckIn -> checkIn(call.reason)
+            is Breaker.Call.CheckIn -> { checkIn(call.reason); return } // recovery or handover invalidated this wake
             Breaker.Call.ChangeApproach -> notes += OneMindPrompt.CHANGE_APPROACH
             else -> Unit
         }
@@ -704,6 +722,7 @@ class Conductor(
      * finish when no decision model answered.
      */
     private fun finish(summary: String?) {
+        if (crew.revealUnresolved()) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
         awaitFeed()
         // A late review may reopen work; discard this finish attempt and its pre-review summary.
         if (awaitGlance()) return
@@ -743,6 +762,7 @@ class Conductor(
     // ---- the wheel, the handover, steers ----------------------------------------------------------------------------
 
     private fun driveWheel(why: String) {
+        if (crew.revealUnresolved()) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
         val w = wheel ?: run {
             apply(think(WakeKind.REPLAN, "no_wheel", "The wheel isn't available in this run: write a plan for the crew instead."), currentStep())
             return
@@ -1011,8 +1031,10 @@ class Conductor(
     }
 
     companion object {
+        private const val REVEAL_UNCONFIRMED = "Couldn't confirm that the next control opened. The dependent action wasn't run."
+        private val REVEAL_REPLANS = setOf(WakeReply.Kind.ADJUST, WakeReply.Kind.REPLAN, WakeReply.Kind.DETOUR)
         /** Triggers that question the plan rather than one step. */
-        val REPLAN_TRIGGERS = setOf("surprise", "drift", "divergence", "stuck", "unreadable", "crew_error")
+        val REPLAN_TRIGGERS = setOf("reveal_needs_view", "surprise", "drift", "divergence", "stuck", "unreadable", "crew_error")
         /** Triggers that count against Flash's surprise budget. */
         val SURPRISE_TRIGGERS = setOf("surprise", "drift", "divergence")
         private val NEEDS_A_PLAN = setOf(WakeReply.Kind.CONTINUE, WakeReply.Kind.ADJUST, WakeReply.Kind.REPLAN, WakeReply.Kind.DETOUR, WakeReply.Kind.SKIP, WakeReply.Kind.RECALL)

@@ -460,14 +460,28 @@ class PhoneMindToolbox(
             fingerprint = page.structuralKey + "|" + page.contentKey,
             identity = page.legacyPage?.screenIdentity.orEmpty(),
             controls = bound.map { ref ->
+                val node = controlsById[ref.elementId]?.takeIf { it.observationId == page.observationId }
+                val evidence = node?.evidence
+                val resource = evidence?.optString("resourceId").orEmpty()
+                val rawPath = evidence?.optString("rawPath").orEmpty().takeUnless { it == "null" }.orEmpty()
+                val bounds = evidence?.optJSONObject("bounds")
+                val observedNode = !sensitive && node != null && evidence != null && bounds != null &&
+                    bounds.optInt("right") > bounds.optInt("left") && bounds.optInt("bottom") > bounds.optInt("top") &&
+                    evidence.optBoolean("enabled", false) && (evidence.optBoolean("clickable") || evidence.optBoolean("longClickable")) &&
+                    !evidence.optBoolean("password") &&
+                    (node.source == "semantic" || node.source == "semantic_supplement" || node.source == "raw_accessibility")
+                val driverKey = if (observedNode && (resource.isNotBlank() || rawPath.isNotBlank())) "$resource|$rawPath|${ref.role}" else null
+                val isNativeWitness = driverKey != null && !ref.editable &&
+                    (resource.startsWith("${page.packageName}:id/") || resource.startsWith("android:id/"))
                 com.cyclone.mobile.mind.one.StepControl(ref.ref, ref.label, ref.role, ref.editable,
-                    focused = ref.editable && controlsById[ref.elementId]?.evidence?.optBoolean("focused") == true,
-                    value = fieldValues[ref.elementId])
+                    focused = ref.editable && evidence?.optBoolean("focused") == true,
+                    value = fieldValues[ref.elementId], driverKey = driverKey, nativeWitness = isNativeWitness)
             },
             texts = MindScreen.textLines(page).take(60),
             weak = !page.treeUseful || bound.isEmpty(),
             imageDataUrl = shot,
             sensitive = sensitive,
+            observation = page.observation?.takeIf { page.actionable && !sensitive && it.evidenceId == page.observationId },
         )
     }
 
@@ -1389,12 +1403,14 @@ class PhoneMindToolbox(
         val screenHeight = page.pageEvidence.optInt("captureHeight").takeIf { it > 0 } ?: 2400
         var area = intArrayOf(0, (screenHeight * 0.15).toInt(), screenWidth, (screenHeight * 0.85).toInt())
         var where = "the screen"
+        var grounded: MindRef? = null
         if (arguments.optString("ref").isNotBlank()) {
             val (ref, error) = target(arguments)
             if (ref == null) return error!!
             val box = controlsById[ref.elementId]?.evidence?.optJSONObject("bounds")
                 ?: return MindToolResult.error("${ref.ref} has no position on screen; swipe the screen instead.")
             area = intArrayOf(box.optInt("left"), box.optInt("top"), box.optInt("right"), box.optInt("bottom"))
+            grounded = ref
             where = "${ref.ref} \"${ref.label}\""
         }
         val (left, top, right, bottom) = area.toList()
@@ -1407,7 +1423,10 @@ class PhoneMindToolbox(
         val params = JSONObject().put("direction", direction).put("amount", amount).put("region", region).put("guard", true)
         arguments.optString("speed").lowercase().takeIf { it in setOf("gentle", "normal", "flick") }?.let { params.put("speed", it) }
         arguments.optString("style").lowercase().takeIf { it in setOf("arc", "straight-ish", "s-curve") }?.let { params.put("style", it) }
-        return act("phone.swipe", params, "Swiped $direction on $where")
+        grounded?.let { params.put("elementId", it.elementId) }
+        return com.cyclone.mobile.gesture.driver91.Driver91Foreground.withNativeStop(cancelled) {
+            act("phone.swipe", params, "Swiped $direction on $where", grounded)
+        }
     }
 
     /**

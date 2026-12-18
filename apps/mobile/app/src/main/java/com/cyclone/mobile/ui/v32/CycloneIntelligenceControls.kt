@@ -178,13 +178,29 @@ private fun InlineModelIntelligence(
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         if (pickerModels.isNotEmpty()) {
-            CycloneLiquidMenuTrigger(
-                title = "Model",
-                value = currentModel.label,
-                onClick = { modelListOpen = !modelListOpen },
-                modifier = Modifier.fillMaxWidth(),
-                compact = true,
-            )
+            if (readableSettingsNames) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { modelListOpen = !modelListOpen },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(currentModel.label, style = MaterialTheme.typography.headlineSmall)
+                        Text(modelSubtitle(currentModel), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(CycloneIcons.ChevronRight, null, Modifier.size(18.dp))
+                }
+            } else {
+                CycloneLiquidMenuTrigger(
+                    title = "Model",
+                    value = currentModel.label,
+                    onClick = { modelListOpen = !modelListOpen },
+                    modifier = Modifier.fillMaxWidth(),
+                    compact = true,
+                )
+            }
             if (modelListOpen) {
                 ModelPickerRows(pickerModels, currentModel, labelLines = pickerLabelLines, maxHeight = 160.dp) { option ->
                     OpenRouterCatalogStore.setActive(context, option.id)
