@@ -2,8 +2,14 @@ package com.cyclone.mobile.ui.overlay
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.cyclone.mobile.ui.overlay.glass.BLOOM_PEAK
+import com.cyclone.mobile.ui.overlay.glass.GlassBlur
 import com.cyclone.mobile.ui.overlay.glass.GlassPalette
 import java.io.File
+import kotlin.math.atan2
+import kotlin.math.cbrt
+import kotlin.math.hypot
+import kotlin.math.pow
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,10 +28,34 @@ class ClassicBlueTest {
         return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
     }
 
+    /** [top] at [alpha] over [under], blended the way the screen does (sRGB values, source over). */
+    private fun over(top: Color, alpha: Float, under: Color) = Color(
+        alpha * top.red + (1 - alpha) * under.red,
+        alpha * top.green + (1 - alpha) * under.green,
+        alpha * top.blue + (1 - alpha) * under.blue,
+    )
+
+    /** OKLCH lightness, chroma and hue (degrees): how light, how colourful and which colour, as the eye sees them. */
+    private fun oklch(c: Color): Triple<Double, Double, Double> {
+        fun lin(v: Float) = if (v <= 0.04045f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+        val r = lin(c.red); val g = lin(c.green); val b = lin(c.blue)
+        val l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        val m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        val s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        val L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+        val A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        val B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        return Triple(L, hypot(A, B), (Math.toDegrees(atan2(B, A)) + 360) % 360)
+    }
+
     @Test fun cycloneBlueIsBlueAndReadable() {
         val blue = GlassPalette.ASK_COBALT
         listOf(blue.body.first, blue.body.second, blue.body.third).forEach { c ->
-            assertTrue("body $c leans blue", c.blue > c.red * 2.5f && c.blue > c.green * 2.5f)
+            val (l, chroma, hue) = oklch(c)
+            // Blue on the app's own blue hue (not violet, never teal), and calm: about as colourful as denim, a third
+            // of its lightness. The electric first cut was half (0.52); the old 5.2 navy was a fifth (0.18).
+            assertTrue("body $c is the app's blue (hue $hue)", hue in 255.0..268.0)
+            assertTrue("body $c is calm blue, not paint (${chroma / l})", chroma / l in 0.24..0.40)
         }
         // Lighter at the top, deeper at the bottom.
         assertTrue(blue.body.first.luminance() > blue.body.second.luminance())
@@ -41,6 +71,30 @@ class ClassicBlueTest {
         assertTrue(blue.bloom.alpha > 0f)
         assertEquals(0f, GlassPalette.VEIL.bloom.alpha)
         assertEquals(0f, GlassPalette.SMOKE.bloom.alpha)
+    }
+
+    @Test fun cycloneBlueIsSeeThroughAndStillReadsOverAWhiteApp() {
+        val blue = GlassPalette.ASK_COBALT
+        // As see-through as the Glass veil (the first cut hid 95% of the app), and still a card.
+        assertTrue(blue.bodyAlpha in 0.80f..0.88f)
+        assertTrue(blue.bodyAlpha <= GlassPalette.VEIL.bodyAlpha)
+        // The bloom is a tint of light, not paint (the first cut peaked at 0.34).
+        assertTrue(BLOOM_PEAK in 0.08f..0.20f)
+        // The hardest case: a white app behind, blurred, where the glass is lightest. Words must still read.
+        val white = Color.White
+        listOf(blue.body.first, blue.body.second, blue.body.third).forEach { body ->
+            val clear = over(body, blue.bodyAlpha - GlassBlur.VEIL_LIFT, white)
+            assertTrue("ink over a white app", contrast(GlassInk, clear) >= 6f)
+            assertTrue("rim ink over a white app", contrast(blue.rim, clear) >= 6f)
+            assertTrue("secondary text over a white app", contrast(GlassMuted, clear) >= 4.5f)
+            assertTrue("the owner's words over a white app", contrast(blue.sheen, clear) >= 4.5f)
+            assertTrue("accent over a white app", contrast(GlassAccent, clear) >= 4f)
+            // Without blur the app shows sharp, so the glass is a little denser there: body text reads at AAA.
+            assertTrue(contrast(GlassInk, over(body, blue.bodyAlpha, white)) >= 9f)
+        }
+        // Over a white app the glass still reads blue (a cool slate, not grey).
+        val (_, chroma, hue) = oklch(over(blue.body.second, blue.bodyAlpha, white))
+        assertTrue(chroma > 0.045 && hue in 255.0..268.0)
     }
 
     @Test fun theOverlayHasNoTealLeft() {

@@ -141,7 +141,8 @@ private val low=Color(0xffacb9cc)
     }
     val lightSurface=false
     val bright=GlassPalette.ASK_COBALT.rim
-    val low=Color(0xffacb9cc)
+    // The overlay's secondary ink: it stays readable where the blue glass is most see-through (over a white app).
+    val low=GlassMuted
     val sky=GlassPalette.ASK_COBALT.glow
     val glass=rememberBlurPanel(radius)
     // Classic's run card is the one seen most over other apps: Cyclone blue, like the Ask bar (Glass keeps its veil).

@@ -103,14 +103,15 @@ import com.cyclone.mobile.ui.v32.appLabel
 import com.cyclone.mobile.ui.v32.taskVisualState
 import kotlinx.coroutines.delay
 
-/** Cyclone blue (the Classic redesign): cool white ink, blue-grey secondary text and an ice-blue accent where the
- * overlay used teal. Readable on the blue glass, on the graphite veil and on the app's smoked glass alike. */
-internal val GlassInk = Color(0xFFEEF2FF)
-internal val GlassMuted = Color(0xFFAEBBE8)
-internal val GlassDim = Color(0xFF7483BF)
-internal val GlassAccent = Color(0xFF9DB2FF)
+/** Cyclone blue (the Classic redesign): cool white ink, blue-grey secondary text and a soft sky-blue accent where the
+ * overlay used teal, all on the app's blue hue. Readable on the blue glass (over a white app too, where it is most
+ * see-through), on the graphite veil and on the app's smoked glass alike. */
+internal val GlassInk = Color(0xFFEDF3FC)
+internal val GlassMuted = Color(0xFFC3CEE3)
+internal val GlassDim = Color(0xFF8093B5)
+internal val GlassAccent = Color(0xFFAFC8F4)
 /** Dark blue ink on an accent fill (a primary capsule, a finished badge). */
-internal val GlassAccentInk = Color(0xFF0C1458)
+internal val GlassAccentInk = Color(0xFF0F2248)
 internal val GlassWarm = Color(0xFFE9C78B)
 private val VeilTint = Color(0x47000000)
 

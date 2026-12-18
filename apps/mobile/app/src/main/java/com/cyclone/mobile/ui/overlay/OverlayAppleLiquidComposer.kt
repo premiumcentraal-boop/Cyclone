@@ -125,7 +125,7 @@ internal fun OverlayAppleComposerBar(
     val receipt=LocalAskAudio.current
     val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
     val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Dictation" } else null
-    // Classic dictation: the bar itself turns strong blue and its tide moves with the owner's voice (the recognizer's
+    // Classic dictation: the bar itself turns blue and its tide moves with the owner's voice (the recognizer's
     // loudness only), like live voice's card. Glass keeps its own voice light above.
     val dictation=if(!selectedGlass && voiceListening)rememberVoiceTide(level={DictationLevel.level.value})else null
     val skin=if(selectedGlass)Modifier else {

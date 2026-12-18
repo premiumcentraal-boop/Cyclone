@@ -40,7 +40,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Live voice's tide (the Classic blue redesign): when Cyclone listens or talks, the Ask card fills with strong blue.
+ * Live voice's tide (the Classic blue redesign): when Cyclone listens or talks, the Ask card fills with blue.
  * Three layers of waves rise in from the bottom edge, roll across the card and swell with the voice (the owner's
  * microphone while listening, Cyclone's own speech while it talks); a glint sweeps across as the tide comes in, and the
  * card's edge stays lit from the side the phone tilts towards, brighter while someone speaks.
@@ -122,14 +122,16 @@ internal fun rememberVoiceTide(level: () -> Float, still: Boolean = rememberRedu
     return state
 }
 
-private val FloodTop = Color(0xFF1A27B8)
-private val FloodLow = Color(0xFF2638E6)
-private val WaveBack = Color(0xFF5068FF)
-private val WaveMid = Color(0xFF3A50FA)
-private val WaveFrontTop = Color(0xFF2E42F2)
-private val WaveFrontLow = Color(0xFF1C2AC4)
-private val EdgeLight = Color(0xFFDDE4FF)
-private val EdgeGlow = Color(0xFF6F86FF)
+// The tide is the card's one colour event, so it is bluer than the glass, but in the glass's family (the same hue,
+// lighter and only a little more colourful) and see-through enough that the app still shows behind the flood.
+private val FloodTop = Color(0xFF264A8E)
+private val FloodLow = Color(0xFF2F59AB)
+private val WaveBack = Color(0xFF507ED3)
+private val WaveMid = Color(0xFF3B6AC5)
+private val WaveFrontTop = Color(0xFF305EB7)
+private val WaveFrontLow = Color(0xFF234993)
+private val EdgeLight = Color(0xFFD8E5FD)
+private val EdgeGlow = Color(0xFF6F97E2)
 
 /**
  * Draws the tide over the glass below it and under the card's content, clipped to the card's continuous corners
@@ -173,10 +175,10 @@ internal fun Modifier.voiceTide(state: TideState, radius: Dp, warm: Boolean = fa
         val t = state.time
         val turn = 2f * PI.toFloat()
         clipPath(outline) {
-            // The flood: the glass turns strong blue as the tide comes in.
+            // The flood: the glass turns bluer as the tide comes in, still letting the app show through.
             drawRect(Brush.verticalGradient(
-                0f to FloodTop.copy(alpha = 0.50f * rise),
-                1f to FloodLow.copy(alpha = 0.82f * rise),
+                0f to FloodTop.copy(alpha = 0.38f * rise),
+                1f to FloodLow.copy(alpha = 0.64f * rise),
             ))
             val amp = VoiceTide.amplitude(band, level, maxAmp)
             // Each layer rises from below the card to its height, with a little lag per layer, so the tide rolls in.

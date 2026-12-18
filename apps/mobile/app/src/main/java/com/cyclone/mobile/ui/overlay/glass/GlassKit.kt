@@ -67,14 +67,15 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 
-/** Cyclone blue's accent (the overlay's former teal) and its inks: cool whites, never green. */
-private val Accent = Color(0xFF9DB2FF)
-private val Ink = Color(0xFFEEF2FF)
-private val Muted = Color(0xFFAEBBE8)
-private val Dim = Color(0xFF7483BF)
+/** Cyclone blue's accent (the overlay's former teal) and its inks: cool whites, never green. Same values as the
+ * overlay's [com.cyclone.mobile.ui.overlay.GlassAccent] family: a soft sky blue on the app's blue hue. */
+private val Accent = Color(0xFFAFC8F4)
+private val Ink = Color(0xFFEDF3FC)
+private val Muted = Color(0xFFC3CEE3)
+private val Dim = Color(0xFF8093B5)
 /** The lit rim's bright and answering points. */
-private val RimBright = Color(0xF2F3F6FF)
-private val RimAnswer = Color(0x99C3CEFF)
+private val RimBright = Color(0xF2F2F6FD)
+private val RimAnswer = Color(0x99BBCBE9)
 
 /**
  * True inside a Tilt Glass surface (the tools drawer, its model page). Shared controls that also live on Teal Matrix
@@ -88,7 +89,7 @@ fun TiltGlassTheme(palette: GlassPalette = GlassPalette.ASK_COBALT, content: @Co
     val cobalt = palette == GlassPalette.ASK_COBALT
     val colors = MaterialTheme.colorScheme.copy(
         primary = if (cobalt) palette.glow else Accent,
-        onPrimary = if (cobalt) palette.body.third else Color(0xFF0C1458),
+        onPrimary = if (cobalt) palette.body.third else Color(0xFF0F2248),
         onSurface = if (cobalt) palette.rim else Ink,
         onSurfaceVariant = if (cobalt) palette.sheen else Muted,
         outline = if (cobalt) palette.hairline.copy(alpha = .50f) else Dim,
@@ -312,7 +313,7 @@ fun VoiceOrbButton(
         dockWell?.invoke()
         val cobalt = palette == GlassPalette.ASK_COBALT
         val ink = if (cobalt) palette.rim else Ink
-        content(if(dockWell!=null)Color.White.copy(alpha=if(enabled || listening)1f else .45f) else if (listening) { if (cobalt) palette.body.third else Color(0xFF0C1458) }
+        content(if(dockWell!=null)Color.White.copy(alpha=if(enabled || listening)1f else .45f) else if (listening) { if (cobalt) palette.body.third else Color(0xFF0F2248) }
             else ink.copy(alpha = if (enabled) 1f else 0.45f))
     }
 }
@@ -359,7 +360,7 @@ private fun DrawScope.drawVoiceOrb(swirl: Float, breath: Float, palette: GlassPa
         rotate(swirl, pivot = c) {
             drawCircle(Brush.radialGradient(listOf(Color(0x59E6ECFF), Color(0x00E6ECFF)),
                 center = Offset(c.x - r * 0.32f, c.y - r * 0.28f), radius = r * 0.62f), radius = r, center = c)
-            drawCircle(Brush.radialGradient(listOf(Color(0x660A166E), Color(0x000A166E)),
+            drawCircle(Brush.radialGradient(listOf(Color(0x6605173F), Color(0x0005173F)),
                 center = Offset(c.x + r * 0.38f, c.y + r * 0.40f), radius = r * 0.7f), radius = r, center = c)
         }
         // A small soft highlight towards the light.
@@ -368,8 +369,8 @@ private fun DrawScope.drawVoiceOrb(swirl: Float, breath: Float, palette: GlassPa
     }
 }
 
-/** The blue voice orb: ice at the light, electric blue through the middle, deep indigo at the rim. */
-internal val AskVoiceOrbColors = listOf(Color(0xFFE4EAFF), Color(0xFF8FA2FF), Color(0xFF4457E8), Color(0xFF1B2690))
+/** The blue voice orb: ice at the light, a clear mid blue through the middle, deep navy at the rim. */
+internal val AskVoiceOrbColors = listOf(Color(0xFFE2ECFD), Color(0xFF88ABEA), Color(0xFF3B6AC5), Color(0xFF13316D))
 
 private val iconCache = LruCache<String, ImageBitmap>(24)
 

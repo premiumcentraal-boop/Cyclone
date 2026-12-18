@@ -165,9 +165,11 @@ private const val CALM_TICK_MS = 50L
 
 /**
  * The glass's palette. [ASK_COBALT] is Cyclone blue, the Classic overlay's glass (the Ask bar, the working card, the
- * island and live voice): a deep electric blue that lightens towards the top, an ice-blue light pool and halftone,
- * a white rim shine and a blue [bloom] that follows the light as the phone tilts. [SMOKE] is the AI screen's neutral
- * glass (R3): the same optics in graphite and white, with silver dots. Nothing in the overlay is teal any more.
+ * island and live voice): a calm midnight blue on the app's own blue hue (OKLCH about 262), see-through like the
+ * Glass veil, with an ice-blue light pool and halftone, a white rim shine and a soft blue [bloom] that follows the
+ * light as the phone tilts. The blue lives mostly in the light and the accents, not in the paint: the body is about
+ * as colourful as denim (chroma about a third of its lightness), so the app underneath still shows. [SMOKE] is the AI
+ * screen's neutral glass (R3): the same optics in graphite and white, with silver dots. Nothing in the overlay is teal.
  */
 enum class GlassPalette(
     internal val body: Triple<Color, Color, Color>,
@@ -182,9 +184,9 @@ enum class GlassPalette(
     internal val bloom: Color = Color.Transparent,
 ) {
     ASK_COBALT(
-        Triple(Color(0xFF1D2DB0), Color(0xFF131E86), Color(0xFF0C1458)),
-        Color(0xFFB4C3FF), 0xBCC8FF, Color(0xFFAEBBFF), Color(0xFF9DB2FF), Color(0xFFF3F6FF),
-        bodyAlpha = 0.95f, bloom = Color(0xFF4A63FF),
+        Triple(Color(0xFF091D44), Color(0xFF091B3F), Color(0xFF091939)),
+        Color(0xFFD3DFF3), 0xBBCBE9, Color(0xFFB3C5E5), Color(0xFFAFC8F4), Color(0xFFF2F6FD),
+        bodyAlpha = 0.86f, bloom = Color(0xFF6692DB),
     ),
     SMOKE(Triple(Color(0xFF1C1E23), Color(0xFF0F1013), Color(0xFF14161A)), Color(0xFFFFFFFF), 0xD6DCE4, Color(0xFFFFFFFF), Color(0xFFE8ECF2), Color(0xFFFFFFFF)),
     /**
@@ -316,10 +318,11 @@ fun Modifier.tiltGlass(
             val uy = ly / len
             val reach = max(w, h) * 0.85f
             // Cyclone blue: a coloured bloom enters from the lit edge first, so tilting the phone moves a glow of blue
-            // light through the glass, under the white sheen. Neutral palettes have none.
+            // light through the glass, under the white sheen. Kept soft (a tint of light, not paint), so words near the
+            // lit corner stay readable over a white app. Neutral palettes have none.
             if (palette.bloom.alpha > 0f) drawRect(Brush.radialGradient(
-                0f to palette.bloom.copy(alpha = 0.34f * power * seeThrough),
-                0.45f to palette.bloom.copy(alpha = 0.12f * power * seeThrough), 1f to Color.Transparent,
+                0f to palette.bloom.copy(alpha = BLOOM_PEAK * power * seeThrough),
+                0.45f to palette.bloom.copy(alpha = BLOOM_PEAK * 0.36f * power * seeThrough), 1f to Color.Transparent,
                 center = Offset(w / 2f + ux * w * 0.42f, h / 2f + uy * h * 0.62f), radius = max(w, h) * 0.7f,
             ))
             drawRect(Brush.radialGradient(
@@ -410,6 +413,8 @@ fun Modifier.tiltGlass(
 }
 
 private const val ALPHA_LEVELS = 32
+/** The blue bloom at its brightest (the lit edge, full tilt). */
+internal const val BLOOM_PEAK = 0.14f
 private val NoLift: () -> Float = { 0f }
 /** Brightness steps of the shine: neighbouring segments in the same step are drawn as one stroke. */
 private const val RIM_LEVELS = 48

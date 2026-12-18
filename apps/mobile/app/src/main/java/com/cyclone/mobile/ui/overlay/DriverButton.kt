@@ -137,7 +137,7 @@ private fun DrawScope.drawDriveOrb(
         rotate(swirl, pivot = c) {
             drawCircle(Brush.radialGradient(listOf(Color(0x59E6ECFF), Color(0x00E6ECFF)),
                 center = Offset(c.x - r * 0.32f, c.y - r * 0.28f), radius = r * 0.62f), radius = r, center = c)
-            drawCircle(Brush.radialGradient(listOf(Color(0x660A166E), Color(0x000A166E)),
+            drawCircle(Brush.radialGradient(listOf(Color(0x6605173F), Color(0x0005173F)),
                 center = Offset(c.x + r * 0.38f, c.y + r * 0.40f), radius = r * 0.7f), radius = r, center = c)
             if (motion == OrbMotion.SWIRL) drawCircle(Brush.radialGradient(listOf(Color(0x80FFFFFF), Color(0x00FFFFFF)),
                 center = Offset(c.x, c.y - r * 0.55f), radius = r * 0.35f), radius = r, center = c)

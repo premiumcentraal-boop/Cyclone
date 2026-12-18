@@ -583,13 +583,13 @@ object DriverOverlay {
     const val HOLD_TO_MOVE_MS = 1_000L
     /** How dark the dim gets; [SMOKE] is Cyclone blue's night, where the tide comes in from. */
     private const val DIM = 0.46f
-    private val SMOKE = Color(0xFF070B2E)
+    private val SMOKE = Color(0xFF050F23)
     /** Live voice from the Ask bar closes this long after the conversation (and its task) is over. */
     const val LIVE_CLOSE_AFTER_MS = 2_500L
 }
 
 /**
- * Live voice's card (the Classic blue redesign): the Ask Cyclone card itself, turned strong blue. It sits where the Ask
+ * Live voice's card (the Classic blue redesign): the Ask Cyclone card itself, in Cyclone blue. It sits where the Ask
  * bar sits, with the Ask bar's size and corners, and a blue tide rolls in from the bottom and moves with the voice
  * ([voiceTide]); the edge keeps the Classic tilt shine. In the bar: the talk button (its bars move with the voice),
  * Cyclone's line in large type, and Stop. The owner's words appear above the bar, and the card grows to hold them (on
@@ -664,4 +664,4 @@ internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit,
 
 /** Stop on the blue tide: a white capsule with deep blue words, the one solid thing on the card. */
 private val StopFace = Color(0xFFF3F6FF)
-private val StopInk = Color(0xFF1424A8)
+private val StopInk = Color(0xFF133C8B)

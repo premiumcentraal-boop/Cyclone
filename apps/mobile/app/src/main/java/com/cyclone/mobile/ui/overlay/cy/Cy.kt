@@ -104,7 +104,7 @@ object CyLook {
 
 private val Ink = Color(0xFF0F1315)
 /** Cy's default cool accent: the overlay's accent blue (it was teal before the Classic blue redesign). */
-private val Teal = Color(0xFF9DB2FF)
+private val Teal = Color(0xFFAFC8F4)
 private val Warm = Color(0xFFE9C78B)
 private val CoolBody = listOf(Color(0xFFFFFFFF), Color(0xFFF3F6FF), Color(0xFFDCE3F5), Color(0xFFB9C4E0))
 private val CobaltBody = listOf(Color(0xFFFFFFFF), Color(0xFFEEF4FF), Color(0xFFD4E3FC), Color(0xFF9AB6EB))
