@@ -71,7 +71,7 @@ internal object VoiceTide {
     fun amplitude(band: Float, level: Float, maxPx: Float): Float =
         min(maxPx, band * (0.045f + 0.16f * level.coerceIn(0f, 1f)))
 
-    /** Android's recognizer reports roughly -2..10 dB while someone speaks; mapped to 0..1 for dictation's tide. */
+    /** Android's recognizer reports roughly -2..10 dB while someone speaks; mapped to 0..1 for dictation's bars. */
     fun fromRmsDb(db: Float): Float = if (db.isNaN()) 0f else ((db + 2f) / 12f).coerceIn(0f, 1f)
 
     /** The voice the tide follows: what is being said right now, the microphone or Cyclone's speech; nothing otherwise. */
@@ -79,7 +79,7 @@ internal object VoiceTide {
         if (listening || speaking) level.coerceIn(0f, 1f) else 0f
 }
 
-/** Dictation's loudness in the Ask bar (the recognizer's RMS), for the Classic bar's tide. Only a number, never sound. */
+/** Dictation's loudness in the Ask bar (the recognizer's RMS), for the Classic voice button's bars. Only a number, never sound. */
 internal object DictationLevel {
     private val current = MutableStateFlow(0f)
     val level: StateFlow<Float> = current.asStateFlow()
@@ -228,11 +228,11 @@ internal fun Modifier.voiceTide(state: TideState, radius: Dp, warm: Boolean = fa
  * with animations off; the button around it carries the touch and the words.
  */
 @Composable
-internal fun VoiceBars(state: TideState, warm: Boolean, modifier: Modifier = Modifier.size(22.dp)) {
+internal fun VoiceBars(state: TideState, warm: Boolean, modifier: Modifier = Modifier.size(22.dp),
+    color: Color = if (warm) GlassWarm else Color.White) {
     Canvas(modifier) {
         val bars = 5
         val gap = size.width / (bars * 2f - 1f)
-        val color = if (warm) GlassWarm else Color.White
         val t = state.time
         for (i in 0 until bars) {
             val shape = floatArrayOf(0.45f, 0.8f, 1f, 0.8f, 0.45f)[i]

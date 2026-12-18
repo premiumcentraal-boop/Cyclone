@@ -143,9 +143,18 @@ class ClassicBlueTest {
         assertTrue(panel.contains("AiModePanel(panelFace, { level.value }"))
     }
 
-    @Test fun classicDictationTurnsTheBarBlueWithItsLoudnessOnly() {
+    @Test fun classicDictationIsCleanAndFollowsLoudnessOnly() {
         val bar = source("ui/overlay/OverlayAppleLiquidComposer.kt")
         assertTrue(bar.contains("val dictation=if(!selectedGlass && voiceListening)rememberVoiceTide(level={DictationLevel.level.value})else null"))
+        // No tide over the bar: the bar keeps its glass, and the voice button shows the level as five bars.
+        assertFalse(bar.contains("voiceTide(dictation"))
+        assertTrue(bar.contains("VoiceBars(dictation,warm=false,Modifier.size(20.dp),color=tint)"))
+        // The voice button turns solid while listening, with no orb, glow or swirl.
+        val kit = source("ui/overlay/glass/GlassKit.kt")
+        assertFalse(kit.contains("drawVoiceOrb"))
+        assertFalse(kit.contains("rememberInfiniteTransition(label = \"Voice orb\")"))
+        assertTrue(kit.contains("if (on > 0f) drawCircle(onFill, alpha = on)"))
+        assertTrue(contrast(GlassPalette.ASK_COBALT.body.third, GlassPalette.ASK_COBALT.rim) >= 7f)
         val controller = source("ai/OverlayChromeController.kt")
         assertTrue(controller.contains("if (voiceSession && glassAudio.current(epoch)) com.cyclone.mobile.ui.overlay.DictationLevel.rms(rmsdB)"))
         assertTrue(controller.contains("glassAudio.finish(epoch); com.cyclone.mobile.ui.overlay.DictationLevel.clear()"))

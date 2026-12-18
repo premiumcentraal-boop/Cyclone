@@ -125,8 +125,9 @@ internal fun OverlayAppleComposerBar(
     val receipt=LocalAskAudio.current
     val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
     val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Dictation" } else null
-    // Classic dictation: the bar itself turns blue and its tide moves with the owner's voice (the recognizer's
-    // loudness only), like live voice's card. Glass keeps its own voice light above.
+    // Classic dictation stays clean: the bar keeps its glass, "Listening…" reads in white, and the voice button turns
+    // solid with five level bars that move with the owner's voice (the recognizer's loudness only). Glass keeps its
+    // own voice light above.
     val dictation=if(!selectedGlass && voiceListening)rememberVoiceTide(level={DictationLevel.level.value})else null
     val skin=if(selectedGlass)Modifier else {
         val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(33.dp)
@@ -134,7 +135,6 @@ internal fun OverlayAppleComposerBar(
         Modifier.then(blur.modifier)
             .tiltGlass(33.dp, dots = !lite, thin = true, palette = GlassPalette.ASK_COBALT, lift = blur.lift)
             .then(quietWhorls)
-            .then(if(dictation!=null)Modifier.voiceTide(dictation,33.dp)else Modifier)
     }
     Box(modifier.fillMaxWidth().heightIn(min=66.dp).then(skin)){
         if(controlField!=null){
@@ -180,7 +180,7 @@ internal fun OverlayAppleComposerBar(
                 description = if(status!=null)"Dictation. Tap to stop" else if (voiceListening) "Listening. Tap to stop" else "Dictate request. Tap, or hold while you speak",
                 onStart = onDictate, onStop = onStopDictation, palette = GlassPalette.ASK_COBALT,
                 dockWell=dockWell, wellStatus=status,
-            ) { tint -> SignatureIcon(SignatureGlyph.MIC, color = tint) }
+            ) { tint -> if(dictation!=null)VoiceBars(dictation,warm=false,Modifier.size(20.dp),color=tint) else SignatureIcon(SignatureGlyph.MIC, color = tint) }
             OverlayRequestAction(working, paused, taskKey, text.isNotBlank(), onPrimary, onPause, onStop, onSendWhileWorking,
                 premiumSendInk=selectedGlass, onLive = onLive?.takeIf { !voiceListening })
         }

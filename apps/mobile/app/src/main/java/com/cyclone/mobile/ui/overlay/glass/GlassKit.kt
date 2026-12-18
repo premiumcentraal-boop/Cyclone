@@ -235,9 +235,8 @@ fun GlassRoundButton(
 fun Modifier.veilPill(): Modifier = background(Color(0x47000000), RoundedCornerShape(percent = 50))
 
 /**
- * The voice button (plan 27): a normal round glass button until the owner talks, then a living blue orb. The orb is a
- * lit sphere (its highlight faces the shared light), a slow swirl inside it (7 s), and a soft breath of light (2.4 s)
- * that rises into the bar above it and fades out before the bar's edge; below the orb it stays tight.
+ * The voice button (plan 27): a normal round glass button until the owner talks, then a solid light button with dark
+ * ink, so listening reads at a glance (no orb, no glow, no swirl). The change is a short fade; Lite switches at once.
  *
  * It is one control in both states, so a press is never cut short by the button changing under the finger. Voice
  * starts as the finger goes down; see [VoicePress] for tap to talk, push to talk ([pushToTalk]) and the guard that
@@ -270,18 +269,19 @@ fun VoiceOrbButton(
             VoicePress.Action.NONE -> Unit
         }
     }
-    val motion = if (listening && dockWell==null && !com.cyclone.mobile.ui.overlay.OverlayLite.active) rememberInfiniteTransition(label = "Voice orb") else null
-    val swirl = motion?.animateFloat(0f, 360f, infiniteRepeatable(tween(7_000, easing = LinearEasing)), label = "Swirl")
-    val breath = motion?.animateFloat(0f, 1f, infiniteRepeatable(tween(2_400), RepeatMode.Reverse), label = "Breath")
+    val cobalt = palette == GlassPalette.ASK_COBALT
+    val on by androidx.compose.animation.core.animateFloatAsState(if (listening && dockWell == null) 1f else 0f,
+        tween(if (com.cyclone.mobile.ui.overlay.OverlayLite.active) 0 else VOICE_ON_MS), label = "Voice on")
+    val onFill = if (cobalt) palette.rim else Ink
     Box(
         Modifier.size(46.dp)
             .pressGlow(interaction)
-            .drawBehind { if (listening && dockWell==null) drawVoiceOrb(swirl?.value ?: 0f, breath?.value ?: 0f, palette) }
             .clip(CircleShape)
-            .then(
-                if (listening || dockWell!=null) Modifier
-                else Modifier.background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f))))
-            )
+            .then(if (dockWell != null) Modifier else Modifier.drawBehind {
+                // Off: the soft glass disc. On: a solid light button.
+                if (on < 1f) drawCircle(IdleDisc, alpha = 1f - on)
+                if (on > 0f) drawCircle(onFill, alpha = on)
+            })
             .then(if(dockWell==null)Modifier.litRim() else Modifier)
             .pointerInput(pushToTalk) {
                 detectTapGestures(onPress = voicePress@{
@@ -311,63 +311,16 @@ fun VoiceOrbButton(
         contentAlignment = Alignment.Center,
     ) {
         dockWell?.invoke()
-        val cobalt = palette == GlassPalette.ASK_COBALT
         val ink = if (cobalt) palette.rim else Ink
         content(if(dockWell!=null)Color.White.copy(alpha=if(enabled || listening)1f else .45f) else if (listening) { if (cobalt) palette.body.third else Color(0xFF0F2248) }
             else ink.copy(alpha = if (enabled) 1f else 0.45f))
     }
 }
 
-/**
- * The listening orb, drawn behind the button (not clipped by it, so the breath can rise into the bar). Every glow is a
- * radial gradient that reaches zero inside what is drawn, so nothing has an edge.
- */
-private fun DrawScope.drawVoiceOrb(swirl: Float, breath: Float, palette: GlassPalette) {
-    val cobalt = palette == GlassPalette.ASK_COBALT
-    val tint = if (cobalt) palette.glow else Accent
-    val body = AskVoiceOrbColors
-    val c = center
-    val r = size.minDimension / 2f
-    // The breath: an upright soft ellipse above the orb, tight below it.
-    val pivot = Offset(c.x, c.y - r * 0.42f)
-    scale(scaleX = 1f, scaleY = 1.12f + 0.08f * breath, pivot = pivot) {
-        val glow = r * (1.22f + 0.06f * breath)
-        drawCircle(
-            Brush.radialGradient(
-                0f to tint.copy(alpha = 0.48f + 0.12f * breath),
-                0.5f to tint.copy(alpha = 0.20f + 0.06f * breath),
-                1f to tint.copy(alpha = 0f),
-                center = pivot, radius = glow,
-            ),
-            radius = glow, center = pivot,
-        )
-    }
-    // The sphere, lit from the shared light.
-    val lx = GlassLight.x
-    val ly = GlassLight.y
-    val len = kotlin.math.hypot(lx, ly).coerceAtLeast(0.001f)
-    val hx = lx / len
-    val hy = ly / len
-    val orb = Path().apply { addOval(Rect(c, r)) }
-    clipPath(orb) {
-        drawCircle(
-            Brush.radialGradient(
-                0f to body[0], 0.45f to body[1], 0.85f to body[2], 1f to body[3],
-                center = Offset(c.x + hx * r * 0.35f, c.y + hy * r * 0.35f), radius = r * 1.35f,
-            ),
-            radius = r, center = c,
-        )
-        rotate(swirl, pivot = c) {
-            drawCircle(Brush.radialGradient(listOf(Color(0x59E6ECFF), Color(0x00E6ECFF)),
-                center = Offset(c.x - r * 0.32f, c.y - r * 0.28f), radius = r * 0.62f), radius = r, center = c)
-            drawCircle(Brush.radialGradient(listOf(Color(0x6605173F), Color(0x0005173F)),
-                center = Offset(c.x + r * 0.38f, c.y + r * 0.40f), radius = r * 0.7f), radius = r, center = c)
-        }
-        // A small soft highlight towards the light.
-        drawCircle(Brush.radialGradient(listOf(Color(0x6BFFFFFF), Color(0x00FFFFFF)),
-            center = Offset(c.x + hx * r * 0.45f, c.y + hy * r * 0.45f), radius = r * 0.42f), radius = r, center = c)
-    }
-}
+/** The voice button's soft glass disc while it isn't listening. */
+private val IdleDisc = Brush.radialGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.02f)))
+/** How long the voice button takes to turn solid when listening starts (and back). */
+private const val VOICE_ON_MS = 160
 
 /** The blue voice orb: ice at the light, a clear mid blue through the middle, deep navy at the rim. */
 internal val AskVoiceOrbColors = listOf(Color(0xFFE2ECFD), Color(0xFF88ABEA), Color(0xFF3B6AC5), Color(0xFF13316D))
