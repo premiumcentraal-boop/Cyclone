@@ -1,10 +1,12 @@
 package com.cyclone.mobile.mind
 
+import com.cyclone.mobile.PhoneSettingsPages
 import com.cyclone.mobile.mind.MindToolSpec.Companion.array
 import com.cyclone.mobile.mind.MindToolSpec.Companion.boolean
 import com.cyclone.mobile.mind.MindToolSpec.Companion.integer
 import com.cyclone.mobile.mind.MindToolSpec.Companion.objectSchema
 import com.cyclone.mobile.mind.MindToolSpec.Companion.string
+import org.json.JSONObject
 
 /** Ordered model-facing names, descriptions and schemas. Runtime availability and action authority stay
  * in PhoneMindToolbox and its ports; adding a definition does not grant permission to execute it.
