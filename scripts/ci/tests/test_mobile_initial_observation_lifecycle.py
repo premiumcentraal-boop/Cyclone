@@ -16,7 +16,8 @@ class InitialObservationLifecycleGuards(unittest.TestCase):
         source = (BASE / "ai/AgentTraceStore.kt").read_text()
         self.assertIn('"id=? AND ended_at IS NULL"', source)
         self.assertIn("if (changed == 0) return false", source)
-        self.assertIn("if (!store.finishSession(sessionId, status, result, decisions, state, destinations)) return", source)
+        runtime = (BASE / "ai/AgentTraceRuntime.kt").read_text()
+        self.assertIn("if (!store.finishSession(sessionId, status, result, decisions, state, destinations)) return", runtime)
         terminal = source[source.index("internal fun finishSession("):source.index("    fun session(")]
         self.assertLess(terminal.index("db.beginTransaction()"), terminal.index('db.insertOrThrow("completion_delivery"'))
         self.assertLess(terminal.index('db.insertOrThrow("completion_delivery"'), terminal.index("db.setTransactionSuccessful()"))

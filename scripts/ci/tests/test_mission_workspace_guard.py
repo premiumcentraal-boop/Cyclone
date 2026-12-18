@@ -15,8 +15,7 @@ def read(path: Path) -> str:
 
 
 def test_the_workspace_adds_no_tools_only_optional_arguments():
-    toolbox = read(MIND / "PhoneMindToolbox.kt")
-    specs = toolbox[toolbox.index("val SPECS: List<MindToolSpec> = listOf("):]
+    specs = read(MIND / "MindToolCatalog.kt")
     # 39 tools (plan 41's pilot was removed in alpha 145, plan 75), plus plan 43's
     # signup_page / signup_final / signup_done, offered only in a sign-up mapping mission, and T7's setup_page /
     # setup_done, offered only in an Account Setup run, and alpha 92's tap_sequence (one form fill in one call), and plan
