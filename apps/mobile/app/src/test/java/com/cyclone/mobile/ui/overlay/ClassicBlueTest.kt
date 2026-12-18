@@ -61,6 +61,10 @@ class ClassicBlueTest {
         // The app's own hosts (smoked glass) keep theirs, and Glass keeps the neutral veil.
         assertTrue(host.contains("host == com.cyclone.mobile.ui.overlay.glass.GlassPalette.VEIL && !waterSelected()"))
         assertTrue(source("ui/overlay/OverlayAppleLiquidComposer.kt").contains("palette = hostGlassPalette()"))
+        // The run card over other apps (Classic SideCard) is blue too, not the old near-black veil.
+        val side = source("ui/overlay/WaterlineSideCard.kt")
+        assertTrue(side.contains("tiltGlass(radius,palette=hostGlassPalette(),lift=glass.lift)"))
+        assertFalse(side.contains("GlassPalette.VEIL"))
         // The edge shine still follows the tilt, now with Cyclone blue's bloom under the sheen.
         val tilt = source("ui/overlay/glass/TiltGlass.kt")
         assertTrue(tilt.contains("if (palette.bloom.alpha > 0f) drawRect(Brush.radialGradient("))
