@@ -22,6 +22,8 @@ sealed interface StepOutcome {
     data class Missed(val step: Step, val reason: String) : StepOutcome
     /** The previous step's postcondition turned out false (seen by VERIFY on this screen). */
     data class PreviousMissed(val step: Step, val expect: Expect) : StepOutcome
+    /** Dispatch is not evidence that the planned menu opened. A different safe route may still be available. */
+    data class UnconfirmedReveal(val step: Step, val mayReplan: Boolean) : StepOutcome
     /** Login, permission, error, paywall or a dialog that won't go. */
     data class Blocked(val step: Step, val kind: String) : StepOutcome
     /** A mind is needed: [trigger] is a stable word for the breaker, [reason] the line for the briefing. */
@@ -59,7 +61,11 @@ class StepEngine(
     private val record: (kind: String, line: String) -> Unit = { _, _ -> },
     private val memory: MoveMemory? = null,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    driverActive: () -> Boolean = { !Thread.currentThread().isInterrupted },
+    settlePause: () -> Unit = { Thread.sleep(65) },
 ) {
+    private val driver = Driver84(now, driverActive, settlePause)
+    fun revealUnresolved(): Boolean = driver.unresolved()
     /** Plan 75 (alpha 145): how this run's moves were decided and where their time went, for the run record. */
     @Volatile var stats = com.cyclone.mobile.mind.modes.RunRecord.Moves()
         private set
@@ -92,7 +98,9 @@ class StepEngine(
     fun run(step: Step, score: Score): StepOutcome = run(step, score, popups = 0)
 
     private fun run(step: Step, score: Score, popups: Int): StepOutcome {
-        val screen = takeObserved() ?: lookSettled() ?: return StepOutcome.NeedsMind(step, "unreadable", "The screen could not be read")
+        val screen = takeObserved() ?: lookSettled() ?: return if (driver.unresolved()) StepOutcome.UnconfirmedReveal(step, false)
+            else StepOutcome.NeedsMind(step, "unreadable", "The screen could not be read")
+        if (driver.unresolved()) return verifyAlternate(step, score, screen)
         if (screen.sensitive) return StepOutcome.NeedsMind(step, "sensitive", "A sensitive screen (password, code or a banking app): the crew stays off it")
 
         // Rung 0: direct actions need no screen decision.
@@ -132,6 +140,7 @@ class StepEngine(
 
     /** After a review at a barrier: carry out the move the step stopped at. */
     fun actAt(barrier: StepOutcome.AtBarrier, score: Score): StepOutcome {
+        if (driver.unresolved()) return StepOutcome.UnconfirmedReveal(barrier.step, false)
         val screen = lookSettled() ?: return StepOutcome.NeedsMind(barrier.step, "unreadable", "The screen could not be read")
         if (barrier.ref == null) {
             return when (val call = ToolSteps.direct(barrier.step, score)) {
@@ -223,19 +232,82 @@ class StepEngine(
             else -> "tap"
         }
         if (!gated && riskOf(step, control.label) != Risk.UNDOABLE) return StepOutcome.AtBarrier(step, control.ref, control.label)
-        return act(step, name, args, screen, score, rung, control.label)
+        if (driver.wouldRepeat(name, control, screen)) return StepOutcome.UnconfirmedReveal(step, false)
+        val target = if (!gated && riskOf(step, control.label) == Risk.UNDOABLE) Driver84.target(step, name, control) else null
+        var live = screen
+        var same = control
+        if (target != null && driver.shouldRefresh(live)) {
+            val current = read { eyes.look(false) }
+            val rebound = current?.let { driver.rebind(screen, it, control) }
+                ?: return StepOutcome.NeedsMind(step, "reveal_needs_view", "The menu opener changed while deciding. Inspect the current screen before acting.")
+            live = current
+            same = rebound
+            args.put("ref", same.ref)
+        }
+        val ticket = target?.let { driver.prepare(step, score.goal.version, name, same, live) }
+        if (target != null && ticket == null) return StepOutcome.NeedsMind(step, "reveal_needs_view",
+            "The expected control cannot be established from this view. Inspect the current screen before acting.")
+        return act(step, name, args, live, score, rung, same.label, reveal = ticket)
+    }
+
+    private fun verifyAlternate(step: Step, score: Score, before: StepScreen): StepOutcome {
+        val from = driver.reserveBack(step, score.goal.version, before) ?: return StepOutcome.UnconfirmedReveal(step, false)
+        val at = now()
+        val r = runCatching { hands.execute(MindToolCall(id(), "back", "{}"), JSONObject()) }.getOrNull()
+        stats = stats.copy(actMs = stats.actMs + (now() - at), byCode = stats.byCode + 1)
+        val after = if (r?.ok == true && r.ownerWaitMs == 0L) {
+            try {
+                read { eyes.look(false) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                null
+            } catch (_: Exception) { null }
+        } else null
+        val expected = step.expect?.let { after != null && ExpectCheck.check(it, after, before, score.facts, settings) == Verdict.HELD } ?: true
+        val proved = driver.finishBack(from, after, at, r?.ok == true && expected)
+        record("driver", if (proved) "Read-only alternate verified" else "Read-only alternate unconfirmed")
+        return if (proved) {
+            observed = after?.let { it to now() }
+            StepOutcome.Done(step, Verdict.HELD, 0)
+        } else StepOutcome.UnconfirmedReveal(step, false)
     }
 
     private fun act(step: Step, name: String, args: JSONObject, before: StepScreen, score: Score, rung: Int, label: String?,
-                    retryStep: Boolean = false): StepOutcome {
+                    retryStep: Boolean = false, reveal: Driver84.Ticket? = null): StepOutcome {
         val acting = now()
         val result: MindToolResult = runCatching { hands.execute(MindToolCall(id(), name, args.toString()), args) }
             .getOrElse { MindToolResult.error(it.message ?: "the action failed") }
         stats = stats.copy(actMs = stats.actMs + (now() - acting), byCode = stats.byCode + if (rung == 0) 1 else 0)
         record("act", "${describe(name, label, args)} (rung $rung)" + if (result.ok) "" else " — failed: ${result.brief}")
-        // A tool step can keep its result as a fact (plan 69 §4.6: "as" names it); the value is the tool's own text.
+        // Preserve the original tool/gates. A denied or interrupted reveal is never converted into success by a readback.
+        var after = if (reveal == null) read { eyes.look(false) } else null
+        if (reveal != null) {
+            val (proof, final) = if (result.ok && result.ownerWaitMs == 0L) {
+                try {
+                    driver.confirm(reveal, { read { eyes.look(false) } }) {
+                        ExpectCheck.check(step.expect!!, it, before, score.facts, settings) == Verdict.HELD
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    Driver84.Proof.UNVERIFIED to null
+                } catch (_: Exception) {
+                    Driver84.Proof.UNVERIFIED to null
+                }
+            } else Driver84.Proof.UNVERIFIED to null
+            if (proof != Driver84.Proof.CONFIRMED) {
+                observed = null
+                val replan = driver.failed(reveal, proof)
+                record("driver", if (replan) "Reveal had no effect; a different read-only route is needed" else "Reveal unconfirmed")
+                return when (val call = breaker.action("$name:reveal", before.pageKey, progressed = false)) {
+                    is Breaker.Call.Stop, is Breaker.Call.CheckIn -> StepOutcome.UnconfirmedReveal(step, false)
+                    else -> StepOutcome.UnconfirmedReveal(step, replan)
+                }
+            }
+            record("driver", "Reveal independently confirmed")
+            after = final
+        }
+        // A controlled transition does not publish a fact before observation supports it.
         if (result.ok) step.args["as"]?.takeIf { FACT_NAME.matches(it) }?.let { record("fact:$it", result.text.take(Score.MAX_FACT)) }
-        val after = read { eyes.look(false) }
         observed = after?.let { it to now() }
         val key = "$name:${label ?: args.optString("app", args.optString("url", ""))}"
         if (!result.ok) {

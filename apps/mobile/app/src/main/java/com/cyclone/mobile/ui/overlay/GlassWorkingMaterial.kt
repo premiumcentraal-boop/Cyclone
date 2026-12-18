@@ -1,4 +1,5 @@
 package com.cyclone.mobile.ui.overlay
+import androidx.compose.foundation.shape.CircleShape
 
 import android.content.Context
 import androidx.compose.foundation.*
@@ -35,17 +36,18 @@ import com.kyant.backdrop.backdrops.*
     cy:Boolean,paused:Boolean,quiet:Boolean,enabled:Boolean,onExpand:()->Unit,
     idle:Boolean=false,openLabel:String=if(idle)"Expand Ask Cyclone" else "Open the task",control:@Composable (WaterDecor?)->Unit){
     val source=decor.takeIf{route==WaterRoute.OWNED}
-    val rear=if(source!=null)rememberLayerBackdrop()else null
+    val rear=if(source!=null&&!cut.liquid)rememberLayerBackdrop()else null
     val inlay=rear?.let{ remember(it){WaterDecor(it,false)} }
     val shape=remember(cut){waterOutline(cut)}
     // No owned source (over other apps): Android's window blur sits behind the pill and the smoke thins over it.
     val blur=if(source==null&&route==WaterRoute.SMOKED)com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cut.trim.dp) else null
     Box(Modifier.then(blur?.modifier?:Modifier).clip(shape)){
         Spacer(waterShell(Modifier.matchParentSize().then(if(rear!=null)Modifier.layerBackdrop(rear)else Modifier),
-            source,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},readEnd=118f,paused=true,dockPop=true))
+            source,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},readEnd=118f,paused=true,dockPop=true,
+            working=true,still=quiet||paused||!enabled||idle))
         Row(Modifier.padding(horizontal=7.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(3.dp)){
-            Box(Modifier.size(48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onExpand)
+            Box(Modifier.size(48.dp).clip(CircleShape).dockFocus().clickable(enabled=enabled,role=Role.Button,onClick=onExpand)
                 .semantics{contentDescription=openLabel},contentAlignment=Alignment.Center){
                 if(cy)Cy(if(idle)CyMood.IDLE else if(paused)CyMood.PAUSE else CyMood.WORK,26.dp,
                     hands=false,still=quiet||route==WaterRoute.OPAQUE,coolAccent=Color.White,fused=true)
@@ -77,8 +79,8 @@ internal fun glassIdleCanAct(context:Context):Boolean{
     val route=WaterPolicy.choose(true,true,decor!=null,!OverlayLite.active&&LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
     Box(Modifier.fillMaxWidth().padding(bottom=8.dp).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).only(WindowInsetsSides.Bottom)),contentAlignment=Alignment.Center){
         GlassTaskMini(decor,route,LocalWaterCut.current,cy,false,true,true,onExpand,idle=true){inlay->
-            Box(Modifier.size(48.dp).clickable(role=Role.Button,onClick=onVoice).semantics{contentDescription="Dictate a request"},contentAlignment=Alignment.Center){
-                DockControlWell(inlay);Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=Color.White)
+            Box(Modifier.size(48.dp).clip(CircleShape).dockFocus().clickable(role=Role.Button,onClick=onVoice).semantics{contentDescription="Dictate a request"},contentAlignment=Alignment.Center){
+                DockControlWell(inlay, still = true);Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=Color.White)
             }
         }
     }
@@ -96,7 +98,7 @@ internal fun glassIdleCanAct(context:Context):Boolean{
         }
         val cut=LocalWaterCut.current;val skin=if(route==WaterRoute.ORIGINAL)Modifier.background(Color(0xeb252d34),shape)
             else waterShell(Modifier,if(route==WaterRoute.OWNED)WaterDecor(owned,false)else null,cut,night=true,
-                opaque=route==WaterRoute.OPAQUE,readEnd=260f,paused=true,dockPop=true)
+                opaque=route==WaterRoute.OPAQUE,readEnd=260f,paused=true,dockPop=true,working=true)
         Box(Modifier.align(Alignment.Center).fillMaxWidth(.82f).height(66.dp).then(skin),contentAlignment=Alignment.Center){
             Text("Material preview",color=Color.White,style=MaterialTheme.typography.titleMedium)
         }
@@ -107,8 +109,14 @@ internal fun glassIdleCanAct(context:Context):Boolean{
  * 46dp, a faint radial lens and the directional rim whose bright arc follows the phone's tilt ([litRim] / GlassLight),
  * so Add, Voice, Send, Pause and the dock mic share one face. The previous cut keeps its 36dp refracted recess.
  * Decoration only: no hit region, motion or semantics of its own. */
-@Composable internal fun DockControlWell(field:WaterDecor?,modifier:Modifier=Modifier) {
-    if(LocalWaterCut.current.liquid)com.cyclone.mobile.ui.overlay.glass.AskSendFace(modifier)
+@Composable internal fun DockControlWell(field:WaterDecor?,modifier:Modifier=Modifier, still: Boolean = false) {
+    if (LocalWaterCut.current.liquid) {
+        // Keep the 46dp Send face and directional arcs. An ink-safe cobalt well sets it into the glass.
+        com.cyclone.mobile.ui.overlay.glass.AskSendFace(
+            modifier.background(Color(0x41335cd8), CircleShape),
+            still = still,
+        )
+    }
     else Spacer(waterRecess(Modifier.size(36.dp).then(modifier),field,round=true))
 }
 

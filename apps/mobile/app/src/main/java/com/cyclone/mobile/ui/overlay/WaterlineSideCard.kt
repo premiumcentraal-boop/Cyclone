@@ -80,11 +80,6 @@ private val low=Color(0xffacb9cc)
 @Composable internal fun SideCard(t:WorkspaceTaskUi,r:SideRoute,folded:Boolean,onFold:()->Unit,
                                   diversion:PlanDiversion?,overlay:Boolean=false,current:()->Boolean={true},
                                   send:(TaskCommand,Boolean)->Boolean){
-    val snapshot=remember(t){TaskPresentationProjector.project(t)}
-    val steps=OverlayGlassCopy.steps(snapshot.milestones)
-    val rawNow=steps.lastOrNull{it.state==SemanticStepState.ACTIVE}?.label?:snapshot.currentMilestone?:t.message
-    val active=OverlayGlassCopy.label(rawNow)
-    val done=steps.filter{it.state==SemanticStepState.DONE}.takeLast(2)
     val cy by CyLook.enabled.collectAsState()
     val quiet=rememberReducedMotion()||OverlayLite.active
     // Over other apps the overlay window never takes focus (the app below keeps it); its own boundary checks stand in.
@@ -124,21 +119,31 @@ private val low=Color(0xffacb9cc)
     val decor=if(route==WaterRoute.OWNED)supplied else null
     val cut=LocalWaterCut.current
     if (folded && premium) {
+        val still = quiet || access.noMotion || route == WaterRoute.OPAQUE || !enabled
+        val cue = rememberDockHoldCue(id, !still && cut.liquid)
         Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
-            GlassTaskMini(decor,route,cut,cy,r.paused,quiet,enabled,{if(allowed())onFold()}) { inlay ->
+            GlassTaskMini(decor,route,cut,cy,r.paused,still,enabled,{if(allowed())onFold()}) { inlay ->
                 CommandPause(r,id,enabled,held,{held=it},inlay,
-                    {if(allowed())send(r.tap,false)else false},{if(allowed())send(TaskCommand.Stop,true)else false})
+                    {if(allowed())send(r.tap,false)else false},{if(allowed())send(TaskCommand.Stop,true)else false},
+                    still = still || r.paused, cue = cue)
             }
         }
         return
     }
     if(premium){
-        val book=remember(t,r.paused){LedgerProgress.read(t,r.paused)}
-        DockWorkingPanel(book,r,id,enabled,allowed,cy,quiet,cut,route,decor,held,{held=it},
+        val vocabulary = remember(t.app) { LedgerVocabulary(t.app) }
+        val book = remember(t, r.paused, vocabulary) { LedgerProgress.read(t, r.paused, vocabulary) }
+        DockWorkingPanel(book,r,id,enabled,allowed,cy,quiet||access.noMotion,cut,route,decor,held,{held=it},
             {if(allowed())send(r.tap,false)else false},{if(allowed())send(TaskCommand.Stop,true)else false},
-            {if(allowed()){held=false;onFold()}})
+            {if(allowed()){held=false;onFold()}}, capture.epoch)
         return
     }
+    // The Glass path has its own projection. Never pay to format the Classic copy there.
+    val snapshot=remember(t){TaskPresentationProjector.project(t)}
+    val steps=OverlayGlassCopy.steps(snapshot.milestones)
+    val rawNow=steps.lastOrNull{it.state==SemanticStepState.ACTIVE}?.label?:snapshot.currentMilestone?:t.message
+    val active=OverlayGlassCopy.label(rawNow)
+    val done=steps.filter{it.state==SemanticStepState.DONE}.takeLast(2)
     val lightSurface=false
     val bright=GlassPalette.ASK_COBALT.rim
     // The overlay's secondary ink: it stays readable where the blue glass is most see-through (over a white app).
@@ -288,18 +293,22 @@ internal fun studioLines(projected:String,rawStep:String,paused:Boolean,reason:S
 
 /** One command, on release only. A pointer crossing slop, cancellation, route replacement or second contact wins over intent. */
 @Composable internal fun intentTarget(identity:Any?,enabled:Boolean,label:String,desc:String,setHeld:(Boolean)->Unit,
-                                      tap:()->Boolean,stop:()->Boolean):Modifier {
+                                      tap:()->Boolean,stop:()->Boolean,feedback: DockHoldCue? = null):Modifier {
+    val currentFeedback by rememberUpdatedState(feedback)
     val doTap by rememberUpdatedState(tap);val doStop by rememberUpdatedState(stop);val setHint by rememberUpdatedState(setHeld)
     return Modifier.pointerInput(identity,enabled){
         if(!enabled)return@pointerInput
         try{awaitEachGesture{
             val down=awaitFirstDown(requireUnconsumed=true);val origin=down.position;val id=down.id;val stamp=down.uptimeMillis
             val press=SidePress(stamp);down.consume();var armed=false;var finished=false
+            // A one-way visual observer. It receives a timestamp, never a pointer, command or callback.
+            val visual = currentFeedback
             try{
+                visual?.begin(stamp)
                 while(!finished){
                     val wait= (SidePress.HOLD_MS-(SystemClock.uptimeMillis()-stamp)).coerceAtLeast(1L)
                     val event=if(armed)awaitPointerEvent() else withTimeoutOrNull(wait){awaitPointerEvent()}
-                    if(event==null){armed=true;setHint(true);continue}
+                    if(event==null){armed=true;visual?.clear();setHint(true);continue}
                     val change=event.changes.singleOrNull()
                     if(change==null||!press.track(change.position.x>=0&&change.position.y>=0&&change.position.x<size.width&&change.position.y<size.height,
                          (change.position-origin).getDistance()<=viewConfiguration.touchSlop,change.id==id,change.isConsumed)){
@@ -310,7 +319,7 @@ internal fun studioLines(projected:String,rawStep:String,paused:Boolean,reason:S
                         when(press.release(change.uptimeMillis)){SideRelease.TAP->doTap();SideRelease.STOP->doStop();else->Unit}
                     }
                 }
-            }finally{press.cancel();setHint(false)}
+            }finally{press.cancel();visual?.clear();setHint(false)}
         }}finally{setHint(false)}
     }.onKeyEvent{ev-> if(enabled&&ev.type==KeyEventType.KeyUp&&ev.key in listOf(Key.Enter,Key.NumPadEnter,Key.DirectionCenter,Key.Spacebar))doTap() else false}
         .focusable(enabled=enabled).semantics{

@@ -177,16 +177,22 @@ internal val Paper=Color(0xff101b31);internal val MutedPaper=Color(0xff263a52)
 internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
 
 @Composable internal fun waterShell(modifier:Modifier,decor:WaterDecor?,cut:WaterCut,night:Boolean=false,compact:Boolean=false,
-    opaque:Boolean=false,lift:()->Float={0f},readEnd:Float=217f,paused:Boolean=false,dockPop:Boolean=false,meter:DockInkMeter?=null):Modifier{
+    opaque:Boolean=false,lift:()->Float={0f},readEnd:Float=217f,paused:Boolean=false,dockPop:Boolean=false,meter:DockInkMeter?=null,
+    working:Boolean=false,still:Boolean=true,wave:(()->Float)?=null):Modifier{
     val rad=if(compact)34.dp else cut.trim.dp
     val shape=remember(rad,compact,cut.power,cut.liquid,dockPop){if(compact)RoundedCornerShape(percent=50)else if(dockPop)waterOutline(cut,rad)else ShoreShape(rad,cut.power)}
     val hw=LocalView.current.isHardwareAccelerated;val preview=LocalInspectionMode.current
-    val shader=remember(decor!=null,cut.program,compact,hw,preview){if(decor==null||compact||(!hw&&!preview))null else runCatching{RuntimeShader(cut.program)}.getOrNull()}
-    var failed by remember(shader){mutableStateOf(false)}
     if(opaque)return modifier.clip(shape).background(Color(0xff171c24),shape).border(.9.dp,Color(0xff8193a6),shape)
-    // Ask, the working capsule and the dock: Apple-style Liquid Glass over the picture behind (LiquidGlass.kt).
+    if (working && cut.liquid && dockPop && !compact) {
+        if (decor == null) return modifier.workingSmoke(shape, lift)
+        if (hw || preview) return modifier.workingGlass(decor.backdrop, shape, rad, still, wave)
+    }
+    // Ask and independent material previews retain their own Liquid Glass recipe.
     if(decor!=null&&dockPop&&!compact&&cut.liquid&&(hw||preview))
         return modifier.liquidGlass(decor.backdrop,rad,liquidLook(decor,cut.liquidAdapt)).clip(shape)
+    // Only the legacy material reaches this point. Do not compile its fragment program for Liquid or Lite.
+    val shader=remember(decor!=null,cut.program,compact,hw,preview){if(decor==null||compact||(!hw&&!preview))null else runCatching{RuntimeShader(cut.program)}.getOrNull()}
+    var failed by remember(shader){mutableStateOf(false)}
     if(shader==null||decor==null||failed||compact){
         // No texture or simulated cross-window refraction. Explicit graphite/luminous fallback controls have single filled ink.
         // Over other apps there is no owned source: the glass is Android's own cross-window blur behind the panel

@@ -167,6 +167,15 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
                             Text(pc.pcLabel.ifBlank { "PC" }, color = Color.White)
                             Text(if (active) "Session active" else linkedPcLastUsed(pc), style = MaterialTheme.typography.bodySmall)
                         }
+                        val reviewSync = remember(tick, pc.trustId) { TelepathicUsbBind.canReview(activity, pc.trustId) }
+                        if (reviewSync) TextButton(onClick = { TelepathicUsbBind.review(activity, pc.trustId); refresh() }) {
+                            Text("Review summary sync")
+                        }
+                        val prepared = remember(tick,pc.trustId) { TelepathicWan.keyPrepared(activity,pc.trustId,pc.generation) }
+                        if(prepared) {
+                            TextButton(onClick={ TelepathicWan.configure(activity,pc.trustId,pc.generation) }) { Text("Summary relay") }
+                            TextButton(onClick={ TelepathicWan.disable(activity,pc.trustId,pc.generation) }) { Text("Disable summaries") }
+                        }
                         TextButton(onClick = { revoke = pc.trustId to pc.pcLabel }) { Text("Remove") }
                     }
                 }

@@ -23,6 +23,7 @@ class GatewayInitProvider : ContentProvider() {
             runCatching { com.cyclone.mobile.runtime.safe.SafeRuntime(app).needsStartupCheck() }.getOrDefault(true))
         com.cyclone.mobile.runtime.safe.SafeStartupGate.whenReady {
         runCatching { com.cyclone.mobile.runtime.safe.SafeSchedule.install(app) }
+        runCatching { TelepathicWan.resume(app) }
         // First, so a freeze during startup is caught too.
         runCatching { com.cyclone.mobile.runtime.health.MainThreadWatchdog.start(app) }
         runCatching { com.cyclone.mobile.ai.OpenRouterCatalogStore.initialize(app) }

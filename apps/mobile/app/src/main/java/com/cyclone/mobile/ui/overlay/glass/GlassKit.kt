@@ -128,7 +128,10 @@ fun Modifier.glassCapsule(
  * A thin rim whose brightest point faces the light (and a weaker one opposite), for round controls; with
  * [cornerRadius] it follows a capsule instead of a circle.
  */
-fun Modifier.litRim(width: Dp = 1.1.dp, cornerRadius: Dp? = null): Modifier = drawWithCache {
+fun Modifier.litRim(width: Dp = 1.1.dp, cornerRadius: Dp? = null): Modifier =
+    directionalRim(width, cornerRadius, still = false)
+
+private fun Modifier.directionalRim(width: Dp, cornerRadius: Dp?, still: Boolean): Modifier = drawWithCache {
     val stroke = Stroke(width.toPx())
     val inset = width.toPx() / 2f
     val radius = size.minDimension / 2f - inset
@@ -138,7 +141,9 @@ fun Modifier.litRim(width: Dp = 1.1.dp, cornerRadius: Dp? = null): Modifier = dr
     )
     onDrawWithContent {
         drawContent()
-        val degrees = GlassOptics.rimRotationDegrees(GlassLight.x, GlassLight.y)
+        // Idle, Lite and reduced-motion surfaces must not subscribe to tilt from another visible lens.
+        val degrees = if (still) GlassOptics.rimRotationDegrees(GlassOptics.REST_X, GlassOptics.REST_Y)
+            else GlassOptics.rimRotationDegrees(GlassLight.x, GlassLight.y)
         if (cornerRadius == null) {
             rotate(degrees) { drawCircle(circleBrush, radius = radius, style = stroke) }
         } else {
@@ -196,12 +201,12 @@ fun Modifier.pressGlow(interaction: MutableInteractionSource, cornerRadius: Dp? 
 // The reference is the existing external Send face. Reuse its actual two light arcs and radial
 // transmission, not a second border, icon scale or hit region. It sits above the unchanged B2 sheet.
 internal val AskSendDiameter=46.dp
-internal fun Modifier.askSendFace():Modifier=clip(CircleShape)
+internal fun Modifier.askSendFace(still: Boolean = false):Modifier=clip(CircleShape)
     .background(Brush.radialGradient(listOf(Color.White.copy(alpha=.07f),Color.White.copy(alpha=.02f))))
-    .litRim()
+    .directionalRim(1.1.dp, null, still)
 
-@Composable internal fun AskSendFace(modifier:Modifier=Modifier){
-    Box(Modifier.size(AskSendDiameter).then(modifier).askSendFace())
+@Composable internal fun AskSendFace(modifier:Modifier=Modifier, still: Boolean = false){
+    Box(Modifier.size(AskSendDiameter).then(modifier).askSendFace(still))
 }
 
 /** A soft round control: dim glass, a lit rim and the press glow. */

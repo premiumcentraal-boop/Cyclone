@@ -15,6 +15,8 @@ interface Crew {
     fun look(image: Boolean): StepScreen?
     /** The answer the owner was given when the mission finished, or null. A run that ends with its plan reports it. */
     fun finalAnswer(): String? = null
+    /** No new action, automatic recovery or completion after a reveal until its read-only alternate settles. */
+    fun revealUnresolved(): Boolean = false
     /** Code's check of a done predicate on the screen now. */
     fun check(expect: Expect, score: Score): Verdict
     /** The DONE question: the careful yes across providers, or null when nobody answered. */
@@ -41,16 +43,20 @@ class EngineCrew(
     breaker: Breaker,
     private val settings: SettingReader? = null,
     memory: MoveMemory? = null,
+    now: () -> Long = { System.nanoTime() / 1_000_000 },
+    driverActive: () -> Boolean = { !Thread.currentThread().isInterrupted },
+    settlePause: () -> Unit = { Thread.sleep(65) },
 ) : Crew {
     private val recorded = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
     private val engine = StepEngine(eyes, board, hands, breaker, settings, record = { kind, line -> recorded += kind to line },
-        memory = memory)
+        memory = memory, now = now, driverActive = driverActive, settlePause = settlePause)
     private var undoCalls = 0
 
     override fun run(step: Step, score: Score): StepOutcome = engine.run(step, score)
     override fun actAt(barrier: StepOutcome.AtBarrier, score: Score): StepOutcome = engine.actAt(barrier, score)
     override fun look(image: Boolean): StepScreen? = runCatching { eyes.look(image) }.getOrNull()
     override fun finalAnswer(): String? = hands.finalAnswer()
+    override fun revealUnresolved(): Boolean = engine.revealUnresolved()
 
     override fun check(expect: Expect, score: Score): Verdict =
         look(false)?.let { ExpectCheck.check(expect, it, null, score.facts, settings) } ?: Verdict.UNKNOWN
@@ -63,7 +69,7 @@ class EngineCrew(
         return FusedBoard.doneRead(runCatching { doneBoard.ask(request) }.getOrDefault(emptyList()))
     }
 
-    override fun undo(moves: Int) = repeat(moves.coerceIn(0, MAX_UNDO)) {
+    override fun undo(moves: Int) = repeat(if (revealUnresolved()) 0 else moves.coerceIn(0, MAX_UNDO)) {
         runCatching { hands.execute(MindToolCall("undo-${++undoCalls}", "back", "{}"), JSONObject()) }
         recorded += "undo" to "Pressed Back to take back a move"
     }
@@ -71,6 +77,7 @@ class EngineCrew(
     override fun drain(): List<Pair<String, String>> = buildList { while (true) add(recorded.poll() ?: break) }
 
     override fun recover(): String? {
+        if (revealUnresolved()) return null
         val done = Recovery({ look(false) }, { name, args -> hands.execute(MindToolCall("recover-${++undoCalls}", name, args.toString()), args) }).attempt()
         recorded += "recover" to (done?.let { "Got unstuck: $it" } ?: "Tried to get unstuck (close, Back, reopen): nothing changed")
         return done
