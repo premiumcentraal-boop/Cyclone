@@ -3,6 +3,7 @@ package com.cyclone.mobile.secrets
 import com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,6 +69,26 @@ class SecretsCardControllerTest {
         assertTrue(input.all { it == '\u0000' })
         val rendered = SecretsCardCopy.allRenderedStrings(controller.state.value!!).joinToString("|")
         assertFalse(rendered.contains(probe))
+    }
+
+    @Test
+    fun oldRunCardCannotUseASecretAfterItsAdmissionIsRetired() {
+        var fills = 0
+        val storage = MemoryStore()
+        val v = vault(storage, SecretFillExecutor { _, _ -> fills++; SecretFillExecution(performed = true, verified = true) })
+        val request = request()
+        v.replace(request.key(), generatedSecret())
+        val controller = SecretsCardController(v)
+        var resolved: SecretUseResult? = null
+        controller.request(request, SecretFillTarget("semantic:obs:password", "obs"), acquireForRun = { null }) { resolved = it }
+        controller.useStored()
+        assertEquals(0, fills)
+        assertEquals(SecretUseStatus.CANCELLED, resolved?.status)
+        assertNull(controller.state.value)
+        // A later request with the same metadata values is a different card, never removed by the old run.
+        controller.request(request.copy(), null) { }
+        controller.retire(request)
+        assertTrue(controller.state.value?.visible == true)
     }
 
     @Test

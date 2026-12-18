@@ -106,6 +106,8 @@ internal class AndroidMindOwner(
     private val inbox: OwnerInbox,
     private val missionId: String,
     private val cancelled: () -> Boolean,
+    private val fence: RunWorkFence? = null,
+    private val beforeEffect: () -> Boolean = { true },
     private val onWaiting: (String?) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onPlan: (List<MindPlanStep>) -> Unit,
@@ -118,6 +120,14 @@ internal class AndroidMindOwner(
 ) : MindOwnerPort {
     /** The overlay and task-card session of this mission; GATE grants are bound to it. */
     private val overlaySession = "mission-$missionId"
+
+    private fun acquire(generation: Long): AutoCloseable? {
+        if (cancelled()) return null
+        val control = fence ?: return AutoCloseable { }
+        val ticket = control.begin(generation) ?: return null
+        if (!beforeEffect() || !control.permits(generation)) { ticket.close(); return null }
+        return ticket
+    }
 
     override fun ask(question: String, choices: List<String>, timeoutMs: Long): MindOwnerReply {
         val request = inbox.post(missionId, OwnerRequestKind.QUESTION, question, choices)
@@ -223,6 +233,7 @@ internal class AndroidMindOwner(
 
     private fun gated(action: String, timeoutMs: Long, send: com.cyclone.mobile.mind.MindSend?): MindApprovalReply {
         if (OverlayChromeRuntime.gateWait() != OverlayChromeRuntime.GateWait.PENDING) return MindApprovalReply(MindApproval.NOT_PENDING)
+        val g = fence?.generation() ?: 0L
         val gate = OverlayChromeRuntime.pendingGateClass()
         val request = inbox.post(missionId, OwnerRequestKind.APPROVAL, "Cyclone wants to: $action", gate = gate?.wire,
             send = send?.takeIf { gate == com.cyclone.mobile.ui.overlay.OverlayGateClass.SEND }?.let { OwnerSend(it.text, it.recipient, it.app) })
@@ -231,7 +242,10 @@ internal class AndroidMindOwner(
         try {
             while (true) {
                 val waited = System.currentTimeMillis() - started
-                if (cancelled()) return MindApprovalReply(MindApproval.CANCELLED, waited)
+                if (cancelled() || fence?.permits(g) == false) {
+                    OverlayChromeRuntime.retireGateForMission(overlaySession)
+                    return MindApprovalReply(MindApproval.CANCELLED, waited)
+                }
                 when (OverlayChromeRuntime.gateWait()) {
                     OverlayChromeRuntime.GateWait.APPROVED -> return approved(waited)
                     OverlayChromeRuntime.GateWait.NONE -> return MindApprovalReply(if (cancelled()) MindApproval.CANCELLED else MindApproval.DECLINED, waited)
@@ -275,6 +289,8 @@ internal class AndroidMindOwner(
         fillSecret(page, target, slot, reason, timeoutMs, null)
 
     override fun fillSecret(page: AgentPageCard, target: MindRef, slot: String, reason: String, timeoutMs: Long, account: String?): MindSecretReply {
+        val generation = fence?.generation() ?: 0L
+        if (cancelled() || fence?.permits(generation) == false) return MindSecretReply(MindSecretOutcome.DECLINED)
         val place = PlaceResolver.resolveCurrent(page) ?: return MindSecretReply(MindSecretOutcome.UNAVAILABLE,
             detail = "Cyclone cannot identify this app or website yet (for a website, the address bar must be visible)")
         val metadata = runCatching { SecretRequestMetadata(place.id, SecretPersona.LIVE, slot, reason) }.getOrElse {
@@ -287,38 +303,42 @@ internal class AndroidMindOwner(
         // Plan 33 C2: a secret the owner sealed to this phone for this task and this app or site fills once, without
         // the Secrets Card. The value goes straight from the one-shot lease to the field; the Mind never sees it.
         // Plan 48 run 4: a code a Cyclone Ports plugin delivered for this run fills a one-time code field first.
-        val delivered = (if (slot == "otp") com.cyclone.mobile.secrets.SealedDelivery.take(missionId, com.cyclone.mobile.secrets.SealedDelivery.CODE_SLOT, place.id) else null)
-            ?: com.cyclone.mobile.secrets.SealedDelivery.take(missionId, slot, place.id)
-        delivered?.let { taken ->
-            val execution = try {
-                taken.lease.consume { com.cyclone.mobile.secrets.PhoneToolSecretFillExecutor(context).fill(fillTarget, it) }
-            } catch (_: Exception) {
-                null
-            } finally {
-                taken.lease.revoke()
+        val sealedTicket = acquire(generation) ?: return MindSecretReply(MindSecretOutcome.DECLINED)
+        sealedTicket.use {
+            val delivered = (if (slot == "otp") com.cyclone.mobile.secrets.SealedDelivery.take(missionId, com.cyclone.mobile.secrets.SealedDelivery.CODE_SLOT, place.id) else null)
+                ?: com.cyclone.mobile.secrets.SealedDelivery.take(missionId, slot, place.id)
+            delivered?.let { taken ->
+                val execution = try {
+                    taken.lease.consume { com.cyclone.mobile.secrets.PhoneToolSecretFillExecutor(context).fill(fillTarget, it) }
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    taken.lease.revoke()
+                }
+                val ok = execution?.performed == true && execution.verified
+                com.cyclone.mobile.secrets.SealedDelivery.report(taken.leaseId, if (ok) "used" else "failed")
+                DeviceState.setController(DeviceState.Controller.AGENT)
+                return if (ok) MindSecretReply(MindSecretOutcome.FILLED, 0)
+                else MindSecretReply(MindSecretOutcome.FAILED, 0, "the field did not accept the delivered value; it was used up")
             }
-            val ok = execution?.performed == true && execution.verified
-            com.cyclone.mobile.secrets.SealedDelivery.report(taken.leaseId, if (ok) "used" else "failed")
-            DeviceState.setController(DeviceState.Controller.AGENT)
-            return if (ok) MindSecretReply(MindSecretOutcome.FILLED, 0)
-            else MindSecretReply(MindSecretOutcome.FAILED, 0, "the field did not accept the delivered value; it was used up")
         }
         // Plan 59 run 2c: an account this phone keeps for this app.
         if (slot in com.cyclone.mobile.identity.AccountUse.SLOTS) {
-            accountFill(place.id, fillTarget, slot, reason, account, timeoutMs)?.let { return it }
+            accountFill(place.id, fillTarget, slot, reason, account, timeoutMs, generation)?.let { return it }
         }
         val result = AtomicReference<SecretUseResult?>(null)
         val request = inbox.post(missionId, OwnerRequestKind.SECRET, "Fill ${target.label} for ${place.origin ?: place.id.substringAfter(':')}")
         onWaiting("Secure input: ${target.label}")
         val started = System.currentTimeMillis()
         try {
-            SecretsPhoneFacade.requestForRun(context, metadata, fillTarget) { result.set(it) }
+            SecretsPhoneFacade.requestForRun(context, metadata, fillTarget, acquireForRun = { acquire(generation) }) { result.set(it) }
             while (result.get() == null) {
-                if (cancelled()) return MindSecretReply(MindSecretOutcome.DECLINED, System.currentTimeMillis() - started)
+                if (cancelled() || fence?.permits(generation) == false) return MindSecretReply(MindSecretOutcome.DECLINED, System.currentTimeMillis() - started)
                 if (System.currentTimeMillis() - started > timeoutMs) return MindSecretReply(MindSecretOutcome.TIMED_OUT, timeoutMs)
                 Thread.sleep(POLL_MS)
             }
         } finally {
+            SecretsPhoneFacade.retireForRun(metadata)
             inbox.withdraw(request.id)
             onWaiting(null)
         }
@@ -344,7 +364,7 @@ internal class AndroidMindOwner(
      * the owner's yes on a confirmation card first; no answer is never a yes.
      */
     private fun accountFill(placeId: String, fillTarget: SecretFillTarget, slot: String, reason: String, account: String?,
-                            timeoutMs: Long): MindSecretReply? {
+                            timeoutMs: Long, generation: Long): MindSecretReply? {
         val app = placeId.substringAfter(':')
         if (!com.cyclone.mobile.identity.SavedIdentity.validApp(app)) return null
         val pick = com.cyclone.mobile.identity.AccountUse.pick(com.cyclone.mobile.identity.AccountUse.candidates(context, app), account)
@@ -373,18 +393,21 @@ internal class AndroidMindOwner(
                 onWaiting(null)
             }
         }
-        val value = com.cyclone.mobile.identity.AccountUse.take(context, chosen.id, slot, confirmed = chosen.id in confirmedAccounts) ?: return null
-        val lease = com.cyclone.mobile.secrets.OneShotSecretLease(value)
-        val execution = try {
-            lease.consume { com.cyclone.mobile.secrets.PhoneToolSecretFillExecutor(context).fill(fillTarget, it) }
-        } catch (_: Exception) {
-            null
-        } finally {
-            lease.revoke()
+        val permit = acquire(generation) ?: return MindSecretReply(MindSecretOutcome.DECLINED, waited)
+        return permit.use {
+            val value = com.cyclone.mobile.identity.AccountUse.take(context, chosen.id, slot, confirmed = chosen.id in confirmedAccounts) ?: return null
+            val lease = com.cyclone.mobile.secrets.OneShotSecretLease(value)
+            val execution = try {
+                lease.consume { com.cyclone.mobile.secrets.PhoneToolSecretFillExecutor(context).fill(fillTarget, it) }
+            } catch (_: Exception) {
+                null
+            } finally {
+                lease.revoke()
+            }
+            DeviceState.setController(DeviceState.Controller.AGENT)
+            if (execution?.performed == true && execution.verified) MindSecretReply(MindSecretOutcome.FILLED, waited, fromAccount = chosen.handle)
+            else MindSecretReply(MindSecretOutcome.FAILED, waited, "the field did not accept the saved value")
         }
-        DeviceState.setController(DeviceState.Controller.AGENT)
-        return if (execution?.performed == true && execution.verified) MindSecretReply(MindSecretOutcome.FILLED, waited, fromAccount = chosen.handle)
-        else MindSecretReply(MindSecretOutcome.FAILED, waited, "the field did not accept the saved value")
     }
 
     private fun appLabel(app: String): String = runCatching {

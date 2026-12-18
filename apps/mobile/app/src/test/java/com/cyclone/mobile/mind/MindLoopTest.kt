@@ -1,5 +1,7 @@
 package com.cyclone.mobile.mind
 
+import com.cyclone.mobile.mind.mission.RunWorkFence
+import com.cyclone.mobile.mind.mission.MissionStore
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -61,6 +63,55 @@ class MindLoopTest {
         val wire = model.requests[1].messages
         assertEquals("tool", wire.getJSONObject(3).getString("role"))
         assertEquals("c0_tap", wire.getJSONObject(3).getString("tool_call_id"))
+    }
+
+    @Test fun lateModelReplyAndItsScreenCannotActAfterPauseResume() {
+        val fence = RunWorkFence()
+        val original = fresh().apply {
+            add(MindMessage.User("obsolete frame", "data:image/png;base64,OLD", MindMessage.User.Origin.SCREEN))
+        }
+        val model = ScriptedModel("a", script = mutableListOf(
+            { request ->
+                assertTrue(request.messages.toString().contains("base64,OLD"))
+                val admitted = checkNotNull(fence.begin())
+                assertTrue(fence.pause())
+                assertEquals(RunWorkFence.Phase.PAUSING, fence.snapshot().phase)
+                admitted.close()
+                assertTrue(fence.resume())
+                reply("tap" to "{}", text = "obsolete decision")(request)
+            },
+            { request ->
+                assertFalse(request.messages.toString().contains("base64,OLD"))
+                assertFalse(request.messages.toString().contains("obsolete decision"))
+                assertTrue(request.messages.toString().contains("Fresh observation: current screen"))
+                reply("task_finish" to "{}")(request)
+            },
+        ))
+        val outcome = MindLoop(model, null, standardTools, runFence = fence,
+            paused = { fence.snapshot().holding }, freshAfterResume = { "current screen" }).run(original)
+        assertEquals(MindStatus.COMPLETED, outcome.status)
+        assertEquals(listOf("task_finish"), standardTools.calls)
+    }
+
+    @Test fun savedBudgetCheckpointGetsANewSliceWithoutReplayingTheFirstAction() {
+        val directory = java.nio.file.Files.createTempDirectory("budget-resume").toFile()
+        val firstStore = MissionStore(directory)
+        val id = "mission-budget"
+        var now = 100L
+        val listener = object : MindListener {
+            override fun checkpoint(checkpoint: MindCheckpoint) { firstStore.saveJournal(id, checkpoint) }
+        }
+        val firstTools = FakeToolbox { _, _ -> now += 60_001L; MindToolResult("Already applied", changedScreen = true) }
+        val first = MindLoop(ScriptedModel("a", script = mutableListOf(reply("tap" to "{}"))), null, firstTools,
+            budget = MindBudget(workingMs = 60_000L, maxTurns = 1), listener = listener, clock = { now }).run(fresh())
+        assertEquals(MindStatus.OUT_OF_BUDGET, first.status)
+        val saved = checkNotNull(MissionStore(directory).loadJournal(id))
+        val second = MindLoop(ScriptedModel("a", script = mutableListOf(reply("task_finish" to "{}"))), null, standardTools,
+            budget = MindBudget(workingMs = 60_000L, maxTurns = 1), clock = { now }).run(saved.conversation, saved.checkpoint())
+        assertEquals(MindStatus.COMPLETED, second.status)
+        assertEquals(2, second.turns)
+        assertEquals(listOf("tap"), firstTools.calls)
+        assertEquals(listOf("task_finish"), standardTools.calls)
     }
 
     @Test fun adaptiveUsesSameModelRecoveryThenReturnsToNormalActing() {

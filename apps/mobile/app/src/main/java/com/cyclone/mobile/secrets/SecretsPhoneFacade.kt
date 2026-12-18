@@ -39,13 +39,17 @@ object SecretsPhoneFacade {
         context: Context,
         request: SecretRequestMetadata,
         target: SecretFillTarget,
+        acquireForRun: (() -> AutoCloseable?)? = null,
         onResolution: (SecretUseResult) -> Unit,
     ) {
         SecretsCardRuntime.request(
             context = context,
             request = request,
             target = target,
+            acquireForRun = acquireForRun,
             onResolution = onResolution,
         )
     }
+
+    internal fun retireForRun(request: SecretRequestMetadata) = SecretsCardRuntime.retire(request)
 }

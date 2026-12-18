@@ -81,6 +81,7 @@ class PhoneMindToolbox(
     private val nativeSkills: Boolean = true,
     private val fixtureOnly: Boolean = false,
     private val runFence: com.cyclone.mobile.mind.mission.RunWorkFence? = null,
+    private val beforeEffect: () -> Boolean = { true },
 ) : MindToolbox {
     /** The phone the Mind acts on; swapped by [rebind] when the mission changes plane. */
     @Volatile private var env: CycloneAgentEnvironmentApi = env
@@ -196,7 +197,11 @@ class PhoneMindToolbox(
     private fun <T> admitted(denied: () -> T, block: () -> T): T {
         if (!allowed()) return denied()
         val control = runFence ?: return block()
-        return (control.begin() ?: return denied()).use { block() }
+        val g = control.generation()
+        return (control.begin(g) ?: return denied()).use {
+            check(beforeEffect()) { "Could not save an action checkpoint; no action was dispatched." }
+            if (!control.permits(g)) denied() else control.withGeneration(g, block)
+        }
     }
 
     override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult {
@@ -205,14 +210,14 @@ class PhoneMindToolbox(
         if (call.name !in PHONE_TOOLS) {
             // Handing the phone to the owner needs the main screen first.
             if (call.name == "owner_takeover" && planes != null) {
-                val refusal = admitted({ notAdmitted().text }) { runCatching { planes.before(call.name, arguments) }.getOrNull() }
+                val refusal = admitted({ notAdmitted().text }) { runCatching { planes?.before(call.name, arguments) }.getOrNull() }
                 if (refusal != null) return notAdmitted().takeIf { !allowed() } ?: MindToolResult.error(refusal)
             }
             if (!allowed()) return notAdmitted()
             return noted(dispatch(call, arguments))
         }
         (if (planes == null) null else admitted({ notAdmitted().text }) {
-            runCatching { planes.before(call.name, arguments) }.getOrNull()
+            runCatching { planes?.before(call.name, arguments) }.getOrNull()
         })?.let { refusal ->
             return noted(MindToolResult(refusal, "${call.name}: not run here", ok = false))
         }
@@ -227,7 +232,7 @@ class PhoneMindToolbox(
             }
         }
         val result = phoneStep(call, arguments)
-        if (planes != null && !result.text.startsWith("NOT RUN:")) admitted({ Unit }) { runCatching { planes.after(call.name, result) }; Unit }
+        if (planes != null && !result.text.startsWith("NOT RUN:")) admitted({ Unit }) { runCatching { planes?.after(call.name, result) }; Unit }
         workspace?.let { ws -> runCatching { if (result.changedScreen || !result.ok) ws.acted(call.name, target, result.ok) } }
         return noted(result)
     }

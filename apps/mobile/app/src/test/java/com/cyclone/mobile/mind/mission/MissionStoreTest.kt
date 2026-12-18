@@ -67,6 +67,22 @@ class MissionStoreTest {
         assertTrue(MissionStatus.INTERRUPTED.resumable)
     }
 
+    @Test fun stopAndUncheckpointedEffectSurviveRelaunchWithoutAutoReplay() {
+        val directory = Files.createTempDirectory("mission-restart").toFile()
+        val writing = MissionStore(directory)
+        writing.save(mission("mission-live"))
+        assertTrue(writing.beforeEffect("mission-live"))
+        writing.save(mission("mission-stop", MissionStatus.WAITING).copy(stopPending = true))
+        val afterRestart = MissionStore(directory)
+        afterRestart.recover(now = 100)
+        assertTrue(afterRestart.effectPending("mission-live"))
+        assertEquals(MissionStatus.INTERRUPTED, afterRestart.load("mission-live")!!.status)
+        assertEquals(MissionStatus.CANCELLED, afterRestart.load("mission-stop")!!.status)
+        assertFalse(afterRestart.load("mission-stop")!!.status.resumable)
+        afterRestart.effectCheckpointed("mission-live")
+        assertFalse(MissionStore(directory).effectPending("mission-live"))
+    }
+
     @Test fun idsAreValidated() {
         val store = store()
         assertTrue(runCatching { store.load("../../etc/passwd") }.isFailure)

@@ -22,21 +22,26 @@ internal class SecretsCardController(
     private data class Session(
         val request: SecretRequestMetadata,
         val target: SecretFillTarget?,
+        val acquireForRun: (() -> AutoCloseable?)?,
         val onResolution: (SecretUseResult) -> Unit,
     )
 
     private var session: Session? = null
     val state: StateFlow<SecretsCardUiState?> = stateBacking.asStateFlow()
 
+    fun request(request: SecretRequestMetadata, target: SecretFillTarget?, onResolution: (SecretUseResult) -> Unit) =
+        request(request, target, null, onResolution)
+
     @Synchronized
     fun request(
         request: SecretRequestMetadata,
         target: SecretFillTarget?,
+        acquireForRun: (() -> AutoCloseable?)?,
         onResolution: (SecretUseResult) -> Unit,
     ) {
         val key = request.key()
         vault.declare(key)
-        session = Session(request, target, onResolution)
+        session = Session(request, target, acquireForRun, onResolution)
         stateBacking.value = SecretsCardUiState(
             request = request,
             hasStoredSlot = vault.hasSlot(key),
@@ -51,11 +56,19 @@ internal class SecretsCardController(
             secret.fill('\u0000')
             return
         }
+        val ticket = active.acquireForRun?.invoke()
+        if (active.acquireForRun != null && ticket == null) {
+            secret.fill('\u0000')
+            retire(active.request)
+            return
+        }
         stateBacking.value = stateBacking.value?.copy(busy = true, errorCode = null)
         val result = try {
-            vault.replace(active.request.key(), secret)
-            active.target?.let { vault.useOnce(active.request.key(), it) }
-                ?: SecretUseResult(SecretUseStatus.STORED, verified = true)
+            ticket.use {
+                vault.replace(active.request.key(), secret)
+                active.target?.let { vault.useOnce(active.request.key(), it) }
+                    ?: SecretUseResult(SecretUseStatus.STORED, verified = true)
+            }
         } catch (_: Exception) {
             secret.fill('\u0000')
             SecretUseResult(SecretUseStatus.FAILED, errorCode = "VAULT_WRITE_FAILED")
@@ -66,13 +79,17 @@ internal class SecretsCardController(
     @Synchronized
     fun useStored() {
         val active = session ?: return
+        val ticket = active.acquireForRun?.invoke()
+        if (active.acquireForRun != null && ticket == null) { retire(active.request); return }
         stateBacking.value = stateBacking.value?.copy(busy = true, errorCode = null)
-        val result = active.target?.let { vault.useOnce(active.request.key(), it) }
-            ?: if (vault.hasSlot(active.request.key())) {
-                SecretUseResult(SecretUseStatus.STORED, verified = true)
-            } else {
-                SecretUseResult(SecretUseStatus.MISSING, errorCode = "SLOT_MISSING")
-            }
+        val result = ticket.use {
+            active.target?.let { vault.useOnce(active.request.key(), it) }
+                ?: if (vault.hasSlot(active.request.key())) {
+                    SecretUseResult(SecretUseStatus.STORED, verified = true)
+                } else {
+                    SecretUseResult(SecretUseStatus.MISSING, errorCode = "SLOT_MISSING")
+                }
+        }
         applyResult(active, result)
     }
 
@@ -98,6 +115,15 @@ internal class SecretsCardController(
         // Keep only safe request/target metadata so a still-waiting task can reopen the card.
         // No plaintext value is retained here.
         active.onResolution(result)
+    }
+
+    /** Revoke only the run's own in-memory card, not a newer request for the same field or another run. */
+    @Synchronized
+    fun retire(request: SecretRequestMetadata) {
+        val active = session?.takeIf { it.request === request } ?: return
+        session = null
+        stateBacking.value = null
+        active.onResolution(SecretUseResult(SecretUseStatus.CANCELLED))
     }
 
     @Synchronized
@@ -147,11 +173,14 @@ object SecretsCardRuntime {
         context: Context,
         request: SecretRequestMetadata,
         target: SecretFillTarget? = null,
+        acquireForRun: (() -> AutoCloseable?)? = null,
         onResolution: (SecretUseResult) -> Unit = {},
     ) {
-        controller(context).request(request, target?.let(SecretTargetBinding::bind), onResolution)
+        controller(context).request(request, target?.let(SecretTargetBinding::bind), acquireForRun, onResolution)
         com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.refreshExternalSurface()
     }
+
+    internal fun retire(request: SecretRequestMetadata) { controller?.retire(request) }
 
     internal fun submit(secret: CharArray) {
         val current = controller

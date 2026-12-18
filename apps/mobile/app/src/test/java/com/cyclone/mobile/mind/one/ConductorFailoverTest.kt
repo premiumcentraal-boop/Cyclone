@@ -94,7 +94,7 @@ class ConductorFailoverTest {
         var now = 0L
         val slow = conductor(Model("Primary", plan + "\n" + """{"step":"tap","target":"Chats"}"""), null, clock = { now },
             crew = Crew1 { now += 70_000L }, workingMs = 60_000L).run()
-        assertEquals(RunEnd.GAVE_UP, slow.end)
+        assertEquals(RunEnd.PAUSED, slow.end)
         assertTrue(slow.summary.contains("working time"))
 
         now = 0L

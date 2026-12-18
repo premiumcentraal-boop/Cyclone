@@ -46,6 +46,17 @@ class MissionStore(private val root: File, private val keep: Int = 40) {
         write(journal(missionId), json.toString())
     }
 
+    /** Small marker only: no action arguments, text, secrets or screenshots. A killed process leaves it behind. */
+    @Synchronized fun beforeEffect(id: String): Boolean = runCatching {
+        val pending = effects(id)
+        pending.isFile || pending.createNewFile()
+    }.getOrDefault(false)
+
+    @Synchronized fun effectPending(id: String): Boolean = effects(id).isFile
+
+    /** Called only after saving the checkpoint that records the effect's result or refusal. */
+    @Synchronized fun effectCheckpointed(id: String) { effects(id).delete() }
+
     @Synchronized fun load(id: String): Mission? = read(meta(id))?.let { runCatching { Mission.fromJson(JSONObject(it)) }.getOrNull() }
 
     @Synchronized fun loadJournal(id: String): MissionJournal? {
@@ -89,6 +100,7 @@ class MissionStore(private val root: File, private val keep: Int = 40) {
         journal(id).delete()
         trail(id).delete()
         score(id).delete()
+        effects(id).delete()
     }
 
     /** What the mission saw and did, for Learn. Structure only (see MissionTrail). */
@@ -124,6 +136,7 @@ class MissionStore(private val root: File, private val keep: Int = 40) {
         }
     })
 
+    private fun effects(id: String) = File(root, safe(id) + ".effect-pending")
     private fun meta(id: String) = File(root, safe(id) + META_SUFFIX)
     private fun journal(id: String) = File(root, safe(id) + JOURNAL_SUFFIX)
     private fun trail(id: String) = File(root, safe(id) + ".trail.json")

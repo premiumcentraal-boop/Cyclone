@@ -92,6 +92,7 @@ class MindLoop(
     private val recoveryModel: MindModel? = null,
     private val runFence: RunWorkFence? = null,
     private val freshAfterResume: () -> String? = { null },
+    private val closeFenceOnFinish: Boolean = true,
 ) {
     private var goalNoted = false
     private var model: MindModel = primary
@@ -226,10 +227,15 @@ class MindLoop(
             if (ending == null && runCatching(handBack).getOrDefault(false)) {
                 return end(MindStatus.HANDED_BACK, "Handed back to the crew with a new plan.", null, conversation)
             }
-            if (ending != null) return end(
-                if (ending.ending == MindEnding.COMPLETED) MindStatus.COMPLETED else MindStatus.GAVE_UP,
-                ending.summary ?: ending.text, ending.evidence, conversation,
-            )
+            if (ending != null) {
+                if (paused() || runFence?.permits(generation) == false || closeFenceOnFinish && runFence?.confirm(generation) == false) {
+                    conversation.add(MindMessage.User("The finish was retired by Pause. Check the current evidence before finishing; do not repeat actions that already happened.",
+                        origin = MindMessage.User.Origin.HARNESS))
+                    continue
+                }
+                return end(if (ending.ending == MindEnding.COMPLETED) MindStatus.COMPLETED else MindStatus.GAVE_UP,
+                    ending.summary ?: ending.text, ending.evidence, conversation)
+            }
         }
     }
 
@@ -324,12 +330,14 @@ class MindLoop(
             } catch (error: MindModelError.Cancelled) {
                 return Attempt.Stop(MindStatus.CANCELLED, "Stopped by the owner.")
             } catch (error: MindModelError.ToolsUnsupported) {
+                if (paused() || runFence?.permits(generation) == false) return Attempt.Paused
                 if (toolsFallback || !native) return switchOrStop(conversation, error.message.orEmpty()) ?: continue
                 toolsFallback = true
                 native = false
                 replaceSystemPrompt(conversation)
                 listener.onNotice(turn, "${model.label} has no native tool calling on this route; continuing with text tool calls.")
             } catch (error: MindModelError.RateLimited) {
+                if (paused() || runFence?.permits(generation) == false) return Attempt.Paused
                 rateLimited++
                 if (!usingBackup && backup != null) { switchOrStop(conversation, "rate limited"); continue }
                 if (rateLimited > MAX_RATE_LIMIT_WAITS) return Attempt.Stop(MindStatus.FAILED, "${model.label} stayed rate-limited: ${error.message}")
@@ -337,10 +345,12 @@ class MindLoop(
                 listener.onNotice(turn, "${model.label} is rate-limited; waiting ${wait / 1000} s.")
                 pause(wait)
             } catch (error: MindModelError.Deadline) {
+                if (paused() || runFence?.permits(generation) == false) return Attempt.Paused
                 deadlines++
                 if (deadlines == 1) { listener.onNotice(turn, "${error.message} Asking again."); continue }
                 return switchOrStop(conversation, "too slow") ?: continue
             } catch (error: MindModelError.Transient) {
+                if (paused() || runFence?.permits(generation) == false) return Attempt.Paused
                 transient++
                 if (transient <= MAX_TRANSIENT_RETRIES) {
                     val wait = (1_000L shl transient).coerceAtMost(MAX_WAIT_MS)
@@ -350,6 +360,7 @@ class MindLoop(
                 }
                 return switchOrStop(conversation, error.message.orEmpty()) ?: continue
             } catch (error: MindModelError.Fatal) {
+                if (paused() || runFence?.permits(generation) == false) return Attempt.Paused
                 return switchOrStop(conversation, error.message.orEmpty()) ?: continue
             }
         }

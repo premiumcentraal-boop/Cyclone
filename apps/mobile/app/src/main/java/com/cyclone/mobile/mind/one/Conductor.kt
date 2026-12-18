@@ -614,6 +614,7 @@ class Conductor(
             } catch (error: MindModelError.Cancelled) {
                 end(RunEnd.CANCELLED, "Stopped by the owner.")
             } catch (error: Exception) {
+                if (!current(generation)) return null
                 lastError = error
                 failures++
                 record(kind, model, null, clock() - started, ok = false)
@@ -704,7 +705,7 @@ class Conductor(
                     else score = score.event("note", "The mind asked for a stronger mind; it is already OneMind", clock())
                 WakeReply.Kind.RECALL -> {
                     conversation.add(MindMessage.User(compactor.recall(reply.recall!!), origin = MindMessage.User.Origin.HARNESS))
-                    apply(answer(WakeKind.CONSULT, "recall", "recall", call(WakeKind.CONSULT)), step)
+                    apply(think(WakeKind.CONSULT, "recall", "Continue with the recalled record above."), step)
                 }
             }
         } finally { depth-- }
@@ -782,30 +783,41 @@ class Conductor(
         awaitFeed()
         // A late review may reopen work; discard this finish attempt and its pre-review summary.
         if (awaitGlance()) return
-        val screen = runCatching { crew.look(false) }.getOrNull()
-        val predicate = score.plan?.done
-        val code = predicate?.let { e -> runCatching { crew.check(e, score) }.getOrDefault(Verdict.UNKNOWN) } ?: Verdict.UNKNOWN
-        val yes = runCatching { crew.done(score, screen) }.getOrNull()
-        // Plan 75 alpha 148: no model answered and the proof is strong: the proof must hold again on a fresh read, after a
-        // short settle, before the run may finish without a model's yes.
-        val strongProof = predicate?.let(::strong) == true
-        val again = if (code == Verdict.HELD && strongProof && yes == null) {
-            sleep(DONE_SETTLE_MS)
-            runCatching { crew.check(predicate!!, score) }.getOrNull()
-        } else null
-        val confirmed = doneConfirmed(code, strongProof, yes, again)
-        if (confirmed) {
-            score = score.event("done", "Done, and checked", clock())
-            end(RunEnd.DONE, summary ?: report())
+        var answer = summary
+        while (true) {
+            holdWhilePaused()
+            val g = generation()
+            val predicate = score.plan?.done
+            val (code, yes, again) = scoped(g) {
+                val screen = runCatching { crew.look(false) }.getOrNull()
+                val code = predicate?.let { e -> runCatching { crew.check(e, score) }.getOrDefault(Verdict.UNKNOWN) } ?: Verdict.UNKNOWN
+                val yes = if (current(g)) runCatching { crew.done(score, screen) }.getOrNull() else null
+                // A code-only proof needs a second fresh check. Never combine checks from different generations.
+                val again = if (code == Verdict.HELD && predicate?.let(::strong) == true && yes == null && current(g)) {
+                    sleep(DONE_SETTLE_MS)
+                    if (current(g)) runCatching { crew.check(predicate, score) }.getOrNull() else null
+                } else null
+                Triple(code, yes, again)
+            }
+            if (!current(g)) { answer = null; continue }
+            if (doneConfirmed(code, predicate?.let(::strong) == true, yes, again)) {
+                if (runFence?.confirm(g) == false) { answer = null; continue }
+                score = score.event("done", "Done, and checked", clock())
+                end(RunEnd.DONE, answer ?: report())
+            }
+            val why = when {
+                code == Verdict.MISSED -> "The goal's own check doesn't hold: ${ExpectCheck.describe(score.plan!!.done!!)}"
+                yes != null -> "The done check isn't sure the goal holds (%.2f)".format(yes)
+                else -> "Nothing could confirm that the goal holds"
+            }
+            score = score.event("done_doubt", why, clock())
+            if (!breaker.doneDoubt()) {
+                if (runFence?.confirm(g) == false) { answer = null; continue }
+                end(RunEnd.UNCONFIRMED, "Couldn't confirm: please check. ${answer ?: report()}")
+            }
+            wake(WakeKind.REPLAN, "done_doubt", "$why. Fix it, or explain and finish again.", null, screen = true)
+            return
         }
-        val why = when {
-            code == Verdict.MISSED -> "The goal's own check doesn't hold: ${ExpectCheck.describe(score.plan!!.done!!)}"
-            yes != null -> "The done check isn't sure the goal holds (%.2f)".format(yes)
-            else -> "Nothing could confirm that the goal holds"
-        }
-        score = score.event("done_doubt", why, clock())
-        if (!breaker.doneDoubt()) end(RunEnd.UNCONFIRMED, "Couldn't confirm: please check. ${summary ?: report()}")
-        wake(WakeKind.REPLAN, "done_doubt", "$why. Fix it, or explain and finish again.", null, screen = true)
     }
 
     /** The end report, built by code from milestones and facts. */

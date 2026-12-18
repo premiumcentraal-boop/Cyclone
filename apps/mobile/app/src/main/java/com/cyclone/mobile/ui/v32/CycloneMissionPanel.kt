@@ -154,6 +154,6 @@ private fun statusLabel(mission: Mission): String = when (mission.status) {
     MissionStatus.GAVE_UP -> "not possible"
     MissionStatus.FAILED -> "failed"
     MissionStatus.CANCELLED -> "stopped"
-    MissionStatus.PAUSED -> "paused (time used up)"
+    MissionStatus.PAUSED -> if (mission.summary.startsWith("Check the phone")) "paused · check the phone" else "paused (time used up)"
     MissionStatus.INTERRUPTED -> "interrupted"
 }

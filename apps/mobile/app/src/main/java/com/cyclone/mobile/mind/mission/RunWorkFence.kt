@@ -13,20 +13,27 @@ class RunWorkFence {
     private val lock = Any()
     private var state = Snapshot(Phase.RUNNING, 0)
     private var inFlight = 0
+    @Volatile var uncertainInput = false
+        private set
     private val decision = ThreadLocal<Long>()
     @Volatile var onDrained: (() -> Unit)? = null
 
     fun snapshot(): Snapshot = synchronized(lock) { state }
     fun generation(): Long = decision.get() ?: snapshot().generation
     fun permits(generation: Long = generation()): Boolean = synchronized(lock) {
-        state.phase == Phase.RUNNING && state.generation == generation
+        !uncertainInput && state.phase == Phase.RUNNING && state.generation == generation
     }
 
     /** Bind all downstream tool steps (including a retry after an approval) to when the decision began. */
     fun <T> withGeneration(generation: Long, work: () -> T): T {
         val old = decision.get()
+        val oldTransport = activeScope.get()
         decision.set(generation)
-        return try { work() } finally { if (old == null) decision.remove() else decision.set(old) }
+        activeScope.set(TransportScope(this, generation))
+        return try { work() } finally {
+            if (old == null) decision.remove() else decision.set(old)
+            if (oldTransport == null) activeScope.remove() else activeScope.set(oldTransport)
+        }
     }
 
     fun pause(): Boolean = synchronized(lock) {
@@ -37,7 +44,7 @@ class RunWorkFence {
     }
 
     fun resume(): Boolean = synchronized(lock) {
-        if (state.phase != Phase.PAUSED) return false
+        if (uncertainInput || state.phase != Phase.PAUSED) return false
         // The pause already retired the old generation. Never resurrect it when the owner resumes.
         state = state.copy(phase = Phase.RUNNING)
         true
@@ -47,6 +54,13 @@ class RunWorkFence {
         if (state.stopping) return true
         if (state.phase == Phase.FINISHED) return false
         state = Snapshot(if (inFlight == 0) Phase.STOPPED else Phase.STOPPING, state.generation + 1)
+        true
+    }
+
+    /** A terminal proof must win the same fence as Pause. A retired observation cannot complete the run. */
+    fun confirm(generation: Long): Boolean = synchronized(lock) {
+        if (uncertainInput || state.phase != Phase.RUNNING || state.generation != generation) return false
+        state = Snapshot(Phase.FINISHED, state.generation + 1)
         true
     }
 
@@ -60,11 +74,35 @@ class RunWorkFence {
     /** A reserved operation is in flight until Android/model transport has returned. Never wait here for a permit. */
     fun begin(generation: Long = generation()): AutoCloseable? {
         synchronized(lock) {
-            if (state.phase != Phase.RUNNING || state.generation != generation) return null
+            if (uncertainInput || state.phase != Phase.RUNNING || state.generation != generation) return null
             inFlight++
         }
         val closed = AtomicBoolean(false)
         return AutoCloseable { if (closed.compareAndSet(false, true)) drain() }
+    }
+
+    /** Hold accepted platform input until Android reports completion or cancellation. A missing callback is not success. */
+    class AndroidStroke internal constructor(private val owner: RunWorkFence?, private val permit: AutoCloseable?) : AutoCloseable {
+        private var closed = false
+        @Synchronized fun unconfirmed() {
+            if (!closed) owner?.let { it.uncertainInput = true }
+        }
+        @Synchronized override fun close() {
+            if (closed) return
+            closed = true
+            permit?.close()
+        }
+    }
+
+    private data class TransportScope(val fence: RunWorkFence, val generation: Long)
+    companion object {
+        private val activeScope = ThreadLocal<TransportScope>()
+        /** Other Android engines use their existing dispatch behavior; only an exact owner mission is fenced here. */
+        fun beginAndroidStroke(): AndroidStroke? {
+            val scope = activeScope.get() ?: return AndroidStroke(null, null)
+            val permit = scope.fence.begin(scope.generation) ?: return null
+            return AndroidStroke(scope.fence, permit)
+        }
     }
 
     private fun drain() {

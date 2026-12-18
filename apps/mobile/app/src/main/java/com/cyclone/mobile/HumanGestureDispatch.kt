@@ -755,6 +755,8 @@ object HumanGestureDispatch {
         gesture: GestureDescription,
         durationMs: Long,
     ): GestureDispatchOutcome {
+        val stroke = com.cyclone.mobile.mind.mission.RunWorkFence.beginAndroidStroke()
+            ?: return GestureDispatchOutcome(false, "owner_run_generation_retired", platformAccepted = false)
         val done = CountDownLatch(1)
         val completed = AtomicBoolean(false)
         val cancelled = AtomicBoolean(false)
@@ -762,16 +764,24 @@ object HumanGestureDispatch {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 completed.set(true)
                 done.countDown()
+                stroke.close()
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 cancelled.set(true)
                 done.countDown()
+                stroke.close()
             }
         }
-        val queued = service.dispatchGesture(gesture, callback, Handler(callbackLooper))
-        if (!queued) return GestureDispatchOutcome(false, REASON_NOT_QUEUED, platformAccepted = false)
-        val finished = done.await(FastPathTimings.gestureAwaitBudgetMs(durationMs), TimeUnit.MILLISECONDS)
+        val queued = try { service.dispatchGesture(gesture, callback, Handler(callbackLooper)) }
+        catch (error: RuntimeException) { stroke.unconfirmed(); stroke.close(); throw error }
+        if (!queued) {
+            stroke.close()
+            return GestureDispatchOutcome(false, REASON_NOT_QUEUED, platformAccepted = false)
+        }
+        val finished = try { done.await(FastPathTimings.gestureAwaitBudgetMs(durationMs), TimeUnit.MILLISECONDS) }
+        catch (error: InterruptedException) { stroke.unconfirmed(); throw error }
+        if (!finished) stroke.unconfirmed()
         return when {
             completed.get() -> GestureDispatchOutcome(true, platformAccepted = true)
             cancelled.get() -> GestureDispatchOutcome(false, REASON_CANCELLED, platformAccepted = true)

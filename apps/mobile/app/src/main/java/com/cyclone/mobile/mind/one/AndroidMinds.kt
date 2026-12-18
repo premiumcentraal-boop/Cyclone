@@ -102,7 +102,7 @@ object AndroidMinds {
             val chars = (compactAt.tokens ?: OFF_TOKENS) * Compactor.CHARS_PER_TOKEN
             val budget = MindBudget(maxContextChars = chars, workspaceChars = chars)
             val outcome = MindLoop(primary, backup, hands, budget, listener, cancelled = cancelled, paused = paused,
-                handBack = { lines != null }, runFence = runFence, freshAfterResume = freshAfterResume).run(conversation)
+                handBack = { lines != null }, runFence = runFence, freshAfterResume = freshAfterResume, closeFenceOnFinish = false).run(conversation)
             return when (outcome.status) {
                 MindStatus.HANDED_BACK -> WheelEnd.HandedBack(lines.orEmpty())
                 MindStatus.COMPLETED -> WheelEnd.Finished(outcome.summary, outcome.evidence)

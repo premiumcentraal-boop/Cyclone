@@ -36,6 +36,20 @@ class RunWorkFenceTest {
         checkNotNull(fence.begin()).close()
     }
 
+    @Test fun platformCallbackOutlivesTheCallingToolAndAnUnknownStrokeDoesNotAuthorizeAnother() {
+        val fence = RunWorkFence()
+        val version = fence.generation()
+        val active = fence.withGeneration(version) { checkNotNull(RunWorkFence.beginAndroidStroke()) }
+        assertTrue(fence.pause())
+        assertEquals(RunWorkFence.Phase.PAUSING, fence.snapshot().phase)
+        active.unconfirmed()
+        assertTrue(fence.uncertainInput)
+        assertFalse(fence.resume())
+        active.close()
+        assertEquals(RunWorkFence.Phase.PAUSED, fence.snapshot().phase)
+        assertNull(fence.begin())
+    }
+
     @Test fun stopRetiresOnlyItsOwnRunAndNeverResumes() {
         val a = RunWorkFence()
         val b = RunWorkFence()

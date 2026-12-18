@@ -201,6 +201,46 @@ class OneMindConductorTest {
 
     // ---- the conductor ----------------------------------------------------------------------------------------------------
 
+    @Test fun `a yes from before Pause cannot complete the resumed run`() {
+        val fence = com.cyclone.mobile.mind.mission.RunWorkFence()
+        val simple = FakeCrew()
+        var proofs = 0
+        val crew = object : Crew by simple {
+            override fun done(score: Score, screen: StepScreen?): Double {
+                if (++proofs == 1) {
+                    assertTrue(fence.pause())
+                    assertTrue(fence.resume())
+                }
+                return .98
+            }
+        }
+        val model = ScriptedModel(twoSteps)
+        val result = Conductor("run-proof", "Open Anna's chat", Profile.MIND, crew, { model }, FakeOwner(),
+            clock = { 1_000L }, runFence = fence).run()
+        assertEquals(RunEnd.DONE, result.end)
+        assertEquals(2, proofs)
+        assertEquals(2, simple.runs.size)
+    }
+
+    @Test fun `resumed budget counts a new slice and keeps the same run id`() {
+        var now = 100L
+        val firstCrew = FakeCrew().apply { onRun = { now += 1_001 } }
+        val firstModel = ScriptedModel(twoSteps)
+        val first = Conductor("run-budget", "Open Anna's chat", Profile.MIND, firstCrew, { firstModel }, FakeOwner(),
+            clock = { now }, workingMs = 1_000L)
+        val parked = first.run()
+        assertEquals(RunEnd.PAUSED, parked.end)
+        assertEquals(listOf("open_app"), firstCrew.runs.map { it.action })
+        val secondModel = ScriptedModel("""{"decision":"continue"}""")
+        val secondCrew = FakeCrew()
+        val second = Conductor("run-budget", "Open Anna's chat", Profile.MIND, secondCrew, { secondModel }, FakeOwner(),
+            clock = { now }, workingMs = 1_000L, spentMs = first.workedMs(), start = parked.score,
+            resumed = first.conversation).run()
+        assertEquals(RunEnd.DONE, second.end)
+        assertEquals(parked.score.runId, second.score.runId)
+        assertEquals(listOf("tap"), secondCrew.runs.map { it.action })
+    }
+
     @Test fun `a Mind run plans, the crew runs the steps, and a checked finish is done`() {
         val model = ScriptedModel(twoSteps)
         val crew = FakeCrew()

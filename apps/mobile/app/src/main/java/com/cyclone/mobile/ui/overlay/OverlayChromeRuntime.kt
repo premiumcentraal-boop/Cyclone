@@ -74,8 +74,8 @@ object OverlayChromeRuntime {
 
     @Volatile private var missionHooks: MissionHooks? = null
 
-    fun attachMission(hooks: MissionHooks) { missionHooks = hooks }
-    fun detachMission(hooks: MissionHooks) { if (missionHooks === hooks) missionHooks = null }
+    fun attachMission(hooks: MissionHooks) = synchronized(lock) { missionHooks = hooks }
+    fun detachMission(hooks: MissionHooks) = synchronized(lock) { if (missionHooks === hooks) missionHooks = null }
 
     enum class GateWait { NONE, PENDING, APPROVED }
 
@@ -103,6 +103,14 @@ object OverlayChromeRuntime {
         approvePendingGateChallenge(before)
         mutate { it.dispatch(OverlayUserAction.GATE_CONFIRM) }
         return gateWait() == GateWait.APPROVED
+    }
+
+    fun retireGateForMission(taskId: String) = mutate {
+        if (missionHooks?.taskId == taskId) {
+            pendingGateChallenge = null
+            approvedGateChallenge = null
+            if (it.state() == OverlayChromeState.GATE) it.gateDecline()
+        }
     }
 
     fun declineGateForMission() {

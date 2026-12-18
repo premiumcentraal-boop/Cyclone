@@ -157,9 +157,11 @@ REQUIRED_MANIFEST = (
 )
 REQUIRED_MAIN = (
     "CycloneMobileV32App()",
-    "AutomationRuntime.initialize(this)",
-    "AppLearnerRuntime.initialize(this)",
-    "CycloneBrainRuntime.initialize(this)",
+    "withContext(Dispatchers.IO) { initializeCyclone() }",
+    "check(!SafeStartupGate.blocked)",
+    "AutomationRuntime.initialize(app)",
+    "AppLearnerRuntime.initialize(app)",
+    "CycloneBrainRuntime.initialize(app)",
 )
 REQUIRED_CAMERA_VIEWER = (
     'EXTRA_STREAM_TOKEN = "cyclone_stream_token"',

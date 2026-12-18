@@ -39,7 +39,7 @@ class OpenRouterMindModel(
                 val result = request(request) { cancelled() || !control.permits(generation) }
                 if (!control.permits(generation)) retired()
                 result
-            } catch (error: MindModelError.Cancelled) {
+            } catch (error: MindModelError) {
                 if (!control.permits(generation)) retired() else throw error
             }
         }
