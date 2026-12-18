@@ -7,7 +7,8 @@ internal class SafeStartupBarrier {
     private val waiting = mutableListOf<() -> Unit>()
 
     fun initialize(restoreRequired: Boolean) {
-        if (!restoreRequired) complete()
+        if (restoreRequired) synchronized(this) { blocked = true }
+        else complete()
     }
 
     fun whenReady(action: () -> Unit) {

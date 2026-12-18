@@ -27,6 +27,19 @@ class SafeStartupBarrierTest {
         assertEquals(listOf("queued", "after"), calls)
     }
 
+    @Test fun initializingRecoveryWhenPreviouslyReadyReclosesGateAndDrainsOnlyOnCompletion() {
+        val gate = SafeStartupBarrier()
+        gate.initialize(restoreRequired = false)
+        assertFalse(gate.blocked)
+        gate.initialize(restoreRequired = true)
+        var released = false
+        gate.whenReady { released = true }
+        assertTrue(gate.blocked)
+        assertFalse(released)
+        gate.complete()
+        assertTrue(released)
+    }
+
     @Test fun failedOptionalCallbackCannotBlockOtherStartupConsumers() {
         val gate = SafeStartupBarrier()
         var released = false
