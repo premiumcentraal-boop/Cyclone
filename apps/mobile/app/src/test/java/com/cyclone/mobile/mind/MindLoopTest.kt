@@ -93,6 +93,24 @@ class MindLoopTest {
         assertEquals(listOf("task_finish"), standardTools.calls)
     }
 
+    @Test fun aFatalProviderErrorFromTheRetiredGenerationDoesNotFailOrSwitchTheRun() {
+        val fence = RunWorkFence()
+        val primary = ScriptedModel("primary", script = mutableListOf(
+            { _ ->
+                assertTrue(fence.pause())
+                assertTrue(fence.resume())
+                throw MindModelError.Fatal("stale provider error")
+            },
+            reply("task_finish" to "{}"),
+        ))
+        val backup = ScriptedModel("backup", script = mutableListOf())
+        val result = MindLoop(primary, backup, standardTools, runFence = fence,
+            paused = { fence.snapshot().holding }).run(fresh())
+        assertEquals(MindStatus.COMPLETED, result.status)
+        assertTrue(backup.requests.isEmpty())
+        assertEquals(listOf("task_finish"), standardTools.calls)
+    }
+
     @Test fun savedBudgetCheckpointGetsANewSliceWithoutReplayingTheFirstAction() {
         val directory = java.nio.file.Files.createTempDirectory("budget-resume").toFile()
         val firstStore = MissionStore(directory)

@@ -42,7 +42,12 @@ class CrossAppWorkingIndicatorTest {
         assertTrue(whisper.contains("else " + ordinaryCall + "fullTarget=premium)"))
         val intent=source("ui/overlay/WaterlineSideCard.kt")
         assertTrue(intent.contains("CustomAccessibilityAction(\"Stop request\")"));assertTrue(intent.contains("SideRelease.STOP->doStop()"))
-        assertTrue(chrome.contains("onAction(OverlayUserAction.STOP_TASK)"))
+        val captured = chrome.substringAfter("val stopCaptured = {").substringBefore("val target")
+        assertTrue(captured.contains("val id = mindTask ?: task?.taskId"))
+        assertTrue(captured.contains("TaskCommands.send(context, id, com.cyclone.mobile.task.TaskCommand.Stop)"))
+        assertTrue(captured.contains("OverlayUserAction.STOP_TASK, expectedTaskId = snapshot.sessionId"))
+        assertTrue(chrome.contains("onStop = { if (runCurrent()) stopCaptured() }"))
+        assertFalse(chrome.contains("onAction(OverlayUserAction.STOP_TASK)"))
         assertTrue(chrome.contains("OverlayGesturePassthrough.injectedRecently()"))
         assertTrue(composer.contains("CustomAccessibilityAction(\"Stop request\""))
     }

@@ -110,9 +110,9 @@ class MissionStore(private val root: File, private val keep: Int = 40) {
         read(trail(id))?.let { runCatching { com.cyclone.mobile.mind.learn.MissionTrail.fromJson(JSONObject(it)) }.getOrNull() }
 
     /** After a restart nothing is running: live missions become interrupted, and old ones are pruned. */
-    @Synchronized fun recover(now: Long, liveId: String? = null): List<Mission> {
+    @Synchronized fun recover(now: Long, liveIds: Set<String> = emptySet()): List<Mission> {
         val all = list()
-        all.filter { it.status.live && it.id != liveId }.forEach {
+        all.filter { it.status.live && it.id !in liveIds }.forEach {
             save(if (it.stopPending) it.copy(status = MissionStatus.CANCELLED, stopPending = false, paused = false,
                 waitingFor = null, updatedAtMs = now, summary = "Stopped. Check the phone for any action already submitted.")
             else it.copy(status = MissionStatus.INTERRUPTED, waitingFor = null, updatedAtMs = now))

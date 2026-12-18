@@ -72,10 +72,11 @@ object OverlayChromeRuntime {
 
     }
 
-    @Volatile private var missionHooks: MissionHooks? = null
+    private val currentMissionHooks = java.util.concurrent.atomic.AtomicReference<MissionHooks?>(null)
+    private val missionHooks get() = currentMissionHooks.get()
 
-    fun attachMission(hooks: MissionHooks) = synchronized(lock) { missionHooks = hooks }
-    fun detachMission(hooks: MissionHooks) = synchronized(lock) { if (missionHooks === hooks) missionHooks = null }
+    fun attachMission(hooks: MissionHooks) { currentMissionHooks.set(hooks) }
+    fun detachMission(hooks: MissionHooks) { currentMissionHooks.compareAndSet(hooks, null) }
 
     enum class GateWait { NONE, PENDING, APPROVED }
 

@@ -72,7 +72,7 @@ object MindMissions {
     private val lock = Any()
     private val runs = LinkedHashMap<String, Run>()
     @Volatile private var store: MissionStore? = null
-    @Volatile private var recovered = false
+    private val recoveryStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var resumeCandidate: String? = null
     private const val AUTO_RESUME_WINDOW_MS = 5 * 60_000L
     private const val AUTO_RESUME_LIMIT = 3
@@ -221,8 +221,7 @@ object MindMissions {
 
     fun refresh(context: Context) {
         val missions = store(context)
-        if (!recovered) {
-            recovered = true
+        if (recoveryStarted.compareAndSet(false, true)) {
             val now = System.currentTimeMillis()
             val running = synchronized(lock) { runs.keys.toSet() }
             // A mission that was working moments ago died with the process, not by the owner's choice.
@@ -230,7 +229,7 @@ object MindMissions {
                 it.status == MissionStatus.RUNNING && !it.paused && !it.stopPending && it.id !in running && !missions.effectPending(it.id) &&
                     now - it.updatedAtMs <= AUTO_RESUME_WINDOW_MS && it.resumes < AUTO_RESUME_LIMIT
             }?.id
-            missions.recover(now, liveState.value?.id).filter { it.id !in running }.forEach { mission ->
+            missions.recover(now, running).filter { it.id !in running }.forEach { mission ->
                 // The mission metadata may have made it to disk just before the transaction that finalizes its trace.
                 // This writes only missing trace state; finish() is idempotent and never replays a phone action.
                 if (mission.status in setOf(MissionStatus.COMPLETED, MissionStatus.PAUSED, MissionStatus.CANCELLED,
