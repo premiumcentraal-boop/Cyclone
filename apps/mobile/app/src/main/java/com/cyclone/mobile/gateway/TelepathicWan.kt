@@ -12,6 +12,8 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import org.json.JSONObject
+import com.cyclone.mobile.ai.AgentTraceRuntime
+import com.cyclone.mobile.ai.AgentTraceStore
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
@@ -77,22 +79,49 @@ internal object TelepathicWan {
         val root=TelepathicRootVault.open(context,e.trustId,e.epoch,e.binding)
         return try {TelepathicSummaryWire(root,e.binding,e.epoch)} finally {root.fill(0)}
     }
-    fun recordCompletion(context:Context,id:String,started:Long,ended:Long,status:String) {
-        if(id.length !in 4..120 || ended<started) return
-        val app=context.applicationContext
-        worker.execute {
-            var added=TelepathicDistanceLinks.record(app,id,started,ended,status)
-            if(GatewaySessionStore.enabled(app)) configs(app).filter { started>=it.since }.forEach { cfg ->
-                val state=when(status){"COMPLETED"->2;"FAILED"->3;else->4}
-                val run=UUID.nameUUIDFromBytes(cfg.binding+id.toByteArray(StandardCharsets.UTF_8))
-                GatewayV33TrustManager.withTelepathicTrust(app,cfg.trustId,cfg.epoch) {
-                    if(!live(app,cfg))return@withTelepathicTrust
-                    TelepathicSenderQueue(app).use { it.enqueue(hex(cfg.binding),cfg.epoch,run,1,state,(ended-started).coerceIn(0,86400000),wire(app,cfg)) }
-                    added=true
-                }
-            }
-            if(added)schedule(app)
+    /** Capture consent before committing the completion, not later when a peer happens to be available. */
+    fun destinations(context: Context, started: Long): List<AgentTraceStore.SyncDestination> = buildList {
+        TelepathicDistanceLinks.current(context)?.takeIf { it.since <= started }?.let {
+            add(AgentTraceStore.SyncDestination(hex(it.binding), TelepathicDistance.EPOCH, it.since))
         }
+        if (GatewaySessionStore.enabled(context)) configs(context).filter { it.since <= started }.forEach {
+            add(AgentTraceStore.SyncDestination(hex(it.binding), it.epoch, it.since))
+        }
+    }
+
+    /** Source intent is cleared only after idempotent acceptance or conscious discard on consent retirement. */
+    private fun promoteCompletions(context: Context): Boolean {
+        // Fresh installs and nonparticipants should not create a trace database on app start.
+        if (!AgentTraceRuntime.isReady() && !context.getDatabasePath("cyclone_ai_history.db").exists()) return false
+        AgentTraceRuntime.initialize(context)
+        val store = AgentTraceRuntime.store
+        val intents = store.completionIntents(System.currentTimeMillis())
+        if (intents.isEmpty()) return false
+        val usb = if (GatewaySessionStore.enabled(context)) configs(context) else emptyList()
+        intents.forEach { intent ->
+            val dest = intent.destination
+            val remote = TelepathicDistanceLinks.current(context)?.takeIf {
+                it.since == dest.consentSince && dest.epoch == TelepathicDistance.EPOCH && hex(it.binding) == dest.pair
+            }
+            val cfg = usb.firstOrNull { it.since == dest.consentSince && it.epoch == dest.epoch && hex(it.binding) == dest.pair }
+            val resolved = runCatching {
+                when {
+                    remote != null -> TelepathicDistanceLinks.enqueueCompletion(context, remote, intent)
+                    cfg != null -> GatewayV33TrustManager.withTelepathicTrust(context, cfg.trustId, cfg.epoch) {
+                        if (live(context, cfg) && GatewaySessionStore.enabled(context)) {
+                            val run = UUID.nameUUIDFromBytes(cfg.binding + intent.traceId.toByteArray(StandardCharsets.UTF_8))
+                            TelepathicSenderQueue(context).use {
+                                it.enqueueTerminalOnce(dest.pair, cfg.epoch, run, intent.state, intent.elapsedMs, wire(context, cfg))
+                            }
+                        }
+                    }.getOrThrow()
+                    // Retired scope; this summary must never move to another pairing.
+                    else -> Unit
+                }
+            }.isSuccess
+            if (resolved) store.removeCompletionIntent(intent)
+        }
+        return store.completionIntents(System.currentTimeMillis(), 1).isNotEmpty()
     }
     private fun schedule(context:Context) {
         val js=context.getSystemService(JobScheduler::class.java)
@@ -101,7 +130,8 @@ internal object TelepathicWan {
     }
     fun resume(context:Context) {
         worker.execute {
-            if(TelepathicDistanceLinks.hasPending(context) || GatewaySessionStore.enabled(context) && configs(context).any { e ->
+            val pending = runCatching { promoteCompletions(context) }.getOrDefault(true)
+            if(pending || TelepathicDistanceLinks.hasPending(context) || GatewaySessionStore.enabled(context) && configs(context).any { e ->
                 runCatching { TelepathicSenderQueue(context).use { it.peek(hex(e.binding),e.epoch)!=null } }.getOrDefault(false)
             })schedule(context)
         }
@@ -110,7 +140,8 @@ internal object TelepathicWan {
         worker.execute {
             var retry=false
             try {
-                retry=runCatching { TelepathicDistanceLinks.flush(context,stopped) }.getOrDefault(false)
+                retry=runCatching { promoteCompletions(context) }.getOrDefault(true)
+                retry=runCatching { TelepathicDistanceLinks.flush(context,stopped) }.getOrDefault(false) || retry
                 if(GatewaySessionStore.enabled(context)) configs(context).forEach { cfg ->
                     if(stopped()||!live(context,cfg))return@forEach
                     TelepathicSenderQueue(context).use { queue ->

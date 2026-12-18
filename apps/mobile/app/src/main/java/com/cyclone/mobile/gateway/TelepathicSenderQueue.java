@@ -15,7 +15,7 @@ import java.util.UUID;
 public final class TelepathicSenderQueue extends SQLiteOpenHelper {
     private static final int CAPACITY=2048;
     public TelepathicSenderQueue(Context app) {
-        super(app.getApplicationContext(), "telepathic-summary-v1.db", null, 1);
+        super(app.getApplicationContext(), "telepathic-summary-v1.db", null, 2);
     }
     @Override public void onConfigure(SQLiteDatabase db) {
         db.execSQL("PRAGMA secure_delete=ON");
@@ -24,9 +24,18 @@ public final class TelepathicSenderQueue extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, pair TEXT NOT NULL, epoch INTEGER NOT NULL, run TEXT NOT NULL, rev INTEGER NOT NULL, wire BLOB NOT NULL)");
         db.execSQL("CREATE TABLE cursor (pair TEXT NOT NULL, epoch INTEGER NOT NULL, run TEXT NOT NULL, rev INTEGER NOT NULL, state INTEGER NOT NULL, elapsed INTEGER NOT NULL, PRIMARY KEY(pair,epoch,run))");
         db.execSQL("CREATE TABLE revoked (pair TEXT PRIMARY KEY, floor INTEGER NOT NULL)");
+        createReceipts(db);
     }
     @Override public void onUpgrade(SQLiteDatabase d,int old,int next) {
-        throw new IllegalStateException("unknown outbox migration");
+        if(old<2)createReceipts(d);
+    }
+    private static void createReceipts(SQLiteDatabase db){
+        db.execSQL("CREATE TABLE last_receipt (pair TEXT NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(pair,epoch))");
+    }
+    public Long lastReceipt(String pair,long epoch) {
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT at FROM last_receipt WHERE pair=? AND epoch=?",filter(pair,epoch))){
+            return c.moveToFirst()?c.getLong(0):null;
+        }
     }
     private static String[] filter(String pair,long epoch) {
         if (pair == null || !pair.matches("[a-f0-9]{64}") || epoch<1) throw new IllegalArgumentException("Invalid pair");
@@ -39,14 +48,30 @@ public final class TelepathicSenderQueue extends SQLiteOpenHelper {
     }
     public void enqueue(String pair,long epoch,UUID run,long revision,int state,long elapsed,TelepathicSummaryWire wire)
             throws GeneralSecurityException {
+        enqueue(pair,epoch,run,revision,state,elapsed,wire,false);
+    }
+    /** A crash after enqueue but before draining the source intent must not create another envelope. */
+    public void enqueueTerminalOnce(String pair,long epoch,UUID run,int state,long elapsed,TelepathicSummaryWire wire)
+            throws GeneralSecurityException {
+        if(state<2 || state>4)throw new IllegalArgumentException("Terminal summary required");
+        enqueue(pair,epoch,run,1,state,elapsed,wire,true);
+    }
+    private void enqueue(String pair,long epoch,UUID run,long revision,int state,long elapsed,TelepathicSummaryWire wire,
+                         boolean exactTerminalRetry) throws GeneralSecurityException {
         if(!wire.isFor(pair,epoch))throw new IllegalArgumentException("Pair mismatch");
         String[] peer=filter(pair,epoch), row={peer[0],peer[1],run.toString()};
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {
             requireLive(db,peer);
             try(Cursor c=db.rawQuery("SELECT rev,state,elapsed FROM cursor WHERE pair=? AND epoch=? AND run=?",row)){
-                if(c.moveToFirst() ? (revision!=c.getLong(0)+1 || c.getInt(1)!=1 || elapsed<c.getLong(2)) : revision!=1)
-                    throw new IllegalArgumentException("Stale revision or invalid transition");
+                if(c.moveToFirst()){
+                    if(exactTerminalRetry && revision==c.getLong(0) && state==c.getInt(1) && elapsed==c.getLong(2)){
+                        db.setTransactionSuccessful();
+                        return;
+                    }
+                    if(revision!=c.getLong(0)+1 || c.getInt(1)!=1 || elapsed<c.getLong(2))
+                        throw new IllegalArgumentException("Stale revision or invalid transition");
+                }else if(revision!=1)throw new IllegalArgumentException("Invalid first revision");
             }
             try(Cursor c=db.rawQuery("SELECT count(*) FROM outbox",null)){
                 if(c.moveToFirst() && c.getInt(0)>=CAPACITY)throw new IllegalStateException("Summary queue full; no data was dropped");
@@ -77,6 +102,9 @@ public final class TelepathicSenderQueue extends SQLiteOpenHelper {
                 if(!c.moveToFirst() || !wire.acknowledges(ack,UUID.fromString(c.getString(1)),c.getLong(2)))return false;
                 if(db.delete("outbox","id=?",new String[]{Long.toString(c.getLong(0))})!=1)
                     throw new IllegalStateException("ACK race");
+                // Record only after exact authentication, atomically with removing the SENT envelope.
+                db.execSQL("INSERT INTO last_receipt(pair,epoch,at) VALUES (?,?,?) ON CONFLICT(pair,epoch) "
+                    + "DO UPDATE SET at=max(last_receipt.at,excluded.at)",new Object[]{pair,epoch,System.currentTimeMillis()});
                 // Keep bounded old terminal tombstones. The Workbench's immutable
                 // run/revision digest remains authoritative for even older repeats.
                 db.execSQL("DELETE FROM cursor WHERE rowid IN (SELECT x.rowid FROM cursor x "
@@ -92,6 +120,7 @@ public final class TelepathicSenderQueue extends SQLiteOpenHelper {
             db.execSQL("INSERT INTO revoked(pair,floor) VALUES (?,?) ON CONFLICT(pair) DO UPDATE SET floor=max(revoked.floor,excluded.floor)", new Object[]{pair,epoch});
             db.delete("outbox","pair=? AND epoch<=?",peer);
             db.delete("cursor","pair=? AND epoch<=?",peer);
+            db.delete("last_receipt","pair=? AND epoch<=?",peer);
             db.setTransactionSuccessful();
         } finally {db.endTransaction();}
     }

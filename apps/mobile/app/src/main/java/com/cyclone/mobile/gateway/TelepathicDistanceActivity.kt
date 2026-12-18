@@ -90,12 +90,13 @@ class TelepathicDistanceActivity : ComponentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         setContent { CycloneTheme(glass=false) { Content() } }
-        io {
-            val saved=TelepathicDistanceLinks.current(applicationContext)
-            if(saved!=null)show {peer=saved.pc;origin=saved.origin;phase=Phase.PAIRED}
-        }
     }
-    override fun onResume() { super.onResume();resumed=true;refreshPresence() }
+    override fun onResume() {
+        super.onResume()
+        resumed=true
+        refreshPresence()
+        if (phase == Phase.ENTER || phase == Phase.PAIRED) checkSavedConnection()
+    }
     override fun onPause() { resumed=false;refreshPresence();super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -263,6 +264,16 @@ class TelepathicDistanceActivity : ComponentActivity() {
         }
         if(changeUi){phase=Phase.ENTER;pasted="";typedCode="";compare="";peer="";origin="";keyHint="";note=message}
     }
+    private fun checkSavedConnection() {
+        if (phase != Phase.ENTER && phase != Phase.PAIRED) return
+        io {
+            val app = applicationContext
+            val saved = TelepathicDistanceLinks.refreshSaved(app) ?: return@io
+            show { if (phase == Phase.ENTER || phase == Phase.PAIRED) { peer=saved.pc;origin=saved.origin;phase=Phase.PAIRED } }
+            TelepathicDistanceLinks.checkConnection(app) { !resumed }
+        }
+    }
+
     private fun remove(){
         if(!visibleOwner() || phase!=Phase.PAIRED || busy.get())return
         confirmRemove=false
@@ -271,14 +282,28 @@ class TelepathicDistanceActivity : ComponentActivity() {
             show {phase=Phase.ENTER;peer="";origin="";note="Summary sharing stopped on this phone."}
         }
     }
+    @Composable private fun LastVerified(status: DistanceConnectionStatus) {
+        status.lastVerifiedAtMs?.let { receipt ->
+            Text("Last verified sync: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(receipt)))
+        }
+    }
+
     @Composable private fun Content() {
         BackHandler { finish() }
+        val linkStatus by TelepathicDistanceLinks.status.collectAsState()
+        LaunchedEffect(linkStatus.condition) {
+            if (linkStatus.condition == DistanceConnectionCondition.REVOKED && phase == Phase.PAIRED) {
+                phase=Phase.ENTER;peer="";origin=""
+            }
+        }
         Surface(modifier=Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
                 TextButton(onClick={finish()}){Text("Back to PC Gateway")}
                 Text("Pair over internet",style=MaterialTheme.typography.headlineMedium)
                 Text("Encrypted run summaries only",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                 if(phase==Phase.ENTER){
+                    Text(linkStatus.headline())
+                    if (linkStatus.condition == DistanceConnectionCondition.REVOKED) LastVerified(linkStatus)
                     Text("On your trusted Workbench, create a five-minute invite under Telepathic. Scan it here or paste it. No USB cable needed.")
                     OutlinedTextField(pasted,{if(it.length<=1800)pasted=it},Modifier.fillMaxWidth(),
                         singleLine=true,label={Text("Private invite")},visualTransformation=PasswordVisualTransformation(),
@@ -310,7 +335,10 @@ class TelepathicDistanceActivity : ComponentActivity() {
                         }
                         Phase.WAIT -> Text("Waiting for both approvals. Run summaries are not sent yet.")
                         Phase.PAIRED -> {
-                            Text("Paired for summaries. Workbench will receive new completed-run summaries through your relay.")
+                            Text(linkStatus.headline(),style=MaterialTheme.typography.titleMedium)
+                            LastVerified(linkStatus)
+                            Text("Only encrypted summaries for newly finished runs go through the relay. A reachable relay does not confirm Workbench is online.")
+                            OutlinedButton(onClick={checkSavedConnection()},enabled=!doing){Text("Check relay")}
                             OutlinedButton(onClick={confirmRemove=true},enabled=!doing){Text("Remove pairing")}
                         }
                         else -> Unit
@@ -327,4 +355,3 @@ class TelepathicDistanceActivity : ComponentActivity() {
         }
     }
 }
-

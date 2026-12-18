@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.cyclone.mobile.CycloneAccessibilityService
+import com.cyclone.mobile.gateway.TelepathicWan
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -75,17 +76,34 @@ object AgentTraceRuntime {
         }
     }
 
+    /** Budget is a checkpoint, not a result or a message to another device. */
+    fun pauseForBudget(context: Context, sessionId: String, summary: String, decisions: Int) {
+        initialize(context)
+        store.setLiveStatus(sessionId, "PAUSED", summary, decisions)
+    }
+
+    /** Do not reopen an immutable terminal trace (including a receipt produced by an old version). */
+    fun resumeMission(context: Context, sessionId: String): Boolean {
+        initialize(context)
+        if (!store.setLiveStatus(sessionId, "RUNNING", null)) return false
+        CycloneAccessibilityService.instance?.let { AiTraceOverlayV27Runtime.startTask(it, sessionId) }
+        return true
+    }
+
     fun finish(context: Context, sessionId: String, status: String, result: String, decisions: Int) {
         initialize(context)
-        val ok = status == "COMPLETED"
-        if (!store.finishSession(sessionId, status, result, decisions)) return
-        runCatching {
-            store.session(sessionId)?.let { summary ->
-                summary.endedAt?.let { end ->
-                    com.cyclone.mobile.gateway.TelepathicWan.recordCompletion(context,summary.id,summary.startedAt,end,summary.status)
-                }
-            }
+        if (status == "PAUSED") {
+            pauseForBudget(context, sessionId, result, decisions)
+            return
         }
+        val state = TelepathicRunSummaryState.fromTrace(status)
+        val session = store.session(sessionId) ?: return
+        if (session.endedAt != null) return
+        val destinations = if (state == null) emptyList() else
+            runCatching { TelepathicWan.destinations(context.applicationContext, session.startedAt) }.getOrDefault(emptyList())
+        val ok = status == "COMPLETED"
+        if (!store.finishSession(sessionId, status, result, decisions, state, destinations)) return
+        if (destinations.isNotEmpty()) runCatching { TelepathicWan.resume(context.applicationContext) }
         runCatching { AgentRunDiagnosticV39.ensureCanonical(context.applicationContext, sessionId) }
         AiTraceOverlayV27Runtime.finishTask(sessionId, ok, result)
 
@@ -117,7 +135,7 @@ object AiTraceBus {
     }
 }
 
-class AgentTraceStore(context: Context) : SQLiteOpenHelper(context, "cyclone_ai_history.db", null, 1) {
+class AgentTraceStore(context: Context) : SQLiteOpenHelper(context, "cyclone_ai_history.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -148,9 +166,45 @@ class AgentTraceStore(context: Context) : SQLiteOpenHelper(context, "cyclone_ai_
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX events_session_time ON events(session_id, timestamp_ms)")
+        createCompletionIntentTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createCompletionIntentTable(db)
+    }
+
+    private fun createCompletionIntentTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE completion_delivery (trace_id TEXT NOT NULL, pair TEXT NOT NULL, epoch INTEGER NOT NULL, "
+            + "consent_since INTEGER NOT NULL, state INTEGER NOT NULL, elapsed INTEGER NOT NULL, finished INTEGER NOT NULL, "
+            + "PRIMARY KEY(trace_id,pair,epoch,consent_since))")
+    }
+
+    /** Only IDs, scope and bounded numeric result; no prompt, text, key or networking data in this table. */
+    internal data class SyncDestination(val pair: String, val epoch: Long, val consentSince: Long)
+    internal data class CompletionIntent(val traceId: String, val destination: SyncDestination, val state: Int,
+                                         val elapsedMs: Long)
+
+    internal fun completionIntents(now: Long, limit: Int = 64): List<CompletionIntent> {
+        val db = writableDatabase
+        db.delete("completion_delivery", "finished<?", arrayOf((now - COMPLETION_RETENTION_MS).toString()))
+        return db.query("completion_delivery", arrayOf("trace_id", "pair", "epoch", "consent_since", "state", "elapsed"),
+            null, null, null, null, "rowid", limit.coerceIn(1, COMPLETION_CAPACITY).toString()).use { rows ->
+            buildList {
+                while (rows.moveToNext()) add(CompletionIntent(rows.getString(0),
+                    SyncDestination(rows.getString(1), rows.getLong(2), rows.getLong(3)), rows.getInt(4), rows.getLong(5)))
+            }
+        }
+    }
+
+    internal fun removeCompletionIntent(intent: CompletionIntent) {
+        writableDatabase.delete("completion_delivery", "trace_id=? AND pair=? AND epoch=? AND consent_since=?",
+            with(intent.destination) { arrayOf(intent.traceId, pair, epoch.toString(), consentSince.toString()) })
+    }
+
+    private companion object {
+        const val COMPLETION_CAPACITY = 2048
+        const val COMPLETION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000L
+    }
 
     fun startSession(goal: String, model: String): String {
         val id = "ai-${UUID.randomUUID()}"
@@ -188,7 +242,13 @@ class AgentTraceStore(context: Context) : SQLiteOpenHelper(context, "cyclone_ai_
             ok = ok,
             detail = detail?.let(TracePrivacy::clean)?.take(1200),
         )
-        writableDatabase.insertOrThrow(
+        insertEvent(writableDatabase, event)
+        AiTraceBus.publish(event)
+        return event
+    }
+
+    private fun insertEvent(db: SQLiteDatabase, event: AiTraceEvent) {
+        db.insertOrThrow(
             "events",
             null,
             ContentValues().apply {
@@ -202,45 +262,65 @@ class AgentTraceStore(context: Context) : SQLiteOpenHelper(context, "cyclone_ai_
                 put("detail", event.detail)
             },
         )
-        AiTraceBus.publish(event)
-        return event
     }
 
     /** Update a non-terminal task state without closing the run. */
-    fun setLiveStatus(id: String, status: String, result: String?) {
+    fun setLiveStatus(id: String, status: String, result: String?, decisions: Int? = null): Boolean =
         writableDatabase.update(
             "sessions",
             ContentValues().apply {
                 put("status", status.take(40))
-                putNull("ended_at")
                 if (result == null) putNull("result") else put("result", TracePrivacy.clean(result).take(1500))
+                decisions?.let { put("decisions", it.coerceAtLeast(0)) }
             },
             "id=? AND ended_at IS NULL",
             arrayOf(id),
-        )
-    }
+        ) == 1
 
-    fun finishSession(id: String, status: String, result: String, decisions: Int): Boolean {
-        val changed = writableDatabase.update(
-            "sessions",
-            ContentValues().apply {
-                put("status", status.take(40))
-                put("ended_at", System.currentTimeMillis())
-                put("result", TracePrivacy.clean(result).take(1500))
-                put("decisions", decisions.coerceAtLeast(0))
-            },
-            "id=? AND ended_at IS NULL",
-            arrayOf(id),
-        )
-        if (changed == 0) return false
-        append(
-            id,
-            if (status == "COMPLETED") "DONE" else "STOPPED",
-            if (status == "COMPLETED") "Task finished" else "Task stopped",
-            code = "task.finish",
-            ok = status == "COMPLETED",
-            detail = result,
-        )
+    internal fun finishSession(id: String, status: String, result: String, decisions: Int,
+                               state: Int? = null, destinations: List<SyncDestination> = emptyList()): Boolean {
+        require(status != "PAUSED")
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        val ok = status == "COMPLETED"
+        val event = AiTraceEvent("evt-${UUID.randomUUID()}", id, now, if (ok) "DONE" else "STOPPED",
+            if (ok) "Task finished" else "Task stopped", "task.finish", ok, TracePrivacy.clean(result).take(1200))
+        db.beginTransaction()
+        try {
+            val changed = db.update(
+                "sessions",
+                ContentValues().apply {
+                    put("status", status.take(40))
+                    put("ended_at", now)
+                    put("result", TracePrivacy.clean(result).take(1500))
+                    put("decisions", decisions.coerceAtLeast(0))
+                },
+                "id=? AND ended_at IS NULL",
+                arrayOf(id),
+            )
+            if (changed == 0) return false
+            insertEvent(db, event)
+            if (state != null && destinations.isNotEmpty()) {
+                val started = session(id)?.startedAt ?: now
+                if (now >= started) destinations.distinct().filter { it.consentSince <= started }.forEach { dst ->
+                    db.insertOrThrow("completion_delivery", null, ContentValues().apply {
+                        put("trace_id", id)
+                        put("pair", dst.pair)
+                        put("epoch", dst.epoch)
+                        put("consent_since", dst.consentSince)
+                        put("state", state)
+                        put("elapsed", (now - started).coerceIn(0, 86_400_000))
+                        put("finished", now)
+                    })
+                }
+                // Receipt delivery has bounded retention; local results never depend on network availability.
+                db.execSQL("DELETE FROM completion_delivery WHERE finished<? OR rowid IN (SELECT rowid " +
+                    "FROM completion_delivery ORDER BY rowid DESC LIMIT -1 OFFSET $COMPLETION_CAPACITY)",
+                    arrayOf(now - COMPLETION_RETENTION_MS))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        AiTraceBus.publish(event)
         return true
     }
 

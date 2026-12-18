@@ -70,7 +70,7 @@ object RunInsight {
         "COMPLETED" -> "completed"
         "FAILED" -> "failed"
         "CANCELLED" -> "cancelled"
-        "SUSPENDED" -> "suspended"
+        "PAUSED", "SUSPENDED" -> "suspended"
         "RUNNING" -> "running"
         else -> "failed"
     }
