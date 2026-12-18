@@ -185,16 +185,46 @@ object ImplicitAppRouter {
 }
 
 object InstalledAppInventory {
-    @Volatile
-    var snapshot: List<InstalledApp> = emptyList()
-        private set
+    private val cache = LauncherInventoryCache<InstalledApp>()
+    val snapshot: List<InstalledApp> get() = cache.snapshot
 
-    fun replace(apps: List<InstalledApp>) {
-        snapshot = apps
+    // App installs/uninstalls and label changes invalidate a process-local cache. No startup or
+    // package-event scan runs on the main thread; a first Ask can independently call refresh.
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "cyclone-app-inventory").apply { isDaemon = true }
     }
+    private var observingPackages = false
+
+    fun replace(apps: List<InstalledApp>) = cache.replace(apps)
+
+    fun warm(context: android.content.Context) = refresh(context)
 
     fun refresh(context: android.content.Context) {
-        replace(runCatching { fromLauncher(context) }.getOrElse { emptyList() })
+        val app = context.applicationContext
+        if (watchPackageChanges(app)) cache.load { fromLauncher(app) }
+        else cache.replace(runCatching { fromLauncher(app) }.getOrElse { cache.snapshot })
+    }
+
+    @Synchronized
+    private fun watchPackageChanges(app: android.content.Context): Boolean {
+        if (observingPackages) return true
+        val filter = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_PACKAGE_ADDED)
+            addAction(android.content.Intent.ACTION_PACKAGE_REMOVED)
+            addAction(android.content.Intent.ACTION_PACKAGE_CHANGED)
+            addAction(android.content.Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                cache.invalidate()
+                worker.execute { cache.load { fromLauncher(app) } }
+            }
+        }
+        observingPackages = runCatching {
+            app.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        }.isSuccess
+        return observingPackages
     }
 
     fun fromLauncher(context: android.content.Context): List<InstalledApp> {

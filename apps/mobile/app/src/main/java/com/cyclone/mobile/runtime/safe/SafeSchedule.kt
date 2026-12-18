@@ -18,7 +18,8 @@ internal object SafeSchedule {
     private var observer: FileObserver? = null
     private var lastChange = 0L
     private fun allowed(context: Context): Boolean = SafeRuntime(context).state().let {
-        it.optBoolean("enabled") && !it.optBoolean("deleting") && !it.optBoolean("restorePending")
+        it.optBoolean("enabled") && !it.optBoolean("deleting") && !it.optBoolean("restorePending") &&
+            (!it.optBoolean("folderOnly") || it.optString("folder").isNotBlank())
     }
     internal fun nightlyDelay(now: Long): Long = Calendar.getInstance().run {
         timeInMillis = now

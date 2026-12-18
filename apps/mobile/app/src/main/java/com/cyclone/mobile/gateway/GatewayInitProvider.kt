@@ -17,38 +17,43 @@ import android.net.Uri
  * the app must stay usable even if the USB socket cannot start and can retry when the Gateway UI opens.
  */
 class GatewayInitProvider : ContentProvider() {
+    private val bootstrap = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "cyclone-gateway-bootstrap").apply { isDaemon = true }
+    }
+
     override fun onCreate(): Boolean {
         val app = context?.applicationContext ?: return true
         com.cyclone.mobile.runtime.safe.SafeStartupGate.initialize(
             runCatching { com.cyclone.mobile.runtime.safe.SafeRuntime(app).needsStartupCheck() }.getOrDefault(true))
-        com.cyclone.mobile.runtime.safe.SafeStartupGate.whenReady {
-        runCatching { com.cyclone.mobile.runtime.safe.SafeSchedule.install(app) }
-        runCatching { TelepathicWan.resume(app) }
-        // First, so a freeze during startup is caught too.
-        runCatching { com.cyclone.mobile.runtime.health.MainThreadWatchdog.start(app) }
-        runCatching { com.cyclone.mobile.ai.OpenRouterCatalogStore.initialize(app) }
-        // Plan 57 W1: privileged profile steps are journaled for the debug file from the first one.
-        runCatching { com.cyclone.mobile.runtime.workspaces.ProfileStepJournal.attach(app) }
-        // Plan 57 P1: the last switches, for Profiles and the debug file.
-        runCatching { com.cyclone.mobile.runtime.workspaces.ProfileSwitch.attach(app) }
-        // Plan 52 run 7: the owner's Hands style (Natural unless they chose otherwise) from the first moment of the
-        // process, not only once Accessibility connects.
-        runCatching { com.cyclone.mobile.gesture.HandsSettings.apply(app) }
-        runCatching { com.cyclone.mobile.secrets.VaultGatewayV5Integration.install(app) }
-            .onFailure {
-                GatewayRuntime.reportSafeError(
-                    "VAULT_SOURCE_UNAVAILABLE",
-                    "Phone Vault metadata source could not initialize safely.",
-                )
-            }
-        }
-        // Pairing is deliberately available on the Restore card; it does not initialize Brain databases.
-        runCatching { GatewayRuntime.startPairingBootstrap(app) }
-            .onFailure {
+        // The local restore verdict above is required before ordinary stores open. Network
+        // bootstrap and optional watchers cannot hold up the Activity's first frame.
+        bootstrap.execute {
+            // Pairing is deliberately available on the Restore card; it does not initialize Brain databases.
+            runCatching { GatewayRuntime.startPairingBootstrap(app) }.onFailure {
                 GatewayRuntime.reportSafeError(
                     "USB pairing bootstrap could not start safely. Reopen Cyclone or reconnect USB.",
                 )
             }
+        }
+        com.cyclone.mobile.runtime.safe.SafeStartupGate.whenReady {
+            bootstrap.execute {
+                runCatching { com.cyclone.mobile.runtime.health.MainThreadWatchdog.start(app) }
+                runCatching { com.cyclone.mobile.runtime.safe.SafeSchedule.install(app) }
+                runCatching { TelepathicWan.resume(app) }
+                runCatching { com.cyclone.mobile.ai.OpenRouterCatalogStore.initialize(app) }
+                // Privileged profile steps and switches are journaled for diagnostics.
+                runCatching { com.cyclone.mobile.runtime.workspaces.ProfileStepJournal.attach(app) }
+                runCatching { com.cyclone.mobile.runtime.workspaces.ProfileSwitch.attach(app) }
+                runCatching { com.cyclone.mobile.gesture.HandsSettings.apply(app) }
+                runCatching { com.cyclone.mobile.secrets.VaultGatewayV5Integration.install(app) }
+                    .onFailure {
+                        GatewayRuntime.reportSafeError(
+                            "VAULT_SOURCE_UNAVAILABLE",
+                            "Phone Vault metadata source could not initialize safely.",
+                        )
+                    }
+            }
+        }
         return true
     }
 

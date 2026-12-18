@@ -120,16 +120,44 @@ def test_safe_model_and_browser_surfaces_cannot_issue_full_delete():
 
 def test_restore_precedes_normal_activity_initialization():
     body = (APP / 'java/com/cyclone/mobile/MainActivity.kt').read_text(encoding='utf-8')
-    assert body.index('SafeRuntime(this).needsStartupCheck()') < body.index('initializeCyclone()')
+    assert body.index('if (SafeStartupGate.blocked)') < body.index('setContent {')
+    assert body.index('check(!SafeStartupGate.blocked)') < body.index('AutomationRuntime.initialize')
     assert 'if (rescueRedirect) return' in body
     stores = (APP / 'java/com/cyclone/mobile/runtime/safe/SafeStores.kt').read_text(encoding='utf-8')
     assert 'createDeviceProtectedStorageContext().dataDir' in stores
     provider = (APP / 'java/com/cyclone/mobile/gateway/GatewayInitProvider.kt').read_text(encoding='utf-8')
+    assert provider.index('SafeRuntime(app).needsStartupCheck()') < provider.index('SafeStartupGate.whenReady')
+    assert 'getOrDefault(true)' in provider
     assert provider.index('SafeStartupGate.whenReady') < provider.index('VaultGatewayV5Integration.install')
     service = (APP / 'java/com/cyclone/mobile/CycloneAccessibilityService.kt').read_text(encoding='utf-8')
     assert 'SafeStartupGate.blocked) return' in service
     profiles = (APP / 'java/com/cyclone/mobile/runtime/safe/SafeProfiles.kt').read_text(encoding='utf-8')
     assert profiles.index('SAFE_PROFILE_RESTORE_REQUIRED') < profiles.index('entries = SafeStores(this).capture()')
+
+
+def test_startup_has_no_implicit_root_probe():
+    recovery = APP / 'java/com/cyclone/mobile/runtime/safe'
+    ui = (recovery / 'SafeActivity.kt').read_text(encoding='utf-8')
+    launch = ui[ui.index('LaunchedEffect(startup)'):ui.index('fun action(')]
+    for operation in ('previewRoot', 'restoreRoot', 'attachPcCopies', 'setup(false)'):
+        assert operation not in launch
+    assert 'OutlinedButton(enabled = !busy, onClick' in ui
+    assert ui.index('OutlinedButton(enabled = !busy, onClick') < ui.index('runtime.previewRoot()')
+    assert '!busy && !recoveryRequired' in ui
+    runtime = (recovery / 'SafeRuntime.kt').read_text(encoding='utf-8')
+    assert 'fun restorePc(attachRoot: Boolean = false)' in runtime
+    assert 'fun restorePcRecovery(phrase: CharArray, attachRoot: Boolean = false)' in runtime
+    assert runtime.count('if (attachRoot) attachPcCopies(') == 2
+
+
+def test_launcher_initializes_required_stores_off_main_and_warms_after_first_draw():
+    body = (APP / 'java/com/cyclone/mobile/MainActivity.kt').read_text(encoding='utf-8')
+    assert 'withContext(Dispatchers.IO) { initializeCyclone() }' in body
+    assert body.index('initializeCyclone()') < body.index('runtimeReady = true')
+    assert 'SideEffect { afterFirstContentDraw() }' in body
+    warm = body[body.index('private fun afterFirstContentDraw'):body.index('override fun onNewIntent')]
+    assert warm.index('override fun onDraw()') < warm.index('content.post') < warm.index('InstalledAppInventory.warm')
+    assert body.count('InstalledAppInventory.') == 1
 
 
 def test_recovery_word_list_is_pinned_and_never_saved_by_the_screen():

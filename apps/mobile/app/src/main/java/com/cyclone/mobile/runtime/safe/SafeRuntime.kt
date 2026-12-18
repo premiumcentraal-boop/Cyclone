@@ -167,7 +167,7 @@ internal class SafeRuntime(private val context: Context) {
             store(state().put("pcRestore", bound).put("pcRestoreKey", SafeKey.wrap(safe, localKey(true), "pc-restore")))
         } finally { safe.fill(0) }
     }
-    fun restorePc(): Long = synchronized(lock) {
+    fun restorePc(attachRoot: Boolean = false): Long = synchronized(lock) {
         val state = state()
         val bound = state.getJSONObject("pcRestore")
         val safe = SafeKey.open(state.getJSONObject("pcRestoreKey"), localKey(false), "pc-restore")
@@ -178,13 +178,13 @@ internal class SafeRuntime(private val context: Context) {
             finally { entries.forEach { it.close() } }
             val wraps = JSONObject(header.getJSONObject("wraps").toString())
             val record = JSONObject().put("phoneId", header.getString("phoneId")).put("wraps", wraps)
-            val seq = restore(safe, record, listOf(header.getLong("seq"))) { _, target -> file.copyTo(target, overwrite = true) }
-            attachPcCopies(safe, header)
+            val seq = restore(safe, record, listOf(header.getLong("seq")), folderOnly = true) { _, target -> file.copyTo(target, overwrite = true) }
+            if (attachRoot) attachPcCopies(safe, header)
             seq
         } finally { safe.fill(0) }
     }
 
-    fun restorePcRecovery(phrase: CharArray): Long = synchronized(lock) {
+    fun restorePcRecovery(phrase: CharArray, attachRoot: Boolean = false): Long = synchronized(lock) {
         val files = File(context.cacheDir, "safe-inbox").listFiles().orEmpty().mapNotNull { file ->
             Regex("safe-$user-([1-9][0-9]*)\\.cyc").matchEntire(file.name)?.groupValues?.get(1)?.toLongOrNull()?.let { it to file }
         }.toMap()
@@ -192,7 +192,7 @@ internal class SafeRuntime(private val context: Context) {
             { header -> SafeKey.openRecovery(header.getJSONObject("wraps").getJSONObject("recovery"), phrase) }).use { opened ->
             val record = JSONObject().put("phoneId", opened.header.getString("phoneId")).put("wraps", opened.header.getJSONObject("wraps"))
             val seq = restore(opened.key, record, files.keys.toList(), folderOnly = true) { number, file -> files.getValue(number).copyTo(file, overwrite = true) }
-            attachPcCopies(opened.key, opened.header)
+            if (attachRoot) attachPcCopies(opened.key, opened.header)
             seq
         }
     }
