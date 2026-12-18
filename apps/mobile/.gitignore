@@ -1,0 +1,2 @@
+# The Android Gradle plugin generates these CMake/NDK intermediates in the module, not build/.
+.cxx/

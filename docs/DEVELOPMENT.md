@@ -6,13 +6,9 @@ New product work should start from the latest accepted Cyclone baseline rather t
 
 ## Android
 
-Requirements: JDK 17 and Android SDK 35.
-
-```bash
-cd apps/mobile
-./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleDebug
-```
+Start with [the Android checkout and build guide](../apps/mobile/README.md#build-from-a-checkout)
+and [the Android ownership map](architecture/android.md). They describe the complete toolchain and
+the local wrapper commands.
 
 For changes to agent execution, also run the closest unit tests for AI, phone tools, verification, recovery, Brain diagnostics and overlay behavior.
 

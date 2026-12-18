@@ -58,7 +58,7 @@ packaging/pc/          Optional web-only companion packaging
 release/version.toml   Authoritative product identity
 ```
 
-Android build requirements: JDK 17 and Android SDK 35.
+See [Android setup](apps/mobile/README.md#build-from-a-checkout) for the Gradle wrapper, SDK and native toolchain.
 
 ```bash
 cd apps/mobile

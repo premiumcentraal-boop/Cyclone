@@ -5,6 +5,7 @@ The live documents describe Cyclone as it is today. Release notes and history ar
 ## How Cyclone works
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): the system's shape and runtime boundaries.
+- [Android ownership map](architecture/android.md): source layout, modules and quick validation.
 - [`DEVELOPMENT.md`](DEVELOPMENT.md): local development and validation.
 - [`OBSERVATION_CONTRACT.md`](OBSERVATION_CONTRACT.md) and [`SESSION_CONTRACT.md`](SESSION_CONTRACT.md): what the phone
   observes and how a session is identified.

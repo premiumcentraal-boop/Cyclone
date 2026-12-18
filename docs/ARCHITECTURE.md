@@ -5,7 +5,8 @@ Cyclone is an Android-first agent system. The phone owns perception, action poli
 ## Product components
 
 ### `apps/mobile`
-The Android app (`com.cyclone.mobile`). It contains:
+The Android app (`com.cyclone.mobile`). See the [Android ownership map](architecture/android.md) for entry points,
+module boundaries and verification. It contains:
 
 - Android Accessibility observation and action tooling
 - the canonical `PhoneToolExecutor` mutation path

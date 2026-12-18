@@ -1,6 +1,7 @@
 # Cyclone Mobile agent guide
 
-This module is the Android product. Keep changes focused on the current runtime and its tests.
+This is the Android product. Start with [the Android ownership map](../../docs/architecture/android.md) and
+[build setup](README.md#build-from-a-checkout). Keep changes focused on the current runtime and its tests.
 
 ## Invariants
 

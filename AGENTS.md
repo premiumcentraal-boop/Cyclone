@@ -1,6 +1,6 @@
 # Cyclone coding-agent guide
 
-Cyclone's active baseline is the official V5 developer alpha (5.0.0-alpha.1). Android is the execution engine; the optional web-only PC gateway serves Glass and CLI. The retired Cyclone One native desktop window and old Core/Desktop control plane remain retired. Do not reconstruct retired versions or experiments unless explicitly requested for historical research.
+Cyclone's baseline is V5; [release/version.toml](release/version.toml) is the checkout's version authority. Android is the execution engine; PC surfaces use the gateway. The retired Cyclone One native desktop window and old Core/Desktop control plane remain retired. Do not reconstruct retired versions or experiments unless explicitly requested for historical research.
 
 ## Read first
 
@@ -61,7 +61,12 @@ changed, and `components.glass` only when `apps/glass` changed; add `docs/releas
 `.github/workflows/v5-publish.yml` builds and smoke-tests the Windows package on a Windows runner (install into a
 scratch profile, `cyclone version`, the runtime serving Glass and the authenticated `/v1/pc/*` routes), waits for
 Mobile CI on that commit, signs the APK with the rotated key, builds the Glass zip and publishes, with every file's
-SHA-256 in `release-manifest.json`. No RC branch and no per-release publisher. Do not push other commits to the dev
+SHA-256 in `release-manifest.json`. Private staging and RC branches may exist; their existence does not
+authorize publishing. Historical alpha-specific workflows are not the current release lane.
+
+`mobile-ci.yml` builds an unsigned candidate. Only an explicitly authorized protected owner-test run signs a
+private artifact; that is separate from the public publisher. A private receipt's `publication_authorized` value
+is not a workflow guard. Do not trigger publishing as part of ordinary build or test work. Do not push other commits to the dev
 branch until the publish finishes (Mobile CI cancels in-progress runs per branch).
 
 Owners install by double-clicking `Cyclone-Setup-<product_version>.exe` (since alpha.48: NSIS, per user, no admin,
