@@ -47,6 +47,9 @@ class CrossAppWorkingIndicatorTest {
         assertTrue(captured.contains("TaskCommands.send(context, id, com.cyclone.mobile.task.TaskCommand.Stop)"))
         assertTrue(captured.contains("OverlayUserAction.STOP_TASK, expectedTaskId = snapshot.sessionId"))
         assertTrue(chrome.contains("onStop = { if (runCurrent()) stopCaptured() }"))
+        // The released Cyclone Blue appearance is wired into the same overlay, not a second control path.
+        assertTrue(chrome.contains("palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT"))
+        assertTrue(chrome.contains("accent = GlassAccent, framed = false"))
         assertFalse(chrome.contains("onAction(OverlayUserAction.STOP_TASK)"))
         assertTrue(chrome.contains("OverlayGesturePassthrough.injectedRecently()"))
         assertTrue(composer.contains("CustomAccessibilityAction(\"Stop request\""))

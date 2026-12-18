@@ -56,7 +56,6 @@ private val azure=Color(0xff4a8dff)
 private val sky=GlassPalette.ASK_COBALT.glow
 private val bright=GlassPalette.ASK_COBALT.rim
 private val low=Color(0xffacb9cc)
-private val smoke=GlassPalette.VEIL
 
 /** Home / Ask owner adapter. Recheck live identity and eligibility even if the pointer outlives a recompose.
  * No global stop, approval, resume-after-secret, direct engine control or override switch. */
@@ -147,10 +146,12 @@ private val smoke=GlassPalette.VEIL
     val done=steps.filter{it.state==SemanticStepState.DONE}.takeLast(2)
     val lightSurface=false
     val bright=GlassPalette.ASK_COBALT.rim
-    val low=Color(0xffacb9cc)
+    // The overlay's secondary ink: it stays readable where the blue glass is most see-through (over a white app).
+    val low=GlassMuted
     val sky=GlassPalette.ASK_COBALT.glow
     val glass=rememberBlurPanel(radius)
-    val coat=Modifier.fillMaxWidth().then(glass.modifier).tiltGlass(radius,palette=smoke,lift=glass.lift)
+    // Classic's run card is the one seen most over other apps: Cyclone blue, like the Ask bar (Glass keeps its veil).
+    val coat=Modifier.fillMaxWidth().then(glass.modifier).tiltGlass(radius,palette=hostGlassPalette(),lift=glass.lift)
     BoxWithConstraints(coat){
         // A large-type reader should not get two-character line breaks beside Cy. At small widths
         // move the same avatar up beside the status, leaving the full interior width to real step text.

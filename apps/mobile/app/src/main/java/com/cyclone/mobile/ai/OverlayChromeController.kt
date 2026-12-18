@@ -1171,6 +1171,7 @@ class OverlayChromeController(
             }
             // Clear any session the recognizer still holds, so starting never fails as busy.
             val epoch=glassAudio.begin()
+            com.cyclone.mobile.ui.overlay.DictationLevel.clear()
             recognizer.cancel()
             recognizer.setRecognitionListener(OverlayRecognitionListener(epoch))
             voiceSession = true
@@ -1231,13 +1232,15 @@ class OverlayChromeController(
     private inner class OverlayRecognitionListener(private val epoch:Long) : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) { if(voiceSession) glassAudio.ready(epoch) }
         override fun onBeginningOfSpeech() { if(voiceSession) glassAudio.input(epoch) }
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        // Classic's dictation tide moves with this loudness number (no sound is kept); a stale recognizer's is ignored.
+        override fun onRmsChanged(rmsdB: Float) { if (voiceSession && glassAudio.current(epoch)) com.cyclone.mobile.ui.overlay.DictationLevel.rms(rmsdB) }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() { glassAudio.finish(epoch) }
+        override fun onEndOfSpeech() { glassAudio.finish(epoch); com.cyclone.mobile.ui.overlay.DictationLevel.clear() }
 
         override fun onError(error: Int) {
             if(!glassAudio.current(epoch)) return
             glassAudio.clear(epoch)
+            com.cyclone.mobile.ui.overlay.DictationLevel.clear()
             voiceSession = false
             val message = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Try speaking again."
@@ -1251,6 +1254,7 @@ class OverlayChromeController(
         override fun onResults(results: Bundle?) {
             if(!glassAudio.current(epoch)) return
             glassAudio.clear(epoch)
+            com.cyclone.mobile.ui.overlay.DictationLevel.clear()
             voiceSession = false
             val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             // Plan 65 R1: the words wait in the field for Send; their decision can be ready by then.

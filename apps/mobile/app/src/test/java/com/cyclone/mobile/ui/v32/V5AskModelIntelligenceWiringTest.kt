@@ -75,7 +75,13 @@ class V5AskModelIntelligenceWiringTest {
         assertTrue(voice.contains("DriveOrb("))
         assertTrue(voice.contains("AskRoundChip("))
         assertTrue(live.contains("GlassPalette.ASK_COBALT"))
-        assertTrue(live.contains("DriveOrb(face.motion, level, face.warm"))
+        // Live voice is the Ask card turned blue: the tide moves with the voice; the old orb panel is gone.
+        assertTrue(live.contains("rememberVoiceTide(level = {"))
+        assertTrue(live.contains(".voiceTide(tide, radius, warm = face.warm)"))
+        assertTrue(live.contains("VoiceBars(tide, face.warm)"))
+        assertTrue(live.contains("contentDescription = \"Cyclone voice\""))
+        assertTrue(live.contains("val radius = OverlayStackGeometry.BAR_RADIUS_DP.dp"))
+        assertFalse(live.contains("DriveOrb("))
         assertTrue(live.contains("onClick = onStop"))
         assertTrue(live.contains("onClick = onNotNow"))
     }

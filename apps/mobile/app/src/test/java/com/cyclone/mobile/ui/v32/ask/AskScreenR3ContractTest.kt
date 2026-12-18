@@ -67,13 +67,17 @@ class AskScreenR3ContractTest {
         val tilt = source("com/cyclone/mobile/ui/overlay/glass/TiltGlass.kt")
         assertTrue(tilt.contains("SMOKE(Triple(Color(0xFF1C1E23)"))
         assertTrue(tilt.contains("val LocalGlassPalette = androidx.compose.runtime.staticCompositionLocalOf { GlassPalette.VEIL }"))
-        // Task details retain their host palette. The compact working mascot explicitly uses the Ask bar's cobalt.
+        // Task details retain their host palette (Classic's blue only where the host is the overlay's default veil).
+        // The compact working mascot explicitly uses the Ask bar's cobalt.
         val stack = source("com/cyclone/mobile/ui/overlay/OverlayGlassStack.kt")
-        assertEquals(4, Regex("palette = LocalGlassPalette.current").findAll(stack).count())
+        assertEquals(4, Regex("palette = hostGlassPalette\\(\\)").findAll(stack).count())
+        val host = stack.substringAfter("internal fun hostGlassPalette()").substringBefore("/** Plan 27 geometry")
+        assertTrue(host.contains("val host = LocalGlassPalette.current"))
+        assertTrue(host.contains("host == com.cyclone.mobile.ui.overlay.glass.GlassPalette.VEIL && !waterSelected()"))
         val compact = stack.substringAfter("internal fun WhisperCapsule(").substringBefore("// ---- Needs you")
         assertTrue(compact.contains("GlassPalette.ASK_COBALT"))
         assertTrue(compact.contains("accent = palette.glow"))
-        assertFalse(compact.contains("palette = LocalGlassPalette.current"))
+        assertFalse(compact.contains("palette = hostGlassPalette()"))
         assertFalse(source("com/cyclone/mobile/ui/overlay/OverlayChrome.kt").contains("LocalGlassPalette provides"))
     }
 

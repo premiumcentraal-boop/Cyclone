@@ -65,7 +65,7 @@ import com.cyclone.mobile.ui.overlay.GlassCapsuleButton
 import com.cyclone.mobile.ui.overlay.GlassDim
 import com.cyclone.mobile.ui.overlay.GlassInk
 import com.cyclone.mobile.ui.overlay.GlassMuted
-import com.cyclone.mobile.ui.overlay.GlassTeal
+import com.cyclone.mobile.ui.overlay.GlassAccent
 import com.cyclone.mobile.ui.overlay.OverlayStackGeometry
 import com.cyclone.mobile.ui.overlay.glass.FollowPhoneLight
 import com.cyclone.mobile.ui.overlay.glass.GlassRoundButton
@@ -229,7 +229,7 @@ private fun SetupCardBody(
             if (on) {
                 Text(
                     SetupCopy.ON, Modifier.veilPill().padding(horizontal = 12.dp, vertical = 5.dp),
-                    color = GlassTeal, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = GlassAccent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -276,7 +276,7 @@ private fun FocusedPhoneSetup(
         }
         Button(
             onClick = onPrimary, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = GlassTeal, contentColor = Color(0xFF052528)),
+            colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = com.cyclone.mobile.ui.overlay.GlassAccentInk),
         ) {
             Text(primary, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center)

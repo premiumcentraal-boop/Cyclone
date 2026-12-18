@@ -28,10 +28,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -62,8 +62,9 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.cyclone.mobile.CycloneAccessibilityService
 import com.cyclone.mobile.ai.OverlayComposeLifecycle
 import com.cyclone.mobile.ui.overlay.glass.TiltGlassTheme
+import com.cyclone.mobile.ui.overlay.glass.litRim
+import com.cyclone.mobile.ui.overlay.glass.pressGlow
 import com.cyclone.mobile.ui.overlay.glass.tiltGlass
-import com.cyclone.mobile.ui.overlay.glass.veilPill
 import com.cyclone.mobile.voice.ButtonSpot
 import com.cyclone.mobile.voice.DriverMode
 import com.cyclone.mobile.voice.VoiceFace
@@ -458,7 +459,7 @@ object DriverOverlay {
             DriverButtonFace(face, level, buttonDp.dp)
         }
 
-        /** The dim: the overlay's smoke (graphite, no teal), deepest behind the panel; it fades in on the overlay's spring. */
+        /** The dim: black falling to Cyclone blue's night at the bottom, deepest behind the card; it fades in on the overlay's spring. */
         @Composable
         private fun DimContent() {
             val shade = remember { androidx.compose.animation.core.Animatable(if (OverlayLite.active) DIM else 0f) }
@@ -474,7 +475,8 @@ object DriverOverlay {
         @Composable
         private fun PanelContent() {
             val turn by session.turn.collectAsState()
-            val level by session.level.collectAsState()
+            // Read only while the tide draws: a louder voice redraws the card, it never recomposes it.
+            val level = session.level.collectAsState()
             val face = remember(turn) { VoiceFace.of(turn) }
             val premium=com.cyclone.mobile.ui.overlay.water.waterSelected()
             val receipt=if(premium && turn.taskLive){
@@ -497,7 +499,7 @@ object DriverOverlay {
             val rise = if (OverlayLite.active) fadeIn(OverlayMotion.float)
                 else fadeIn(OverlayMotion.float) + androidx.compose.animation.expandVertically(OverlayMotion.size, expandFrom = Alignment.Bottom)
             AnimatedVisibility(enter, enter = rise) {
-                AiModePanel(panelFace, level, onOrb = session::tap, onStop = session::stop, onNotNow = session::notNow,audio=audio)
+                AiModePanel(panelFace, { level.value }, onOrb = session::tap, onStop = session::stop, onNotNow = session::notNow,audio=audio)
             }
         }
 
@@ -579,73 +581,87 @@ object DriverOverlay {
     }
 
     const val HOLD_TO_MOVE_MS = 1_000L
-    /** How dark the dim gets; [SMOKE] is the overlay's graphite (the VEIL glass body). */
+    /** How dark the dim gets; [SMOKE] is Cyclone blue's night, where the tide comes in from. */
     private const val DIM = 0.46f
-    private val SMOKE = Color(0xFF08090B)
+    private val SMOKE = Color(0xFF050F23)
     /** Live voice from the Ask bar closes this long after the conversation (and its task) is over. */
     const val LIVE_CLOSE_AFTER_MS = 2_500L
 }
 
 /**
- * Live voice's panel: the Ask overlay's card (its glass, 30 dp corners, 16 dp side margins, grabber and padding), with
- * the status, the captions on veil pills, the orb, Stop and "Not now". Glanceable: large type, two lines at most. It
- * grows and shrinks with its words on the overlay's spring (still in Lite).
+ * Live voice's card (the Classic blue redesign): the Ask Cyclone card itself, in Cyclone blue. It sits where the Ask
+ * bar sits, with the Ask bar's size and corners, and a blue tide rolls in from the bottom and moves with the voice
+ * ([voiceTide]); the edge keeps the Classic tilt shine. In the bar: the talk button (its bars move with the voice),
+ * Cyclone's line in large type, and Stop. The owner's words appear above the bar, and the card grows to hold them (on
+ * the overlay's spring; still in Lite). When Cyclone asks, "Not now" and Stop share a row under it.
  */
 @Composable
-internal fun AiModePanel(face: VoiceFace, level: Float, onOrb: () -> Unit, onStop: () -> Unit, onNotNow: () -> Unit, audio:com.cyclone.mobile.voice.GlassAudio=com.cyclone.mobile.voice.GlassAudio.QUIET) {
-    val radius = OverlayStackGeometry.CARD_RADIUS_DP.dp
+internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit, onStop: () -> Unit, onNotNow: () -> Unit, audio:com.cyclone.mobile.voice.GlassAudio=com.cyclone.mobile.voice.GlassAudio.QUIET) {
+    val radius = OverlayStackGeometry.BAR_RADIUS_DP.dp
     val palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
+    val access = com.cyclone.mobile.ui.overlay.water.waterAccess()
+    val live by androidx.compose.runtime.rememberUpdatedState(face.motion)
+    val tide = rememberVoiceTide(level = {
+        VoiceTide.audible(live == com.cyclone.mobile.voice.OrbMotion.LISTEN, live == com.cyclone.mobile.voice.OrbMotion.SPEAK, level())
+    })
     Column(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-            .tiltGlass(radius, dots = !OverlayLite.active, palette = palette)
-            .then(if(audio.active)Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(radius))
-                .then(vocalGlass(audio,com.cyclone.mobile.ui.overlay.water.waterAccess().let{it.noMotion||it.extendedContrast}||OverlayLite.active))else Modifier)
+            .tiltGlass(radius, dots = !OverlayLite.active, thin = true, palette = palette)
+            .voiceTide(tide, radius, warm = face.warm)
+            .then(if(audio.active)Modifier.clip(com.kyant.capsule.ContinuousRoundedRectangle(radius))
+                .then(vocalGlass(audio,access.noMotion||access.extendedContrast||OverlayLite.active))else Modifier)
             .then(if (OverlayLite.active) Modifier else Modifier.animateContentSize(OverlayMotion.size))
-            .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(10.dp),
     ) {
-        Box(Modifier.padding(bottom = 14.dp).size(32.dp, 3.dp).background(palette.sheen.copy(alpha = 0.38f), androidx.compose.foundation.shape.CircleShape))
-        // The small status word shows only when no caption already says it (never "LISTENING" over "Listening…").
-        if (face.showStatus) {
-            Text(face.status.uppercase(), color = if (face.warm) GlassWarm else palette.sheen, fontSize = 12.sp, letterSpacing = 1.6.sp,
-                fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
+        // The owner's words, above the bar: quieter than Cyclone's line, two lines at most.
+        AnimatedVisibility(face.you.isNotBlank(), enter = OverlayMotion.unfold(), exit = OverlayMotion.fold()) {
+            Text(face.you, Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+                color = palette.sheen, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
         }
-        // The owner's words in the Ask field's type; Cyclone's line in the overlay's question type, a step larger.
-        if (face.you.isNotBlank()) {
-            Caption(face.you, palette.sheen, 17, FontWeight.Medium)
-            Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                Modifier.size(46.dp)
+                    .pressGlow(interaction)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .litRim()
+                    .clickable(interaction, indication = null, role = Role.Button, onClick = onOrb)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Cyclone voice"
+                        stateDescription = face.stateDescription
+                        onClick(label = "Talk") { onOrb(); true }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (face.motion == com.cyclone.mobile.voice.OrbMotion.CALM)
+                    androidx.compose.material3.Icon(com.cyclone.mobile.ui.CycloneIcons.Mic, null, Modifier.size(22.dp),
+                        tint = if (face.warm) GlassWarm else Color.White)
+                else VoiceBars(tide, face.warm)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                // The small status word shows only when no line already says it (never "LISTENING" over "Listening…").
+                if (face.showStatus) Text(face.status.uppercase(), color = if (face.warm) GlassWarm else palette.sheen,
+                    fontSize = 11.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(face.cyclone.ifBlank { face.status }, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = palette.rim, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (!face.notNow) GlassCapsuleButton("Stop", primary = true, onClick = onStop, modifier = Modifier.height(46.dp),
+                primaryTint = StopFace, primaryInk = StopInk)
         }
-        if (face.cyclone.isNotBlank()) Caption(face.cyclone, palette.rim, 21, FontWeight.Medium)
-        Spacer(Modifier.height(10.dp))
-        val interaction = remember { MutableInteractionSource() }
-        Box(
-            Modifier.size(128.dp)
-                .clickable(interaction, indication = null, role = Role.Button, onClick = onOrb)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = "Cyclone voice"
-                    stateDescription = face.stateDescription
-                    onClick(label = "Talk") { onOrb(); true }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            DriveOrb(face.motion, level, face.warm, Modifier.size(128.dp), palette = palette)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-            if (face.notNow) GlassCapsuleButton("Not now", primary = false, onClick = onNotNow, modifier = Modifier.weight(1f).height(52.dp), secondaryInk = palette.rim)
-            GlassCapsuleButton("Stop", primary = true, onClick = onStop, modifier = Modifier.weight(1f).height(52.dp),
-                primaryTint = palette.glow, primaryInk = palette.body.third)
+        if (face.notNow) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassCapsuleButton("Not now", primary = false, onClick = onNotNow, modifier = Modifier.weight(1f).height(48.dp), secondaryInk = palette.rim)
+            GlassCapsuleButton("Stop", primary = true, onClick = onStop, modifier = Modifier.weight(1f).height(48.dp),
+                primaryTint = StopFace, primaryInk = StopInk)
         }
     }
 }
 
-@Composable
-private fun Caption(text: String, color: Color, sizeSp: Int, weight: FontWeight) {
-    Box(Modifier.widthIn(max = 560.dp).veilPill().padding(horizontal = 18.dp, vertical = 8.dp)
-        .semantics { liveRegion = LiveRegionMode.Polite }) {
-        Text(text, color = color, fontSize = sizeSp.sp, lineHeight = (sizeSp + 6).sp, fontWeight = weight, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-    }
-}
+/** Stop on the blue tide: a white capsule with deep blue words, the one solid thing on the card. */
+private val StopFace = Color(0xFFF3F6FF)
+private val StopInk = Color(0xFF133C8B)

@@ -96,6 +96,9 @@ class CycloneLiteRenderContractTest {
         assertEquals(2, Regex("""if \(!still\) rememberInfiniteTransition""").findAll(drive).count())
         assertTrue(drive.contains("val voice = levelAnimation?.value ?: levelNow"))
         assertTrue(src("ui/overlay/PlanePill.kt").contains("if (!lite && look == PlanePillLook.SWITCHING) rememberInfiniteTransition"))
-        assertTrue(src("ui/overlay/glass/GlassKit.kt").contains("!com.cyclone.mobile.ui.overlay.OverlayLite.active) rememberInfiniteTransition"))
+        // The voice button has no loop at all now (a solid button while listening); its one fade is instant in Lite.
+        val voice = src("ui/overlay/glass/GlassKit.kt").substringAfter("fun VoiceOrbButton(").substringBefore("/** The voice button's soft glass disc")
+        assertFalse(voice.contains("rememberInfiniteTransition"))
+        assertTrue(voice.contains("tween(if (com.cyclone.mobile.ui.overlay.OverlayLite.active) 0 else VOICE_ON_MS)"))
     }
 }
