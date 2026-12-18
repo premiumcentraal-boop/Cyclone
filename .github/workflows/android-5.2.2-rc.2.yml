@@ -1,5 +1,6 @@
 name: Build and publish Cyclone 5.2.2 RC2 (Cyclone Blue)
-# Runs when this file changes on the 5.2.2 RC2 release branch; the signed APK publishes as a prerelease.
+# Runs when a new commit on the 5.2.2 RC2 release branch changes this file (push the release branch before any
+# other branch carries that commit); the signed APK publishes as a prerelease.
 on:
   push:
     branches: [release/android-v5.2.2-rc.2]
