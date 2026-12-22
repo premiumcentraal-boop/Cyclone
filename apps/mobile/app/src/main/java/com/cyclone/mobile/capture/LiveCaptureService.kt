@@ -22,6 +22,9 @@ import com.cyclone.mobile.runtime.session.ExecutionBackendKind
 import com.cyclone.mobile.ai.vision.live.FrameSourceType
 import com.cyclone.mobile.ai.vision.live.LiveVisionRuntime
 import com.cyclone.mobile.runtime.session.ExecutionSession
+import com.cyclone.mobile.share.LanShareServer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** User-selected content is read-only context; only explicit whole-display consent supplies control frames. */
 class LiveCaptureService : Service() {
@@ -38,6 +41,9 @@ class LiveCaptureService : Service() {
     private var startedAt = 0L
     private var lastFingerprint: Long? = null
     @Volatile private var closing = false
+    // Only while a PC watches the video; see ScreenSplitter. Touched on [handler] only.
+    private var splitter: ScreenSplitter? = null
+    private val videos = mutableListOf<Video>()
     private val watchdog = object : Runnable {
         override fun run() {
             if (closing) return
@@ -72,6 +78,7 @@ class LiveCaptureService : Service() {
         override fun onCapturedContentResize(width: Int, height: Int) {
             if (!closing && width > 0 && height > 0 && display != null) {
                 // Old dimensions must never survive rotation or selected-app resizing.
+                endVideos()
                 revision = LiveVisionRuntime.startSource(sessionId, 0, FrameSourceType.MEDIA_PROJECTION)
                 LiveCaptureSessionManager.transition(generation, ScreenSharePhase.STARTING)
                 startedAt = SystemClock.uptimeMillis()
@@ -132,9 +139,86 @@ class LiveCaptureService : Service() {
             startedAt = SystemClock.uptimeMillis()
             handler.postDelayed(watchdog, 1_000)
             // Whole-screen sharing also serves linked PCs over Wi-Fi (view-only, AnyDesk-style); it stops with this service.
+            current = this
             if (sessionId == SESSION) runCatching { com.cyclone.mobile.share.LanShareRuntime.start(applicationContext) }
         } catch (_: RuntimeException) { fail("Could not start screen sharing. Please try again.") }
         return START_NOT_STICKY
+    }
+
+    private inner class Video(val watcher: LanShareServer.VideoWatcher) : LanShareServer.VideoFeed {
+        var encoder: ScreenVideoEncoder? = null
+        var output: ScreenSplitter.Output? = null
+        override fun quality(bitrate: Int) { encoder?.quality(bitrate) }
+        override fun close() { handler.post { if (videos.remove(this)) { release(); if (videos.isEmpty()) unsplit() } } }
+        fun release() {
+            output?.let { runCatching { splitter?.remove(it) } }
+            encoder?.close()
+        }
+    }
+
+    private fun openVideo(longEdge: Int, fps: Int, bitrate: Int, watcher: LanShareServer.VideoWatcher): LanShareServer.VideoFeed? {
+        var made: Video? = null
+        val done = CountDownLatch(1)
+        handler.post {
+            if (!closing && display != null && sessionId == SESSION) {
+                val video = Video(watcher)
+                try {
+                    val split = splitter ?: split()
+                    val screen = reader!!
+                    val encoder = ScreenVideoEncoder(screen.width, screen.height, longEdge, fps, bitrate, watcher::begun, watcher::packet,
+                        broken = { handler.post { if (video in videos) { video.close(); watcher.ended() } } })
+                    video.encoder = encoder
+                    videos += video
+                    video.output = ScreenSplitter.Output(encoder.surface, encoder.width, encoder.height, watcher::ready).also(split::add)
+                    made = video
+                } catch (_: Exception) {
+                    videos -= video
+                    video.release()
+                    if (videos.isEmpty()) unsplit()
+                }
+            }
+            done.countDown()
+        }
+        if (!done.await(8, TimeUnit.SECONDS)) {
+            handler.post { made?.close() } // it came too late; nobody would close it
+            return null
+        }
+        return made
+    }
+
+    private fun split(): ScreenSplitter {
+        val width = reader!!.width
+        val height = reader!!.height
+        val made = ScreenSplitter(width, height) { handler.post { endVideos(); unsplit() } }
+        splitter = made
+        attachReader(width, height)
+        var lastAt = 0L
+        made.add(ScreenSplitter.Output(reader!!.surface, width, height) {
+            val now = SystemClock.uptimeMillis()
+            (now - lastAt >= 90).also { if (it) lastAt = now }
+        })
+        display!!.surface = made.input
+        return made
+    }
+
+    /** Back to one output, the way it is without a video. */
+    private fun unsplit() {
+        val old = splitter ?: return
+        splitter = null
+        if (closing) { old.close(); return }
+        val width = reader!!.width
+        val height = reader!!.height
+        attachReader(width, height)
+        display?.surface = reader?.surface
+        old.close()
+    }
+
+    /** For a new size or the end of the share. Whoever watched is told, and may ask again. */
+    private fun endVideos() {
+        val gone = videos.toList()
+        videos.clear()
+        gone.forEach { it.release(); it.watcher.ended() }
+        if (gone.isNotEmpty()) unsplit()
     }
 
     private fun attachReader(width: Int, height: Int) {
@@ -183,6 +267,8 @@ class LiveCaptureService : Service() {
         handler.removeCallbacks(watchdog)
         // Serialize resource disposal after the last image callback.
         handler.post {
+            if (current === this) current = null
+            runCatching { endVideos() }
             runCatching { projection?.unregisterCallback(callback) }
             runCatching { display?.release() }
             runCatching { reader?.close() }
@@ -205,6 +291,12 @@ class LiveCaptureService : Service() {
                 LiveVisionRuntime.stopSource(sessionId)
         }
         val sampler = CaptureFrameSampler()
+        @Volatile private var current: LiveCaptureService? = null
+        /** The shared screen as video, for the Wi-Fi share. Needs the owner's running whole-screen share. */
+        val video = object : LanShareServer.VideoSource {
+            override fun open(longEdge: Int, fps: Int, bitrate: Int, watcher: LanShareServer.VideoWatcher) =
+                current?.openVideo(longEdge, fps, bitrate, watcher)
+        }
         const val CONTEXT_SESSION = "shared-context"
         fun stop(context: android.content.Context) {
             val state = LiveCaptureSessionManager.state.value

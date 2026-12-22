@@ -142,6 +142,8 @@ internal class LinkServer(
         val pcSig = hello.optString("pcSig")
         val lane = hello.optString("lane")
         if (lane != COMMANDS && lane != DATA) return refuse(output, "BAD_HELLO")
+        // Wi-Fi has its own queues: answers to commands go in a faster one than pictures, records and video.
+        if (lane == COMMANDS) runCatching { socket.trafficClass = 0xB8 }
         val version = if (lane == COMMANDS) VERSION else "$VERSION/$lane"
         if (trustId.isBlank() || pcNonce.length !in 16..64 || pcEph.isBlank() || pcSig.isBlank()) return refuse(output, "BAD_HELLO")
         val pcKey = trust.activePcPublicKey(trustId) ?: return refuse(output, "NOT_TRUSTED")

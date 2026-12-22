@@ -29,6 +29,11 @@ import javax.crypto.spec.SecretKeySpec
  * AES-256-GCM key per direction. Records after the handshake: 4-byte big-endian length + sealed payload; the payload's
  * first byte is its type ([TYPE_JPEG] frame or [TYPE_STATUS] JSON). Nothing here can control the phone: the channel
  * carries pixels out, never taps in.
+ *
+ * Video: a PC that can show it adds {video:{codec:"avc", longEdge, fps}} to its answer, and a phone that will send it adds
+ * {video:"avc"} to its own. [TYPE_VIDEO_START] is JSON with the size; [TYPE_VIDEO] is one byte of flags (1 = settings,
+ * 2 = can be shown on its own), the time the screen was drawn (8 bytes, microseconds) and H.264. The PC answers with one
+ * sealed record of 8 bytes: how many video records it has. That number is all a PC can say, and it only sets the quality.
  */
 object LanShareProtocol {
     const val VERSION = "cyclone-lan-share-v1"
@@ -36,6 +41,8 @@ object LanShareProtocol {
     const val MAX_RECORD_BYTES = 4 * 1024 * 1024
     const val TYPE_JPEG: Byte = 1
     const val TYPE_STATUS: Byte = 2
+    const val TYPE_VIDEO_START: Byte = 3
+    const val TYPE_VIDEO: Byte = 4
     private val random = SecureRandom()
 
     fun nonce(): String = b64(ByteArray(16).also(random::nextBytes))

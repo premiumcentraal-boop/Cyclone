@@ -30,6 +30,7 @@ import com.cyclone.mobile.ui.overlay.OverlayExternalInteraction
 import com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.cyclone.mobile.capture.LiveCaptureSessionManager
@@ -499,8 +500,9 @@ class OverlayChromeController(
                     if (!externalActive && isCompact(latest) && sharing.active &&
                         sharing.phase != com.cyclone.mobile.capture.ScreenSharePhase.REQUESTING_PERMISSION
                     ) {
-                        com.cyclone.mobile.ui.v32.CycloneV32Theme {
-                            androidx.compose.foundation.layout.Box(Modifier.padding(8.dp)) {
+                        // No page background: it made this window as tall as the screen.
+                        com.cyclone.mobile.ui.v32.CycloneV32Theme(drawBackground = false) {
+                            com.cyclone.mobile.ui.v32.CycloneSurface(Modifier.padding(8.dp).widthIn(max = 280.dp)) {
                                 ScreenSharePill(sharing) { LiveCaptureService.stop(service) }
                             }
                         }
@@ -510,8 +512,8 @@ class OverlayChromeController(
             val shareLayout = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_SECURE, PixelFormat.TRANSLUCENT,
+                // Not FLAG_SECURE: it holds no secret, and Android would black it out in the picture being shared.
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT,
             ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
             shareRoot = shareView
             try { addWindow(shareView, shareLayout) } catch (_: Exception) { dismiss() }

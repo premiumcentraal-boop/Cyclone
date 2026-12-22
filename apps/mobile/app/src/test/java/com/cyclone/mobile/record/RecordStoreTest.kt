@@ -77,6 +77,15 @@ class RecordStoreTest {
     }
 
     @Test
+    fun nothingComesAfterTheEnd() {
+        val store = store()
+        store.fill("run-1", 1)
+        store.end("run-1", JSONObject())
+        assertEquals(0L, store.append("run-1", "log", JSONObject()))
+        assertEquals(listOf(1L, 2L, 3L), numbers(store.read("run-1", 0, 10_000)))
+    }
+
+    @Test
     fun namesCannotLeaveTheFolder() {
         for (bad in listOf("../x1", "a/b/c", "", "run 1")) assertTrue(bad, runCatching { store().begin(bad, JSONObject()) }.isFailure)
         assertTrue(runCatching { store().read("../..", 0, 10) }.isFailure)

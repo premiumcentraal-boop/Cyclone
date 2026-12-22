@@ -35,9 +35,11 @@ internal class RecordStore(
         return true
     }
 
+    /** The event's number, or 0 if this record has ended. */
     @Synchronized
     fun append(id: String, kind: String, body: JSONObject): Long {
         val open = load(id) ?: return 0
+        if (!isOpen(id)) return 0 // "end" is the last event, also for a log line that was already on its way
         val n = open.ends.size + 1L
         val line = (body.put("n", n).put("at", wall()).put("up", up()).put("kind", kind).toString() + "\n").toByteArray(Charsets.UTF_8)
         open.events.appendBytes(line)

@@ -2,17 +2,21 @@ package com.cyclone.mobile.share
 
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.nio.ByteBuffer
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Serves the phone's screen to trusted PCs over Wi-Fi (see [LanShareProtocol]). View-only: it reads frames and writes
- * them out; it never accepts input. Runs only while the owner shares the whole screen (MediaProjection consent and
+ * them out; it never accepts input, apart from a PC's count of the video it received. Runs only while the owner shares the whole screen (MediaProjection consent and
  * its ongoing notification) and stops with it.
  */
 class LanShareServer(
@@ -21,11 +25,31 @@ class LanShareServer(
     private val frames: FrameSource,
     private val bindAddress: InetAddress? = null,
     private val preferredPort: Int = DEFAULT_PORT,
-    private val maxClients: Int = 2,
+    private val maxClients: Int = 3,
     private val frameIntervalMs: Long = 100,
     private val keepaliveMs: Long = 2_000,
     private val handshakeTimeoutMs: Int = 5_000,
+    private val video: VideoSource? = null,
 ) {
+    /** The screen as H.264. */
+    interface VideoSource {
+        /** Null when this phone can't right now; the PC then gets pictures. Calls come from the encoder's own threads. */
+        fun open(longEdge: Int, fps: Int, bitrate: Int, watcher: VideoWatcher): VideoFeed?
+    }
+
+    interface VideoWatcher {
+        fun begun(width: Int, height: Int)
+        fun ready(): Boolean
+        fun packet(data: ByteArray, ptsUs: Long, config: Boolean, key: Boolean)
+        /** The screen turned, or the encoder stopped. */
+        fun ended()
+    }
+
+    interface VideoFeed {
+        fun quality(bitrate: Int)
+        fun close()
+    }
+
     /** A PC the phone trusts right now, or null (unknown or logged out). */
     fun interface TrustLookup {
         fun activePcPublicKey(trustId: String): String?
@@ -124,11 +148,15 @@ class LanShareServer(
         val pcKey = trust.activePcPublicKey(trustId) ?: return refuse(output, "NOT_TRUSTED")
         val transcript = LanShareProtocol.transcript(identity.phoneId, trustId, phoneNonce, pcNonce, phoneEph, pcEph)
         if (!verify(pcKey, transcript, pcSig)) return refuse(output, "BAD_SIGNATURE")
-        writeLine(output, JSONObject().put("ok", true).put("phoneSig", identity.sign(transcript)))
+        val wish = hello.optJSONObject("video")?.takeIf { video != null && it.optString("codec") == "avc" }
+        writeLine(output, JSONObject().put("ok", true).put("phoneSig", identity.sign(transcript))
+            .apply { if (wish != null) put("video", "avc") })
 
         val shared = LanShareProtocol.ecdh(ephemeral.private, LanShareProtocol.decodePublicKey(pcEph))
-        val sealer = LanShareProtocol.Sealer(LanShareProtocol.deriveKeys(shared, transcript).phoneToPc)
+        val keys = LanShareProtocol.deriveKeys(shared, transcript)
+        val sealer = LanShareProtocol.Sealer(keys.phoneToPc)
         socket.soTimeout = 0
+        if (wish != null) serveVideo(socket, input, output, sealer, LanShareProtocol.Opener(keys.pcToPhone), wish)
         var lastFrame = 0L
         var lastSent = System.currentTimeMillis()
         while (running && !socket.isClosed) {
@@ -146,6 +174,75 @@ class LanShareServer(
             Thread.sleep(frameIntervalMs)
         }
     }
+
+    private class Piece(val type: Byte, val body: ByteArray)
+
+    /** Video until the PC leaves. Returns early only when this phone can't make it (any more); pictures take over then. */
+    private fun serveVideo(socket: Socket, input: InputStream, output: DataOutputStream, sealer: LanShareProtocol.Sealer,
+                           opener: LanShareProtocol.Opener, wish: JSONObject) {
+        val longEdge = wish.optInt("longEdge", 0).coerceIn(0, 8_192)
+        val fps = wish.optInt("fps", 30).coerceIn(1, 60)
+        val pace = VideoPace(maxBps = if (longEdge in 1..720) 1_500_000 else 12_000_000)
+        val queue = LinkedBlockingQueue<Piece>()
+        Thread({
+            try {
+                val data = DataInputStream(input)
+                while (true) {
+                    require(data.readInt() == 36) { "only a count is accepted" }
+                    val count = opener.open(ByteArray(36).also { data.readFully(it) })
+                    pace.confirmed(ByteBuffer.wrap(count).long, now())
+                }
+            } catch (_: Exception) {
+                runCatching { socket.close() } // the PC left, or sent something it may not send
+                queue += Piece(ENDED, ByteArray(0))
+            }
+        }, "cyclone-lan-share-count").apply { isDaemon = true }.start()
+
+        while (running && !socket.isClosed) {
+            var made = false
+            var lastAt = 0L
+            val feed = video!!.open(longEdge, fps, pace.bitrate, object : VideoWatcher {
+                override fun begun(width: Int, height: Int) {
+                    queue += Piece(LanShareProtocol.TYPE_VIDEO_START,
+                        JSONObject().put("width", width).put("height", height).put("fps", fps).toString().toByteArray(Charsets.UTF_8))
+                }
+                override fun ready(): Boolean {
+                    val at = now()
+                    if (at - lastAt < 1_000 / fps - 3 || !pace.ready(at)) return false
+                    lastAt = at
+                    return true
+                }
+                override fun packet(data: ByteArray, ptsUs: Long, config: Boolean, key: Boolean) {
+                    val flags = (if (config) 1 else 0) or (if (key) 2 else 0)
+                    val body = ByteBuffer.allocate(9 + data.size).put(flags.toByte()).putLong(ptsUs).put(data).array()
+                    synchronized(pace) { // counted in the order they are sent
+                        pace.sent(body.size, if (config) now() else ptsUs / 1_000, now())
+                        queue += Piece(LanShareProtocol.TYPE_VIDEO, body)
+                    }
+                    made = made || !config
+                }
+                override fun ended() { queue += Piece(ENDED, ByteArray(0)) }
+            }) ?: return
+            var toldAt = now()
+            try {
+                while (running && !socket.isClosed) {
+                    val piece = queue.poll(keepaliveMs, TimeUnit.MILLISECONDS)
+                    if (piece?.type == ENDED) break
+                    if (piece != null) writeRecord(output, sealer.seal(byteArrayOf(piece.type) + piece.body))
+                    feed.quality(pace.bitrate)
+                    if (now() - toldAt >= keepaliveMs) {
+                        toldAt = now()
+                        val status = JSONObject().put("type", "keepalive").put("behindMs", pace.behindMs).put("kbps", pace.bitrate / 1_000)
+                        writeRecord(output, sealer.seal(byteArrayOf(LanShareProtocol.TYPE_STATUS) + status.toString().toByteArray(Charsets.UTF_8)))
+                    }
+                }
+            } finally { feed.close() }
+            if (!made) return
+        }
+    }
+
+    /** The clock Android stamps screen pictures with. */
+    private fun now() = System.nanoTime() / 1_000_000
 
     private fun refuse(output: DataOutputStream, code: String) {
         runCatching { writeLine(output, JSONObject().put("ok", false).put("code", code)) }
@@ -183,5 +280,6 @@ class LanShareServer(
 
     companion object {
         const val DEFAULT_PORT = 47823
+        private const val ENDED: Byte = 0
     }
 }

@@ -34,11 +34,16 @@ import java.util.concurrent.atomic.AtomicInteger
 internal object RunRecords {
     private const val PREFS = "cyclone_run_records"
     private const val QUIET_MS = 10 * 60_000L
+    private const val SAME_MS = 3_000L
 
     private class Run(val id: String, val key: String, val trace: String?, val startedAt: Long) {
         val lost = AtomicInteger(0)
         @Volatile var lastFingerprint = ""
         @Volatile var lastScreen = 0L
+        // The last real picture: its screen, and what the phone's screen was at that time.
+        var shotOf = 0L
+        var shotGeneration = -1L
+        var shotAt = 0L
         @Volatile var lastUse = SystemClock.elapsedRealtime()
         @Volatile var logs: java.lang.Process? = null
         var unsubscribe: () -> Unit = {}
@@ -129,14 +134,14 @@ internal object RunRecords {
         run?.takeIf { it.trace == null && SystemClock.elapsedRealtime() - it.lastUse > QUIET_MS }?.let { end(it.key, "quiet for 10 minutes") }
     }
 
-    private fun add(to: Run, kind: String, body: () -> JSONObject) {
+    private fun add(to: Run, kind: String, written: (Long) -> Unit = {}, body: () -> JSONObject) {
         to.lastUse = SystemClock.elapsedRealtime()
         try {
             worker.execute {
                 runCatching {
                     val missed = to.lost.getAndSet(0)
                     if (missed > 0) store?.append(to.id, "lost", JSONObject().put("events", missed).put("why", "the phone was too busy"))
-                    store?.append(to.id, kind, body())
+                    written(store?.append(to.id, kind, body()) ?: 0)
                 }.onFailure { to.lost.incrementAndGet() }
             }
         } catch (_: RejectedExecutionException) {
@@ -163,8 +168,9 @@ internal object RunRecords {
                 .put("display", payload.optJSONObject("display")?.let { JSONObject(it.toString()) }).put("rotation", evidence?.opt("rotation"))
                 .put("lookMs", evidence?.opt("captureDurationMs")).put("lookedAt", System.currentTimeMillis())
             val app = context.applicationContext
-            add(to, "screen") { screen(app, to, body, nodes, packageName, fingerprint) }
-            worker.execute { runCatching { picture(app, to, nodes, packageName, fingerprint, generation, shot) } }
+            var of = 0L // both steps run on the one background thread, but other events may come between them
+            add(to, "screen", { of = it }) { screen(app, to, body, nodes, packageName, fingerprint) }
+            worker.execute { runCatching { if (of > 0) picture(app, to, of, nodes, packageName, fingerprint, generation, shot) } }
         }
     }
 
@@ -196,15 +202,20 @@ internal object RunRecords {
     // -- pictures ---------------------------------------------------------------------------------------------------------
 
     /** The full-size picture of the look just written, or why there is none. */
-    private fun picture(context: Context, to: Run, nodes: JSONArray, packageName: String, fingerprint: String, generation: Long, taken: String?) {
-        val made = store ?: return
-        val of = made.read(to.id, 0, 0).getLong("last")
+    private fun picture(context: Context, to: Run, of: Long, nodes: JSONArray, packageName: String, fingerprint: String, generation: Long, taken: String?) {
+        val made = store?.takeIf { it.isOpen(to.id) } ?: return
         val same = fingerprint.isNotBlank() && fingerprint == to.lastFingerprint
         fun none(why: String) { made.append(to.id, "picture", JSONObject().put("of", of).put("missing", why)) }
         if (RecordPrivacy.isPrivate(packageName, label(context, packageName), nodes)) return none("private screen")
         to.lastFingerprint = fingerprint
         if (!same) to.lastScreen = of
         if (RecordPrivacy.showsSecret(nodes)) return none("a code or secret is on the screen")
+        // Nothing on the screen moved since the last picture: that one shows this look too.
+        val clock = SystemClock.elapsedRealtime()
+        if (same && to.shotOf > 0 && generation == to.shotGeneration && DeviceState.uiGeneration() == generation && clock - to.shotAt < SAME_MS) {
+            made.append(to.id, "picture", JSONObject().put("of", of).put("sameAs", to.shotOf))
+            return
+        }
         // Behind on work: the newest look matters more than a late picture of an old one.
         if (taken == null && worker.queue.size > 40) return none("the phone was too busy")
         val started = System.currentTimeMillis()
@@ -222,7 +233,8 @@ internal object RunRecords {
         }
         try {
             // The screen may have moved on to something private while the picture was made.
-            if (DeviceState.uiGeneration() != generation) {
+            val still = DeviceState.uiGeneration() == generation
+            if (!still) {
                 val now = CycloneAccessibilityService.instance?.observe(markFresh = false)?.toJson() ?: return none("the screen could not be checked")
                 val seen = now.optJSONArray("nodes") ?: JSONArray()
                 val front = now.optString("packageName").ifBlank { now.optString("package") }
@@ -235,6 +247,9 @@ internal object RunRecords {
             android.graphics.BitmapFactory.decodeFile(target.path, bounds)
             made.append(to.id, "picture", JSONObject().put("of", of).put("bytes", target.length()).put("width", bounds.outWidth).put("height", bounds.outHeight)
                 .put("takenAt", started).put("sha256", java.security.MessageDigest.getInstance("SHA-256").digest(target.readBytes()).joinToString("") { "%02x".format(it) }))
+            to.shotOf = if (still) of else 0
+            to.shotGeneration = generation
+            to.shotAt = clock
         } finally {
             // Ours to clear away, but one later: Cyclone may still point at its latest picture.
             if (taken == null) { spentShot?.delete(); spentShot = file }

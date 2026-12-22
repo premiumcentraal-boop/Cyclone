@@ -48,6 +48,7 @@ object LanShareRuntime {
                 override fun sign(transcript: String): String = identity.sign(transcript)
             },
             frames = { after -> nextFrame(after) },
+            video = com.cyclone.mobile.capture.LiveCaptureService.video,
         )
         runCatching { share.start() }.onSuccess { server = share }
     }

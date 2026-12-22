@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedInputStream
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyPair
@@ -89,6 +90,84 @@ class LanShareServerTest {
             share.stop()
         }
         assertFalse(share.isRunning)
+    }
+
+    /** Plays a PC that can show video: [answer] is what it says after each video record it got. */
+    private fun watch(share: LanShareServer, records: Int, answer: (DataOutputStream, LanShareProtocol.Sealer, Long) -> Unit): List<ByteArray> =
+        Socket(InetAddress.getLoopbackAddress(), share.port).use { socket ->
+            socket.soTimeout = 5_000
+            val input = BufferedInputStream(socket.getInputStream())
+            val hello = line(input)
+            val own = ecKeyPair()
+            val nonce = LanShareProtocol.nonce()
+            val eph = LanShareProtocol.publicKeyB64(own.public)
+            val text = LanShareProtocol.transcript(hello.getString("phoneId"), "trust-1", hello.getString("phoneNonce"), nonce, hello.getString("phoneEph"), eph)
+            val out = DataOutputStream(socket.getOutputStream())
+            out.write((JSONObject().put("trustId", "trust-1").put("pcNonce", nonce).put("pcEph", eph).put("pcSig", sign(pcKey, text))
+                .put("video", JSONObject().put("codec", "avc").put("longEdge", 0).put("fps", 60)).toString() + "\n").toByteArray())
+            line(input)
+            val keys = LanShareProtocol.deriveKeys(LanShareProtocol.ecdh(own.private, LanShareProtocol.decodePublicKey(hello.getString("phoneEph"))), text)
+            val opener = LanShareProtocol.Opener(keys.phoneToPc)
+            val sealer = LanShareProtocol.Sealer(keys.pcToPhone)
+            val data = DataInputStream(input)
+            val got = mutableListOf<ByteArray>()
+            var videos = 0L
+            while (got.size < records) {
+                val size = try { data.readInt() } catch (_: java.io.IOException) { break }
+                got += opener.open(ByteArray(size).also { data.readFully(it) })
+                if (got.last()[0] == LanShareProtocol.TYPE_VIDEO) answer(out, sealer, ++videos)
+            }
+            got
+        }
+
+    private class Screen(val packets: Int) : LanShareServer.VideoSource {
+        val opened = java.util.concurrent.atomic.AtomicInteger()
+        val closed = java.util.concurrent.atomic.AtomicInteger()
+        override fun open(longEdge: Int, fps: Int, bitrate: Int, watcher: LanShareServer.VideoWatcher): LanShareServer.VideoFeed? {
+            if (opened.incrementAndGet() > 2) return null
+            watcher.begun(1080, 2400)
+            watcher.packet(byteArrayOf(9), 0, config = true, key = false)
+            repeat(packets) { watcher.packet(byteArrayOf(it.toByte()), it * 1_000L, config = false, key = it == 0) }
+            if (packets > 0) watcher.ended()
+            return object : LanShareServer.VideoFeed {
+                override fun quality(bitrate: Int) = Unit
+                override fun close() { closed.incrementAndGet() }
+            }
+        }
+    }
+
+    private fun videoServer(screen: Screen) = LanShareServer(
+        trust = { LanShareProtocol.publicKeyB64(pcKey.public) }, identity = phone,
+        frames = { after -> if (after < 1) LanShareServer.Frame(1, jpeg, 4, 8) else null },
+        bindAddress = InetAddress.getLoopbackAddress(), preferredPort = 0, frameIntervalMs = 10, keepaliveMs = 50, video = screen)
+
+    private fun count(value: Long) = java.nio.ByteBuffer.allocate(8).putLong(value).array()
+
+    @Test
+    fun videoComesInOrderStartsAgainAfterATurnAndFallsBackToPictures() {
+        val screen = Screen(packets = 3)
+        val share = videoServer(screen).also { it.start() }
+        try {
+            val got = watch(share, 11) { out, sealer, n -> sealer.seal(count(n)).let { out.writeInt(it.size); out.write(it) } }
+            assertEquals(listOf(3, 4, 4, 4, 4, 3, 4, 4, 4, 4, 1), got.map { it[0].toInt() })
+            assertEquals(1080, JSONObject(String(got[0].copyOfRange(1, got[0].size))).getInt("width"))
+            assertEquals(listOf(1, 2, 0, 0), got.subList(1, 5).map { it[1].toInt() })
+            assertArrayEquals(byteArrayOf(2), got[4].copyOfRange(10, got[4].size))
+            assertEquals(2, screen.closed.get())
+        } finally { share.stop() }
+    }
+
+    @Test
+    fun aPcMaySayNothingButItsCount() {
+        for (bad in listOf<(LanShareProtocol.Sealer) -> ByteArray>({ it.seal(ByteArray(9)) }, { it.seal(count(99)) }, { ByteArray(36) })) {
+            val screen = Screen(packets = 0)
+            val share = videoServer(screen).also { it.start() }
+            try {
+                val got = watch(share, 500) { out, sealer, _ -> bad(sealer).let { out.writeInt(it.size); out.write(it) } }
+                assertTrue("the phone hangs up", got.size < 500)
+                assertEquals(1, screen.opened.get())
+            } finally { share.stop() }
+        }
     }
 
     @Test
