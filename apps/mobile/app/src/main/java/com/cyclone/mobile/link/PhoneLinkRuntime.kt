@@ -20,6 +20,7 @@ internal object PhoneLinkRuntime {
     private const val KEY_WIFI = "wifi"
     private const val PING = "link.ping"
     private val boot = LanShareProtocol.nonce()
+    private val blobs = LinkBlobs(SystemClock::elapsedRealtime, LanShareProtocol::nonce)
     @Volatile private var ledger: LinkLedger? = null
     @Volatile private var server: LinkServer? = null
 
@@ -40,12 +41,25 @@ internal object PhoneLinkRuntime {
     }
 
     /** A line from the USB socket. */
-    fun handleUsb(context: Context, line: String): String = ping(context, line) ?: ledger(context).handle(line)
+    fun handleUsb(context: Context, line: String): LinkAnswer = ping(context, line)?.let { LinkAnswer(it) } ?: handle(context, line)
 
-    private fun handleWifi(context: Context, trustId: String, line: String): String =
-        ping(context, line)
-            ?: LinkGate.refusal(line, trustId) { auth -> GatewaySessionStore.resolveAuth(context, auth)?.trustId }
-            ?: ledger(context).handle(line)
+    private fun handleWifi(context: Context, trustId: String, line: String): LinkAnswer =
+        (ping(context, line) ?: LinkGate.refusal(line, trustId) { ownerOf(context, it) })?.let { LinkAnswer(it) } ?: handle(context, line)
+
+    private fun handle(context: Context, line: String): LinkAnswer =
+        piece(context, line) ?: blobs.shape(line, ledger(context).handle(line), context.cacheDir) { ownerOf(context, it) }
+
+    /** The PC a session belongs to; null if the session is not good, or is an old read-only one. */
+    private fun ownerOf(context: Context, auth: String): String? = GatewaySessionStore.resolveAuth(context, auth)?.trustId
+
+    private fun piece(context: Context, line: String): LinkAnswer? {
+        if (!line.contains(LinkBlobs.OP)) return null
+        val json = runCatching { JSONObject(line) }.getOrNull()?.takeIf { it.optString("op") == LinkBlobs.OP } ?: return null
+        val id = json.optString("id")
+        val owner = ownerOf(context, json.optString("auth")).takeIf { GatewaySessionStore.enabled(context) }
+            ?: return LinkAnswer(LinkLedger.refuse(id, "AUTH_REJECTED", "Trusted session is invalid, expired or revoked"))
+        return blobs.piece(id, owner, json.optJSONObject("args") ?: JSONObject())
+    }
 
     /** The heartbeat. It needs no session, so the link can stay up while the phone is locked. It says nothing private. */
     private fun ping(context: Context, line: String): String? {
@@ -60,8 +74,15 @@ internal object PhoneLinkRuntime {
         return JSONObject().put("v", 1).put("boot", boot)
             .put("wifi", live != null)
             .put("port", live?.port ?: JSONObject.NULL)
+            .put("lanes", JSONArray(listOf(LinkServer.DATA)))
+            .put("unrestricted", unrestricted(context))
             .put("addresses", JSONArray(if (live != null) LanShareRuntime.localAddresses() else emptyList()))
     }
+
+    /** Whether Android lets Cyclone use the network with the screen off. Without it the link sleeps when the phone does. */
+    fun unrestricted(context: Context): Boolean = runCatching {
+        context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+    }.getOrDefault(false)
 
     fun connected(): Boolean = server?.connectedPcs()?.isNotEmpty() == true
 
@@ -102,6 +123,7 @@ internal object PhoneLinkRuntime {
     /** The owner removed a PC, on this phone or from that PC. */
     fun onPcRemoved(context: Context, trustId: String) {
         server?.drop(trustId)
+        blobs.forget(trustId)
         runCatching { sync(context) }
     }
 

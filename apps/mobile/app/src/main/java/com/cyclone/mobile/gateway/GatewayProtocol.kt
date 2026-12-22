@@ -49,6 +49,7 @@ internal object GatewayProtocol {
     val legacyReadOnlyOperations = setOf(
         "bridge.status",
         "session.list",
+        "page.wait",
         "observe.semantic",
         "observe.page_debug",
         "capture.screenshot",
@@ -102,6 +103,7 @@ internal object GatewayProtocol {
         "session.handoff",
         "session.stop",
         "session.snapshot",
+        "page.wait",
         "observe.semantic",
         "observe.page_debug",
         "capture.screenshot",

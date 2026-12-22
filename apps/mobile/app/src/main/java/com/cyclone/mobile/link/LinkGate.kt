@@ -20,7 +20,7 @@ internal object LinkGate {
         if (trustOf(json.optString("auth")) != trustId) {
             return LinkLedger.refuse(id, "AUTH_REJECTED", "Trusted session is invalid, expired or revoked")
         }
-        if (op !in GatewayProtocol.legacyReadOnlyOperations && json.optJSONObject("link") == null) {
+        if (op != LinkBlobs.OP && op !in GatewayProtocol.legacyReadOnlyOperations && json.optJSONObject("link") == null) {
             return LinkLedger.refuse(id, "LINK_INVALID", "This request is not numbered.")
         }
         return null

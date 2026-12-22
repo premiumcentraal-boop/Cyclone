@@ -27,7 +27,7 @@ class LinkServerTest {
             override val phoneId = "phone-abc"
             override fun sign(transcript: String) = sign(phoneKey, transcript)
         },
-        onLine = { trustId, line -> seen += "$trustId $line"; JSONObject().put("id", JSONObject(line).getString("id")).put("ok", true).toString() },
+        onLine = { trustId, line -> seen += "$trustId $line"; JSONObject().put("id", JSONObject(line).getString("id")).put("ok", true).toString().let { if (line.contains("raw")) LinkAnswer(it, RAW) else LinkAnswer(it) } },
         bindAddress = InetAddress.getLoopbackAddress(), preferredPort = 0, handshakeMs = 400,
     ).also { it.start() }
 
@@ -37,7 +37,7 @@ class LinkServerTest {
         initSign(pair.private); update(text.toByteArray()); LanShareProtocol.b64(sign())
     }
 
-    private inner class Pc(trustId: String = "trust-1", version: String = LinkServer.VERSION, key: KeyPair = pcKey) {
+    private inner class Pc(trustId: String = "trust-1", version: String = LinkServer.VERSION, key: KeyPair = pcKey, lane: String = "") {
         val socket = Socket(InetAddress.getLoopbackAddress(), server.port).apply { soTimeout = 3_000 }
         val input = DataInputStream(socket.getInputStream())
         val output = DataOutputStream(socket.getOutputStream())
@@ -49,7 +49,7 @@ class LinkServerTest {
             val hello = line()
             val own = LanShareProtocol.newEphemeral(); val nonce = LanShareProtocol.nonce(); val pub = LanShareProtocol.publicKeyB64(own.public)
             val text = LanShareProtocol.transcript("phone-abc", trustId, hello.getString("phoneNonce"), nonce, hello.getString("phoneEph"), pub, version)
-            output.write((JSONObject().put("trustId", trustId).put("pcNonce", nonce).put("pcEph", pub).put("pcSig", sign(key, text)).toString() + "\n").toByteArray())
+            output.write((JSONObject().put("trustId", trustId).put("pcNonce", nonce).put("pcEph", pub).put("pcSig", sign(key, text)).put("lane", lane).toString() + "\n").toByteArray())
             reply = line()
             val keys = LanShareProtocol.deriveKeys(LanShareProtocol.ecdh(own.private, LanShareProtocol.decodePublicKey(hello.getString("phoneEph"))), text, version)
             sealer = LanShareProtocol.Sealer(keys.pcToPhone, version); opener = LanShareProtocol.Opener(keys.phoneToPc, version)
@@ -61,10 +61,12 @@ class LinkServerTest {
             return JSONObject(out.toString())
         }
 
-        fun ask(id: String): String? = runCatching {
+        fun ask(id: String): String? = answer(id)?.let { JSONObject(String(it).substringBefore('\n')).getString("id") }
+
+        fun answer(id: String): ByteArray? = runCatching {
             val sealed = sealer.seal(JSONObject().put("id", id).toString().toByteArray())
             output.writeInt(sealed.size); output.write(sealed); output.flush()
-            JSONObject(String(opener.open(ByteArray(input.readInt()).also(input::readFully)))).getString("id")
+            opener.open(ByteArray(input.readInt()).also(input::readFully))
         }.getOrNull()
     }
 
@@ -74,6 +76,32 @@ class LinkServerTest {
         assertTrue(pc.reply.getBoolean("ok"))
         assertEquals(listOf("a", "b", "c"), listOf("a", "b", "c").map { pc.ask(it) })
         assertEquals(setOf("trust-1"), server.connectedPcs())
+    }
+
+    @Test
+    fun theDataLaneIsItsOwnConnectionAndEndsWithThePc() {
+        val commands = Pc(); commands.ask("a")
+        val data = Pc(version = LinkServer.VERSION + "/data", lane = "data")
+        assertEquals("b", data.ask("b"))
+        assertEquals("the lanes live side by side", "c", commands.ask("c"))
+        assertEquals(setOf("trust-1"), server.connectedPcs())
+        server.drop("trust-1")
+        assertNull(data.ask("d")); assertNull(commands.ask("e"))
+    }
+
+    @Test
+    fun aSignatureForOneLaneDoesNotOpenAnother() {
+        assertEquals("BAD_SIGNATURE", Pc(lane = "data").reply.getString("code"))
+        assertEquals("BAD_SIGNATURE", Pc(version = LinkServer.VERSION + "/data").reply.getString("code"))
+        assertEquals("BAD_HELLO", Pc(version = LinkServer.VERSION + "/other", lane = "other").reply.getString("code"))
+    }
+
+    @Test
+    fun rawBytesFollowTheLineUnchanged() {
+        val answer = Pc().answer("raw")!!
+        val end = answer.indexOf('\n'.code.toByte())
+        assertEquals("raw", JSONObject(String(answer, 0, end)).getString("id"))
+        org.junit.Assert.assertArrayEquals(RAW, answer.copyOfRange(end + 1, answer.size))
     }
 
     @Test
@@ -117,5 +145,9 @@ class LinkServerTest {
         Thread.sleep(700)
         assertEquals("a", Pc().ask("a"))
         idle.forEach { it.close() }
+    }
+
+    private companion object {
+        val RAW = ByteArray(300) { (it % 256).toByte() }   // newlines and zeros included
     }
 }

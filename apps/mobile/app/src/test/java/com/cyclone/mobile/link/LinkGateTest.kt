@@ -25,6 +25,8 @@ class LinkGateTest {
         assertEquals("AUTH_REJECTED", check("bridge.status", auth = "other"))
         assertEquals("AUTH_REJECTED", check("bridge.status", auth = "gone"))
         assertNull(check("bridge.status"))
+        assertNull(check("link.blob"))
+        assertEquals("AUTH_REJECTED", check("link.blob", auth = "other"))
     }
 
     @Test

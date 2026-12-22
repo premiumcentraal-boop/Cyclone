@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class GatewaySocketServer(
-    private val onLine: (String) -> String,
+    private val onLine: (String) -> com.cyclone.mobile.link.LinkAnswer,
 ) : Closeable {
     companion object {
         const val MAX_CLIENT_WORKERS = 4
@@ -24,7 +24,8 @@ internal class GatewaySocketServer(
     private val clients = Collections.synchronizedSet(linkedSetOf<LocalSocket>())
     private val acceptExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "cyclone-gateway-accept") }
     private val clientExecutor = ThreadPoolExecutor(
-        2,
+        // All of them at once: with fewer, a client waits in the queue while hands are free. A PC keeps one connection open.
+        MAX_CLIENT_WORKERS,
         MAX_CLIENT_WORKERS,
         30L,
         TimeUnit.SECONDS,
@@ -98,11 +99,12 @@ internal class GatewaySocketServer(
                     onLine(line)
                 } catch (error: Throwable) {
                     rethrowFatal(error)
-                    GatewayProtocol.error("", "INTERNAL_ERROR", "Gateway request failed").toString()
+                    com.cyclone.mobile.link.LinkAnswer(GatewayProtocol.error("", "INTERNAL_ERROR", "Gateway request failed").toString())
                 }
-                output.write(response)
+                output.write(response.line)
                 output.newLine()
                 output.flush()
+                response.raw?.let { socket.outputStream.write(it); socket.outputStream.flush() }
             }
         } catch (_: IOException) {
             // ADB forwards disappear abruptly on USB disconnect; that is a normal lifecycle event.

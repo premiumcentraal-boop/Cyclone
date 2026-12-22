@@ -470,7 +470,13 @@ internal object GatewayDispatcher {
         "session.handoff" -> GatewaySessionAdapter.handoff(context, request.args)
         "session.stop" -> GatewaySessionAdapter.stop(request.args)
         "session.snapshot" -> GatewaySessionAdapter.snapshot(context, request.args)
-        "observe.semantic" -> GatewayObservationAdapter.capture(context, request.args).payload
+        // Taken before looking: a change while it looks is then seen as one by the next page.wait.
+        "observe.semantic" -> com.cyclone.mobile.DeviceState.uiGeneration().let { seen ->
+            GatewayObservationAdapter.capture(context, request.args).payload.put("uiGeneration", seen)
+        }
+        // Answers the moment the screen changes, so the PC doesn't have to keep asking. A counter, nothing about the page.
+        "page.wait" -> JSONObject().put("uiGeneration", com.cyclone.mobile.DeviceState.awaitUiEventAfter(
+            request.args.optLong("after", Long.MAX_VALUE), request.args.optLong("ms", 0).coerceIn(0, 2_500)))
         "observe.page_debug" -> GatewayPageDebugAdapter.capture(context, request.args)
         "capture.screenshot" -> GatewayCaptureAdapter.capture(context, request.args)
         "ui.search" -> {

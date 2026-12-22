@@ -21,16 +21,19 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * The Wi-Fi road of the PC link. The handshake is the one from [LanShareProtocol] under its own version name, so a
  * signature for one can't be used for the other: both sides prove the keys exchanged at "Connect this PC?" and agree fresh
- * AES-256-GCM keys. After it, each record is one gateway request line (PC to phone) or one answer line (phone to PC); the
- * request `id` matches them up.
+ * AES-256-GCM keys. After it, each record is one gateway request line (PC to phone) or one answer line (phone to PC), which
+ * may be followed by a newline and raw bytes; the request `id` matches them up.
  *
- * A PC that isn't trusted, or was removed, gets nothing. One connection per PC: a new one replaces the old.
+ * A PC has two lanes: commands, and data for pictures and records, so a large answer never stands in front of a tap. The
+ * lane is part of the version name both sides sign, and each lane has its own keys and its own hands here.
+ *
+ * A PC that isn't trusted, or was removed, gets nothing. One connection per PC and lane: a new one replaces the old.
  */
 internal class LinkServer(
     private val trust: LanShareServer.TrustLookup,
     private val identity: LanShareServer.PhoneSigner,
-    /** (trustId, request line) to answer line. */
-    private val onLine: (String, String) -> String,
+    /** (trustId, request line) to the answer. */
+    private val onLine: (String, String) -> LinkAnswer,
     private val onChange: () -> Unit = {},
     /** Held for each message, so an answer leaves before the phone sleeps again. */
     private val awake: (() -> Unit) -> Unit = { it() },
@@ -39,20 +42,23 @@ internal class LinkServer(
     private val handshakeMs: Long = 5_000,
     private val silentMs: Int = 60_000,
 ) {
-    private class Peer(val trustId: String, val socket: Socket)
+    private class Peer(val trustId: String, val lane: String, val socket: Socket)
 
     @Volatile private var server: ServerSocket? = null
     @Volatile private var running = false
     private val greeting = AtomicInteger(0)
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
     private val peers = java.util.concurrent.ConcurrentHashMap<String, Peer>()
-    private val workers = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
+    private val workers = pool(4)
+    private val dataWorkers = pool(2)
+
+    private fun pool(threads: Int) = ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
         { Thread(it, "cyclone-link-work").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
         .apply { allowCoreThreadTimeOut(true) }
 
     val port: Int get() = server?.localPort ?: 0
     val isRunning: Boolean get() = running
-    fun connectedPcs(): Set<String> = peers.keys.toSet()
+    fun connectedPcs(): Set<String> = peers.values.map { it.trustId }.toSet()
 
     @Synchronized
     fun start(): Int {
@@ -78,11 +84,12 @@ internal class LinkServer(
         server = null
         dropAll()
         workers.shutdown()
+        dataWorkers.shutdown()
     }
 
     /** The owner removed this PC: its connection ends now, not at its next request. */
     fun drop(trustId: String) {
-        peers.remove(trustId)?.let { runCatching { it.socket.close() } }
+        for (lane in listOf(COMMANDS, DATA)) peers.remove("$trustId $lane")?.let { runCatching { it.socket.close() } }
     }
 
     /** The network went away: old connections can't come back, and holding them would hide that. */
@@ -133,22 +140,27 @@ internal class LinkServer(
         val pcNonce = hello.optString("pcNonce")
         val pcEph = hello.optString("pcEph")
         val pcSig = hello.optString("pcSig")
+        val lane = hello.optString("lane")
+        if (lane != COMMANDS && lane != DATA) return refuse(output, "BAD_HELLO")
+        val version = if (lane == COMMANDS) VERSION else "$VERSION/$lane"
         if (trustId.isBlank() || pcNonce.length !in 16..64 || pcEph.isBlank() || pcSig.isBlank()) return refuse(output, "BAD_HELLO")
         val pcKey = trust.activePcPublicKey(trustId) ?: return refuse(output, "NOT_TRUSTED")
-        val transcript = LanShareProtocol.transcript(identity.phoneId, trustId, phoneNonce, pcNonce, phoneEph, pcEph, VERSION)
+        val transcript = LanShareProtocol.transcript(identity.phoneId, trustId, phoneNonce, pcNonce, phoneEph, pcEph, version)
         if (!verify(pcKey, transcript, pcSig)) return refuse(output, "BAD_SIGNATURE")
         writeLine(output, JSONObject().put("ok", true).put("phoneSig", identity.sign(transcript)))
 
         val shared = LanShareProtocol.ecdh(ephemeral.private, LanShareProtocol.decodePublicKey(pcEph))
-        val keys = LanShareProtocol.deriveKeys(shared, transcript, VERSION)
-        val sealer = LanShareProtocol.Sealer(keys.phoneToPc, VERSION)
-        val opener = LanShareProtocol.Opener(keys.pcToPhone, VERSION)
-        val peer = Peer(trustId, socket)
+        val keys = LanShareProtocol.deriveKeys(shared, transcript, version)
+        val sealer = LanShareProtocol.Sealer(keys.phoneToPc, version)
+        val opener = LanShareProtocol.Opener(keys.pcToPhone, version)
+        val peer = Peer(trustId, lane, socket)
+        val key = "$trustId $lane"
+        val hands = if (lane == DATA) dataWorkers else workers
         // The first record proves the PC holds the fresh key. Until then it can't push out a working connection.
         val records = DataInputStream(input)
         var line = readRecord(records, opener)
         greeted()
-        peers.put(trustId, peer)?.let { runCatching { it.socket.close() } }
+        peers.put(key, peer)?.let { runCatching { it.socket.close() } }
         onChange()
         try {
             socket.soTimeout = silentMs  // the PC sends a heartbeat every 25 seconds or sooner
@@ -156,7 +168,7 @@ internal class LinkServer(
                 if (trust.activePcPublicKey(trustId) != pcKey) return
                 val request = line
                 try {
-                    workers.execute {
+                    hands.execute {
                         awake {
                             val answer = onLine(trustId, request)
                             // Checked again: the owner may have removed this PC while the request ran.
@@ -167,12 +179,12 @@ internal class LinkServer(
                     }
                 } catch (_: RejectedExecutionException) {
                     val id = runCatching { JSONObject(request).optString("id") }.getOrDefault("")
-                    writeRecord(output, sealer, LinkLedger.refuse(id, "PHONE_APP_BUSY", "Cyclone on the phone is still busy. Try again in a moment."))
+                    writeRecord(output, sealer, LinkAnswer(LinkLedger.refuse(id, "PHONE_APP_BUSY", "Cyclone on the phone is still busy. Try again in a moment.")))
                 }
                 line = readRecord(records, opener)
             }
         } finally {
-            peers.remove(trustId, peer)
+            peers.remove(key, peer)
             onChange()
         }
     }
@@ -184,8 +196,9 @@ internal class LinkServer(
     }
 
     /** Sealing and writing under one lock: the records must leave in the order they were counted. */
-    private fun writeRecord(output: DataOutputStream, sealer: LanShareProtocol.Sealer, line: String) = synchronized(output) {
-        val sealed = sealer.seal(line.toByteArray(Charsets.UTF_8))
+    private fun writeRecord(output: DataOutputStream, sealer: LanShareProtocol.Sealer, answer: LinkAnswer) = synchronized(output) {
+        val line = answer.line.toByteArray(Charsets.UTF_8)
+        val sealed = sealer.seal(if (answer.raw == null) line else line + '\n'.code.toByte() + answer.raw)
         output.writeInt(sealed.size)
         output.write(sealed)
         output.flush()
@@ -225,6 +238,8 @@ internal class LinkServer(
 
     companion object {
         const val VERSION = "cyclone-link-v1"
+        const val COMMANDS = ""
+        const val DATA = "data"
         const val DEFAULT_PORT = 47824
         const val MAX_REQUEST_BYTES = 1024 * 1024 + 64
         private const val MAX_GREETING = 4

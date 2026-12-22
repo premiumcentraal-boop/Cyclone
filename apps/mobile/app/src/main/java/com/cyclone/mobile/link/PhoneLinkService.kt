@@ -60,7 +60,10 @@ class PhoneLinkService : Service() {
     }
 
     private fun open() {
-        @Suppress("DEPRECATION") // The newer low-latency lock only works with the screen on; this one is for screen off.
+        // Keeps Wi-Fi quick while the phone is in use. It promises nothing with the screen off: from Android 14 on this is
+        // the low-latency lock, which needs the screen on. What keeps the link then is Cyclone being left unrestricted by
+        // Android's battery saving, which the owner decides and the notification and Workbench report.
+        @Suppress("DEPRECATION")
         wifiLock = runCatching {
             applicationContext.getSystemService(WifiManager::class.java)
                 .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cyclone:link").apply { setReferenceCounted(false); acquire() }
@@ -123,7 +126,8 @@ class PhoneLinkService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_cyclone_status)
             .setContentTitle(if (PhoneLinkRuntime.connected()) "Linked to your PC" else "Ready for your PC")
-            .setContentText("Over Wi-Fi, also with the screen off.")
+            .setContentText(if (PhoneLinkRuntime.unrestricted(this)) "Over Wi-Fi, also with the screen off."
+                else "Over Wi-Fi. With the screen off it can drop: let Cyclone run unrestricted.")
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
