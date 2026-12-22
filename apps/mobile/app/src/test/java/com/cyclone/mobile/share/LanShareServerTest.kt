@@ -211,4 +211,22 @@ class LanShareServerTest {
     companion object {
         const val HKDF_VECTOR = "m8as1vvqDP8l5-qa4kxJXIfbBQWBtkEUzw4OXxMYlbE"
     }
+
+    @Test
+    fun aVideoThatEndedBeforeItsFirstPictureIsTriedAgain() {
+        val opened = java.util.concurrent.atomic.AtomicInteger()
+        val source = object : LanShareServer.VideoSource {
+            override fun open(longEdge: Int, fps: Int, bitrate: Int, watcher: LanShareServer.VideoWatcher): LanShareServer.VideoFeed {
+                watcher.begun(1080, 2400)
+                if (opened.incrementAndGet() == 2) watcher.packet(byteArrayOf(7), 0, config = false, key = true) else watcher.ended()
+                return object : LanShareServer.VideoFeed { override fun quality(bitrate: Int) = Unit; override fun close() = Unit }
+            }
+        }
+        val share = LanShareServer(trust = { LanShareProtocol.publicKeyB64(pcKey.public) }, identity = phone,
+            frames = { after -> if (after < 1) LanShareServer.Frame(1, jpeg, 4, 8) else null },
+            bindAddress = InetAddress.getLoopbackAddress(), preferredPort = 0, frameIntervalMs = 10, keepaliveMs = 5_000, video = source).also { it.start() }
+        try {
+            assertEquals(listOf(3, 3, 4), watch(share, 3) { _, _, _ -> }.map { it[0].toInt() })
+        } finally { share.stop() }
+    }
 }

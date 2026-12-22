@@ -5,6 +5,8 @@ package com.cyclone.mobile.gateway
  * when all but one are held by requests that have run for [stuckMs], a new request gets `PHONE_APP_BUSY` at once
  * (with the op that is holding things up) instead of queueing behind them until the PC times out and calls the
  * phone disconnected. Health and status reads always run, so the PC can still tell "busy" from "gone".
+ *
+ * One per road ([here]): USB and each Wi-Fi lane have workers of their own, so one that is stuck says nothing about the others.
  */
 internal class GatewayLoad(private val slots: Int, private val stuckMs: Long) {
     data class Busy(val op: String, val forMs: Long)
@@ -35,6 +37,18 @@ internal class GatewayLoad(private val slots: Int, private val stuckMs: Long) {
     fun inFlight(): Int = running.size
 
     companion object {
+        /** The road whose worker this thread is: "" for USB, or the name the Wi-Fi link gave its workers. */
+        val here: ThreadLocal<String> = ThreadLocal.withInitial { "" }
+        private val roads = java.util.concurrent.ConcurrentHashMap<String, GatewayLoad>()
+
+        /** Called by whoever makes a worker, on that worker, with how many of them there are. */
+        fun worksFor(road: String, slots: Int) {
+            roads.getOrPut(road) { GatewayLoad(slots, STUCK_MS) }
+            here.set(road)
+        }
+
+        fun current(): GatewayLoad = here.get().orEmpty().let { road -> roads.getOrPut(road) { GatewayLoad(GatewaySocketServer.MAX_CLIENT_WORKERS, STUCK_MS) } }
+
         /** Cheap reads that must answer even when the phone is busy, so health is always observable. */
         val ALWAYS = setOf("bridge.status", "health.report", "session.list", "trust.negotiate", "trust.session.begin", "trust.session.complete")
         const val STUCK_MS = 3_000L

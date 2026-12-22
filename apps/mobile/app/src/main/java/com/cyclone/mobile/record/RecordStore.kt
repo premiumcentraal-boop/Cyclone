@@ -29,9 +29,15 @@ internal class RecordStore(
         require(ID.matches(id)) { "record id" }
         val dir = File(root, id)
         if (dir.exists()) return false
-        dir.mkdirs()
-        File(dir, OPEN).writeText("")
-        append(id, "begin", first)
+        trim()
+        try {
+            dir.mkdirs()
+            File(dir, OPEN).writeText("")
+            append(id, "begin", first)
+        } catch (failure: Exception) {
+            remove(id)
+            throw failure
+        }
         return true
     }
 
@@ -42,8 +48,15 @@ internal class RecordStore(
         if (!isOpen(id)) return 0 // "end" is the last event, also for a log line that was already on its way
         val n = open.ends.size + 1L
         val line = (body.put("n", n).put("at", wall()).put("up", up()).put("kind", kind).toString() + "\n").toByteArray(Charsets.UTF_8)
-        open.events.appendBytes(line)
-        open.ends += (open.ends.lastOrNull() ?: 0L) + line.size
+        val whole = open.ends.lastOrNull() ?: 0L
+        try {
+            open.events.appendBytes(line)
+        } catch (failure: Exception) {
+            // Half of it may be there. The next event must not come behind that.
+            if (runCatching { if (open.events.length() > whole) RandomAccessFile(open.events, "rw").use { it.setLength(whole) } }.isFailure) index.remove(id)
+            throw failure
+        }
+        open.ends += whole + line.size
         return n
     }
 
@@ -54,8 +67,7 @@ internal class RecordStore(
     fun end(id: String, last: JSONObject) {
         val mark = File(File(root, id), OPEN)
         if (!mark.exists()) return
-        append(id, "end", last)
-        mark.delete()
+        try { append(id, "end", last) } finally { mark.delete() }
     }
 
     fun isOpen(id: String): Boolean = File(File(root, id), OPEN).exists()
@@ -115,6 +127,22 @@ internal class RecordStore(
         }
         return used + size <= maxBytes
     }
+
+    /** Events no PC ever came for may not fill the phone either: above a quarter of the limit the oldest finished records go. */
+    private fun trim() {
+        val sizes = ids().associateWith { File(File(root, it), "events.jsonl").length() }
+        var used = sizes.values.sum()
+        for ((id, size) in sizes) {
+            if (used <= maxBytes / 4) return
+            if (isOpen(id)) continue
+            remove(id)
+            used -= size
+        }
+    }
+
+    /** The owner's choice, or no PC is left that may have them. Returns how many went. */
+    @Synchronized
+    fun removeFinished(): Int = ids().filterNot(::isOpen).onEach(::remove).size
 
     private fun remove(id: String) {
         index.remove(id)

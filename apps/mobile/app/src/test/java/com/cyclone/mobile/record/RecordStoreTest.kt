@@ -113,4 +113,73 @@ class RecordStoreTest {
         assertFalse(RecordPrivacy.payload("phone.type", JSONObject().put("text", "hunter2").put("ok", true)).toString().contains("hunter2"))
         assertFalse(RecordPrivacy.payload("phone.click", JSONObject().put("label", "482913 is your login code")).toString().contains("482913"))
     }
+
+    @Test
+    fun aWriteThatFailsHalfwayLeavesNothingBehind() {
+        val store = store()
+        store.fill("run-1", 2)
+        val events = File(folder.root, "run-1/events.jsonl")
+        val whole = events.readBytes()
+        // Half an event on disk that this store does not know of, and then a write that can't happen.
+        events.appendText("{\"n\":4,\"half")
+        assertTrue(events.setReadOnly())
+        assertTrue(runCatching { store.append("run-1", "action", JSONObject()) }.isFailure)
+        assertTrue(events.setWritable(true))
+        assertEquals("the next event comes right behind the last whole one", 4L, store.append("run-1", "action", JSONObject()))
+        assertEquals((1L..4L).toList(), numbers(store.read("run-1", 0, 100_000)))
+        assertTrue(events.readBytes().copyOf(whole.size).contentEquals(whole))
+    }
+
+    @Test
+    fun recordsNoPcCameForMakeRoomForNewOnesAndCanBeDeleted() {
+        val store = store(max = 4_000)
+        for (id in listOf("run-1", "run-2", "run-3")) { store.fill(id, 10); store.end(id, JSONObject()) }
+        store.fill("run-4", 1)
+        val left = (0 until store.list().length()).map { store.list().getJSONObject(it).getString("record") }
+        assertFalse(left.toString(), "run-1" in left)
+        assertTrue(left.toString(), "run-4" in left)
+        assertEquals(left.size - 1, store.removeFinished())
+        assertEquals("the run still going stays", 1, store.list().length())
+        assertEquals(3L, store.append("run-4", "action", JSONObject()))
+    }
+
+    private fun trace(kind: String, code: String?, text: String, detail: String?, ok: Boolean? = null, hidden: Boolean = false) =
+        RecordPrivacy.trace(kind, code, text, detail, ok, hidden).toList().joinToString(" | ")
+
+    @Test
+    fun aMissionsOwnTraceDoesNotSayWhatItTypedOrRead() {
+        val typed = """{"ref":"e3","text":"dear mum, see you","press_enter":true}"""
+        val action = trace("MIND_ACTION", "type_text", "type_text", typed)
+        assertTrue(action, action.contains("e3") && action.contains("true") && action.contains("17 characters") && !action.contains("mum"))
+        assertFalse(trace("MIND_ACTION", "type_text", "type_text", typed.dropLast(4)).contains("mum"))
+        assertTrue(trace("MIND_ACTION", "scroll", "scroll", """{"direction":"down"}""").contains("down"))
+        assertFalse(trace("MIND_ACTION", "contact_find", "contact_find", """{"query":"Anna"}""").contains("Anna"))
+        assertFalse(trace("MIND_ACTION", "open_app", "open_app", """{"app":"Rabobank"}""").contains("Rabobank"))
+        assertEquals("Tapped Send | <5 characters>", trace("MIND_RESULT", "tap", "Tapped Send", "words", ok = true))
+        assertFalse(trace("MIND_RESULT", "contact_find", "Anna 0612", "Anna 0612", ok = true).contains("Anna"))
+        assertFalse(trace("MIND_RESULT", "tap", "Tapped Pay Anna", null, ok = true, hidden = true).contains("Anna"))
+        assertFalse(trace("MIND_TURN", "MIND_TURN", "I'll type dear mum", "calls: type_text").contains("mum"))
+        assertTrue(trace("MIND_TURN", "MIND_TURN", "Turn 2: open Display", "calls: tap").contains("open Display"))
+    }
+
+    @Test
+    fun whatARunTypedIsTakenOutOfEverythingItSays() {
+        val words = RecordPrivacy.written("phone.type", JSONObject().put("text", "dear mum").put("elementId", "e1")) +
+            RecordPrivacy.writtenByCall("reply_notification", """{"id":"n1","text":"on my way"}""")
+        assertEquals(setOf("dear mum", "on my way"), words.toSet())
+        assertTrue(RecordPrivacy.written("phone.click", JSONObject().put("text", "Display")).isEmpty())
+        val kept = RecordPrivacy.without(JSONObject().put("lines", JSONArray().put("typed 'dear mum' ok")).put("n", 2), words).toString()
+        assertTrue(kept, !kept.contains("mum") && kept.contains("8 characters") && kept.contains("2"))
+    }
+
+    @Test
+    fun repliesAndContactsStayOutOfActions() {
+        val reply = RecordPrivacy.params("phone.reply_notification", JSONObject().put("key", "k1").put("text", "on my way, love")).toString()
+        assertTrue(reply, reply.contains("k1") && !reply.contains("love"))
+        val event = RecordPrivacy.params("phone.direct_calendar_add", JSONObject().put("title", "Doctor").put("start", "2026-12-24")).toString()
+        assertTrue(event, event.contains("2026-12-24") && !event.contains("Doctor"))
+        assertFalse(RecordPrivacy.params("phone.direct_contacts_find", JSONObject().put("query", "Anna")).toString().contains("Anna"))
+        for (tool in listOf("phone.direct_contacts_find", "phone.direct_calendar_find", "phone.reply_notification"))
+            assertEquals(tool, JSONObject.NULL, RecordPrivacy.payload(tool, JSONObject().put("name", "Anna")))
+    }
 }

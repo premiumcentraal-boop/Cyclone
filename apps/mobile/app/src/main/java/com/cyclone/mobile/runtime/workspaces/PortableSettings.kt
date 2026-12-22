@@ -80,6 +80,7 @@ object PortableSettings {
         never("cyclone_gateway_trust_v33", "PC pairing"),
         never("cyclone_pc_gateway_v293", "PC sessions"),
         never("cyclone_phone_link", "PC link over Wi-Fi"),
+        never("cyclone_run_records", "Run records"),
         never("cyclone_desktop_gateway_v1", "PC pairing"),
     )
 

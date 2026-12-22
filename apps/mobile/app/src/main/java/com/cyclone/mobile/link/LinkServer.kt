@@ -49,11 +49,11 @@ internal class LinkServer(
     private val greeting = AtomicInteger(0)
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
     private val peers = java.util.concurrent.ConcurrentHashMap<String, Peer>()
-    private val workers = pool(4)
-    private val dataWorkers = pool(2)
+    private val workers = pool("wifi", 4)
+    private val dataWorkers = pool("wifi-data", 2)
 
-    private fun pool(threads: Int) = ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
-        { Thread(it, "cyclone-link-work").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
+    private fun pool(road: String, threads: Int) = ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
+        { work -> Thread({ com.cyclone.mobile.gateway.GatewayLoad.worksFor(road, threads); work.run() }, "cyclone-link-work").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
         .apply { allowCoreThreadTimeOut(true) }
 
     val port: Int get() = server?.localPort ?: 0

@@ -198,6 +198,7 @@ class LanShareServer(
             }
         }, "cyclone-lan-share-count").apply { isDaemon = true }.start()
 
+        var empty = 0 // videos in a row that ended before their first picture, as when the phone is turned twice at once
         while (running && !socket.isClosed) {
             var made = false
             var lastAt = 0L
@@ -237,7 +238,7 @@ class LanShareServer(
                     }
                 }
             } finally { feed.close() }
-            if (!made) return
+            if (made) empty = 0 else if (++empty >= EMPTY_VIDEOS) return else Thread.sleep(AGAIN_MS)
         }
     }
 
@@ -281,5 +282,7 @@ class LanShareServer(
     companion object {
         const val DEFAULT_PORT = 47823
         private const val ENDED: Byte = 0
+        private const val EMPTY_VIDEOS = 4
+        private const val AGAIN_MS = 250L
     }
 }

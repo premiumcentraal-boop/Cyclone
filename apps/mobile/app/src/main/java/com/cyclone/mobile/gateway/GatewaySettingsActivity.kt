@@ -82,6 +82,7 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
     var links by rememberSaveable { mutableStateOf(false) }
     var revoke by remember { mutableStateOf<Pair<String, String>?>(null) }
     var revokeAll by remember { mutableStateOf(false) }
+    var forgetRecords by remember { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
 
     fun refresh() { now = System.currentTimeMillis(); tick++ }
@@ -206,8 +207,10 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
             }) { Text("Let Cyclone run with the screen off") }
             val records = remember(tick) { com.cyclone.mobile.record.RunRecords.wanted(activity) }
             GatewayToggle51("Keep full run records", records) { com.cyclone.mobile.record.RunRecords.setWanted(activity, it); refresh() }
-            Text("Every step with its picture, screen, timing and cost, for your paired PC. Never passwords, codes, typed text or banking apps.",
-                style = MaterialTheme.typography.bodySmall)
+            Text("Every step with its picture, screen, timing and cost, for your paired PC. Passwords, codes and banking apps stay out. " +
+                "The words Cyclone types are left out too, but a picture shows what was on the screen.", style = MaterialTheme.typography.bodySmall)
+            val keptRecords = remember(tick) { com.cyclone.mobile.record.RunRecords.kept(activity) }
+            if (keptRecords > 0) TextButton(onClick = { forgetRecords = true }) { Text("Delete run records from this phone") }
             val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }
             GatewayToggle51("Clipboard · PC to phone", clipboard) { GatewayDesktopPreferences.setClipboardEnabled(activity, it); refresh() }
             Text("Passwords, codes and tokens stay blocked.", style = MaterialTheme.typography.bodySmall)
@@ -249,6 +252,11 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
         }
         scanMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
+    if (forgetRecords) AlertDialog(onDismissRequest = { forgetRecords = false },
+        title = { Text("Delete run records from this phone?") },
+        text = { Text("Records your PC hasn't collected yet are gone for good. What is already on your PC stays there.") },
+        confirmButton = { TextButton(onClick = { com.cyclone.mobile.record.RunRecords.forgetFinished(activity); forgetRecords = false; refresh() }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { forgetRecords = false }) { Text("Cancel") } })
     if (revoke != null || revokeAll) {
         val candidate = revoke
         AlertDialog(onDismissRequest = { revoke = null; revokeAll = false },

@@ -37,4 +37,18 @@ class GatewayLoadTest {
         assert("health.report" in GatewayProtocol.operations)
         assert("health.report" in GatewayProtocol.legacyReadOnlyOperations)
     }
+
+    @Test
+    fun `a stuck road does not make the others busy`() {
+        val usb = GatewayLoad.current()
+        val tickets = (1..3).map { usb.enter("observe.semantic", 0).first!! }
+        assertNull(usb.enter("action.execute", 10_000).first)
+        val wifi = java.util.concurrent.CompletableFuture<Boolean>()
+        Thread {
+            GatewayLoad.worksFor("test-road", 4)
+            wifi.complete(GatewayLoad.current() !== usb && GatewayLoad.current().enter("action.execute", 10_000).first != null)
+        }.start()
+        assert(wifi.get(5, java.util.concurrent.TimeUnit.SECONDS))
+        tickets.forEach(usb::exit)
+    }
 }

@@ -125,6 +125,10 @@ internal object PhoneLinkRuntime {
         server?.drop(trustId)
         blobs.forget(trustId)
         runCatching { sync(context) }
+        // Rotating a PC's keys passes here too; it is still paired then. Records are for a paired PC only.
+        runCatching {
+            if (AndroidGatewayTrustRepository(context).all().none { it.revokedAtMs == null }) com.cyclone.mobile.record.RunRecords.forgetAll(context)
+        }
     }
 
     @Synchronized

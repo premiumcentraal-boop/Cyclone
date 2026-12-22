@@ -353,7 +353,6 @@ object GatewayRuntime {
 
 internal object GatewayDispatcher {
     private val trustSessionBootstrap = setOf("trust.session.begin", "trust.session.complete")
-    private val load = GatewayLoad(GatewaySocketServer.MAX_CLIENT_WORKERS, GatewayLoad.STUCK_MS)
 
     fun handle(context: Context, line: String): String {
         var id = ""
@@ -391,6 +390,7 @@ internal object GatewayDispatcher {
                 }
                 else -> {
                     if (auth != null) GatewayRuntime.PcSessionTracker.noteAuthenticated()
+                    val load = GatewayLoad.current()
                     val (ticket, busy) = load.enter(request.op, System.currentTimeMillis())
                     if (ticket == null) throw GatewayProtocolException(
                         "PHONE_APP_BUSY",
@@ -448,6 +448,7 @@ internal object GatewayDispatcher {
         "trust.begin" -> GatewayV33TrustManager.beginTrust(context, request.args)
         "trust.complete" -> GatewayV33TrustManager.completeTrust(context, request.args).also {
             GatewaySessionStore.enableTrusted(context)
+            com.cyclone.mobile.link.PhoneLinkRuntime.sync(context) // the Wi-Fi road may have waited for this PC
         }
         "trust.session.begin" -> GatewayV33TrustManager.beginSession(context, request.args)
         "trust.session.complete" -> GatewayV33TrustManager.completeSession(context, request.args)

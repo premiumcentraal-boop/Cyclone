@@ -9,16 +9,18 @@ import org.json.JSONObject
 /** What a run record may hold. Pure, so every rule here is tested. */
 internal object RecordPrivacy {
     /** Typed words, clipboard and the like: a record says how long they were, never what they were. */
-    private val typed = setOf("text", "value", "clip", "clipboard", "content", "secret", "password", "message", "body")
+    private val typed = setOf("text", "value", "clip", "clipboard", "content", "secret", "password", "message", "body", "title", "notes", "location", "query")
     private fun writes(tool: String) = tool.contains("clipboard") ||
-        tool in setOf("phone.type", "phone.replace_text", "phone.submit_text", "phone.share", "phone.launch_intent")
+        tool in setOf("phone.type", "phone.replace_text", "phone.submit_text", "phone.share", "phone.launch_intent", "phone.reply_notification",
+            "phone.direct_calendar_add")
     /** Their results are other people's words, or a screen that is recorded by itself. */
-    private val noResult = setOf("phone.get_clipboard", "phone.get_notifications", "phone.observe", "phone.find", "phone.wait_for", "phone.screenshot")
+    private val noResult = setOf("phone.get_clipboard", "phone.get_notifications", "phone.observe", "phone.find", "phone.wait_for", "phone.screenshot",
+        "phone.direct_calendar_find", "phone.direct_calendar_add", "phone.direct_contacts_find", "phone.reply_notification")
 
     fun params(tool: String, params: JSONObject): JSONObject {
         val safe = GatewayPrivacy.redactActionParams(tool, params)
         val out = scrub(safe) as JSONObject
-        if (writes(tool)) typed.forEach { key ->
+        if (writes(tool) || tool in noResult && tool.startsWith("phone.direct_")) typed.forEach { key ->
             if (params.has(key)) out.put(key, "<${params.optString(key).length} characters>")
         }
         listOf("pngBase64", "imageDataUrl", "currentObservationId").forEach { out.remove(it) }
@@ -36,6 +38,60 @@ internal object RecordPrivacy {
             out.put(key, scrub(GatewayPrivacy.sanitizeDeep(value ?: JSONObject.NULL)))
         }
         return if (out.toString().length > 20_000) JSONObject().put("tooLarge", true) else out
+    }
+
+    /** The words an action wrote, so that they can be taken out of everything else this run says about itself. */
+    fun written(tool: String, params: JSONObject): List<String> =
+        if (writes(tool)) typed.mapNotNull { params.opt(it) as? String }.filter { it.trim().length >= 4 }.map { it.trim() } else emptyList()
+
+    /** [value] without the words this run typed. */
+    fun without(value: Any?, words: Collection<String>): Any = when (value) {
+        is String -> words.sortedByDescending { it.length }.fold(value) { text, word -> text.replace(word, "<${word.length} characters>") }
+        is JSONObject -> JSONObject().also { out -> value.keys().forEach { out.put(it, without(value.opt(it), words)) } }
+        is JSONArray -> JSONArray().also { out -> for (i in 0 until value.length()) out.put(without(value.opt(i), words)) }
+        null -> JSONObject.NULL
+        else -> value
+    }
+
+    // -- a mission's own trace. What isn't known to be harmless is counted, not kept: the action and the screen are recorded by themselves.
+
+    private val writingCalls = setOf("type_text", "reply_notification", "calendar_add", "remember", "port_send")
+    /** Tools whose one-line result only says what was pressed or which screen came. */
+    private val plainResults = setOf("screen_read", "screen_look", "screen_find", "tap", "tap_sequence", "tap_point", "long_press", "swipe", "double_tap",
+        "drag", "zoom", "draw", "press_enter", "scroll", "back", "home", "wait", "open_app", "open_settings", "set_timer", "set_alarm", "go_to",
+        "plan_update", "task_finish", "task_give_up")
+    private val plainArguments = setOf("ref", "refs", "to_ref", "direction", "distance", "speed", "style", "amount", "shape", "page", "app", "screen", "ability",
+        "port", "id")
+
+    private fun counted(text: String) = "<${text.length} characters>"
+
+    /** The words a call to [tool] is about to write. */
+    fun writtenByCall(tool: String?, arguments: String?): List<String> = if (tool !in writingCalls) emptyList() else runCatching {
+        val json = JSONObject(arguments.orEmpty())
+        (typed + "fact").mapNotNull { json.opt(it) as? String }.map { it.trim() }.filter { it.length >= 4 }
+    }.getOrDefault(emptyList())
+
+    /** A trace line as (text, detail). [hidden]: a private screen is in front. */
+    fun trace(kind: String, code: String?, text: String, detail: String?, ok: Boolean?, hidden: Boolean): Pair<String, String?> = when (kind) {
+        "MIND_ACTION" -> text to detail?.let { arguments(code, it, hidden) }
+        "MIND_RESULT" -> (if (hidden || ok != false && code !in plainResults) counted(text) else text) to detail?.let(::counted)
+        "MIND_TURN" -> (if (hidden || writingCalls.any { detail.orEmpty().contains(it) }) counted(text) else text) to detail
+        else -> if (hidden) counted(text) to detail?.let(::counted) else text to detail
+    }
+
+    private fun arguments(tool: String?, raw: String, hidden: Boolean): String {
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return counted(raw)
+        val out = JSONObject()
+        json.keys().forEach { key ->
+            val value = json.opt(key)
+            val plain = !hidden && (key in plainArguments || key == "query" && tool in setOf("screen_find", "apps_list") || tool == "plan_update")
+            out.put(key, when {
+                value is Number || value is Boolean -> value
+                plain && !(value is String && Pilot.keepOff(value, value)) -> value
+                else -> counted(value?.toString().orEmpty())
+            })
+        }
+        return out.toString()
     }
 
     /** Every string in [value], with anything that looks like a secret or a code taken out. */

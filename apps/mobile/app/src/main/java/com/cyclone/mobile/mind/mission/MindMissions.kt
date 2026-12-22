@@ -724,7 +724,10 @@ object MindMissions {
         }
         if (run.fence.permits()) runCatching { run.planes?.promote() }
         OverlayChromeRuntime.missionWorking(run.taskId, if (run.paused) controlCopy(run.fence.snapshot().phase) else "Thinking")
-        run.mission.traceId?.let { AgentTraceRuntime.event(context, it, "CREW_FRONT", "The task came to the front") }
+        run.mission.traceId?.let {
+            com.cyclone.mobile.record.RunRecords.begin(context, run.id, "mission", run.mission.goal, lab = run.mission.lab != null, trace = it)
+            AgentTraceRuntime.event(context, it, "CREW_FRONT", "The task came to the front")
+        }
         true
     }
 
@@ -785,7 +788,7 @@ object MindMissions {
             val backup = backupId?.let { model(it) }
             save { it.copy(modelId = primaryId, modelLabel = primary.label, traceId = trace) }
             if (run.front && variant?.fixtureOnly != true) com.cyclone.mobile.record.RunRecords.begin(context, run.id, "mission", run.mission.goal,
-                lab = run.mission.lab != null, trace = trace)
+                lab = run.mission.lab != null, trace = trace) // never throws: a run goes on without a record
             card(context, run) { it.copy(traceSessionId = trace) }
             AgentTraceRuntime.event(context, trace, if (resume == null) "MISSION_START" else "MISSION_RESUME",
                 (if (resume == null) "Mission started with ${primary.label}" else "Mission resumed (${run.mission.resumes}) with ${primary.label}") +

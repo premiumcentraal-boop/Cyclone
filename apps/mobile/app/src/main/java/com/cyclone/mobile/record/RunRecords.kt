@@ -17,6 +17,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -26,7 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Records what a run on the main screen saw, did and cost, the same whichever road the PC uses. Three places every run
  * passes are tapped: each look at the screen, each action, and each line of the run's own trace. Everything else happens on
- * one background thread: recording never decides, waits for or changes a step.
+ * one background thread: recording never decides, waits for, changes or stops a step.
+ *
+ * At most two records are open at a time: one of a mission and one of a PC's run. Both are about the same screen, so both
+ * get all of it, and each says when the other one started.
  *
  * Off until the owner turns it on in PC Gateway, except for Lab missions, which exist to be measured. What a record may
  * hold is in [RecordPrivacy].
@@ -36,7 +41,11 @@ internal object RunRecords {
     private const val QUIET_MS = 10 * 60_000L
     private const val SAME_MS = 3_000L
 
-    private class Run(val id: String, val key: String, val trace: String?, val startedAt: Long) {
+    private class Run(val id: String, val key: String, val trace: String?, val lab: Boolean, val startedAt: Long) {
+        /** What this run typed: taken out of everything it says about itself. */
+        val words: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /** The last look was at a screen that is not recorded. Only the background thread uses it. */
+        var hidden = false
         val lost = AtomicInteger(0)
         @Volatile var lastFingerprint = ""
         @Volatile var lastScreen = 0L
@@ -49,7 +58,7 @@ internal object RunRecords {
         var unsubscribe: () -> Unit = {}
     }
 
-    @Volatile private var run: Run? = null
+    private val runs = CopyOnWriteArrayList<Run>()
     @Volatile private var store: RecordStore? = null
     private var spentShot: File? = null
     private val worker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(400),
@@ -59,7 +68,18 @@ internal object RunRecords {
     fun wanted(context: Context): Boolean = prefs(context).getBoolean("on", false)
     fun setWanted(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("on", on).apply()
-        if (!on) run?.let { end(it.key, "recording switched off") }
+        if (!on) runs.filterNot { it.lab }.forEach { end(it.key, "recording switched off") }
+    }
+
+    /** How many records are on this phone. Asked every second while the settings are open, so it only counts folders. */
+    fun kept(context: Context): Int = File(context.applicationContext.filesDir, "run-records").list()?.size ?: 0
+
+    /** The owner deletes what is on this phone, or no PC is left that may have it. A run still going goes on being recorded. */
+    fun forgetFinished(context: Context) { worker.execute { runCatching { store(context).removeFinished() } } }
+
+    fun forgetAll(context: Context) {
+        runs.filter { it.trace == null }.forEach { end(it.key, "its PC was removed") }
+        forgetFinished(context)
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -77,19 +97,23 @@ internal object RunRecords {
     }
 
     /**
-     * Starts a record; null if nothing may be recorded. One at a time: the main screen has one user. [key] is the mission's
-     * id, or the PC's name for its run. A resumed mission gets a new record that names the same run.
+     * Starts a record; null if nothing may be recorded or the phone can't write it. A run never waits for that or stops on it.
+     * [key] is the mission's id, or the PC's name for its run. A resumed mission gets a new record that names the same run.
      */
+    fun begin(context: Context, key: String, source: String, goal: String, lab: Boolean = false, trace: String? = null): String? =
+        runCatching { open(context, key, source, goal, lab, trace) }.getOrNull()
+
     @Synchronized
-    fun begin(context: Context, key: String, source: String, goal: String, lab: Boolean = false, trace: String? = null): String? {
+    private fun open(context: Context, key: String, source: String, goal: String, lab: Boolean, trace: String?): String? {
         val app = context.applicationContext
         if (!lab && !wanted(app)) return null
-        run?.let { end(it.key, "another run started") }
+        runs.filter { (it.trace == null) == (trace == null) }.forEach { end(it.key, "another run started") }
         val now = System.currentTimeMillis()
         val id = key.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(50) + "-" + now.toString(36)
         val made = store(app)
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
         val started = made.begin(id, JSONObject().put("v", 1).put("run", key).put("source", source).put("lab", lab)
+            .put("beside", JSONArray(runs.map { it.key }))
             .put("goal", com.cyclone.mobile.mind.mission.MindRedaction.scrubText(goal).take(2_000))
             .put("trace", trace ?: JSONObject.NULL)
             .put("phone", JSONObject().put("model", android.os.Build.MODEL).put("android", android.os.Build.VERSION.RELEASE)
@@ -97,51 +121,60 @@ internal object RunRecords {
             .put("app", JSONObject().put("version", version?.versionName ?: "").put("code", version?.longVersionCode ?: 0))
             .put("condition", condition(app)))
         if (!started) return null
-        val next = Run(id, key, trace, now)
+        val next = Run(id, key, trace, lab, now)
         next.unsubscribe = AiTraceBus.subscribe { event ->
-            if (trace != null && event.sessionId == trace && event.timestampMs >= now) add(next, "trace") {
-                JSONObject().put("what", event.kind).put("text", RecordPrivacy.scrub(event.displayText)).put("code", event.code ?: JSONObject.NULL)
-                    .put("ok", event.ok ?: JSONObject.NULL).put("detail", event.detail?.let { RecordPrivacy.scrub(it) } ?: JSONObject.NULL)
-                    .put("saidAt", event.timestampMs)
+            if (trace != null && event.sessionId == trace && event.timestampMs >= now) {
+                if (event.kind == "MIND_ACTION") next.words += RecordPrivacy.writtenByCall(event.code, event.detail)
+                add(next, "trace") {
+                    val (text, detail) = RecordPrivacy.trace(event.kind, event.code, event.displayText, event.detail, event.ok, next.hidden)
+                    JSONObject().put("what", event.kind).put("text", RecordPrivacy.scrub(text)).put("code", event.code ?: JSONObject.NULL)
+                        .put("ok", event.ok ?: JSONObject.NULL).put("detail", detail?.let { RecordPrivacy.scrub(it) } ?: JSONObject.NULL)
+                        .put("saidAt", event.timestampMs)
+                }
             }
         }
-        run = next
+        runs.forEach { other -> add(other, "beside") { JSONObject().put("run", key).put("source", source) } }
+        runs += next
         followLog(next)
         return id
     }
 
     @Synchronized
     fun end(key: String, status: String, result: JSONObject? = null): Boolean {
-        val ending = run?.takeIf { it.key == key } ?: return false
-        run = null
+        val ending = runs.firstOrNull { it.key == key } ?: return false
+        runs -= ending
         ending.unsubscribe()
         ending.logs?.destroy()
         val app = CycloneAccessibilityService.instance?.applicationContext
+        result?.remove("events") // the trace has them, checked line by line
         val finish = Runnable {
-            store?.end(ending.id, JSONObject().put("status", status).put("tookMs", System.currentTimeMillis() - ending.startedAt)
-                .put("result", result?.let { RecordPrivacy.scrub(it) } ?: JSONObject.NULL)
-                .put("condition", app?.let(::condition) ?: JSONObject.NULL))
+            // A full phone may refuse even this. Then the record has no end, and Cyclone goes on.
+            runCatching {
+                store?.end(ending.id, JSONObject().put("status", status).put("tookMs", System.currentTimeMillis() - ending.startedAt)
+                    .put("result", result?.let { RecordPrivacy.without(RecordPrivacy.scrub(it), ending.words) } ?: JSONObject.NULL)
+                    .put("condition", app?.let(::condition) ?: JSONObject.NULL))
+            }
         }
         // The last event may never be the one that did not fit.
         Thread({ while (runCatching { worker.execute(finish) }.isFailure) Thread.sleep(50) }, "cyclone-record-end").start()
         return true
     }
 
-    fun current(): String? = run?.id
+    fun current(): String? = runs.lastOrNull()?.id
 
     /** A PC that went away without ending its run. Missions always end themselves. */
     fun closeQuiet() {
-        run?.takeIf { it.trace == null && SystemClock.elapsedRealtime() - it.lastUse > QUIET_MS }?.let { end(it.key, "quiet for 10 minutes") }
+        runs.filter { it.trace == null && SystemClock.elapsedRealtime() - it.lastUse > QUIET_MS }.forEach { end(it.key, "quiet for 10 minutes") }
     }
 
     private fun add(to: Run, kind: String, written: (Long) -> Unit = {}, body: () -> JSONObject) {
-        to.lastUse = SystemClock.elapsedRealtime()
         try {
             worker.execute {
                 runCatching {
                     val missed = to.lost.getAndSet(0)
                     if (missed > 0) store?.append(to.id, "lost", JSONObject().put("events", missed).put("why", "the phone was too busy"))
-                    written(store?.append(to.id, kind, body()) ?: 0)
+                    val said = body().let { if (kind == "screen" || to.words.isEmpty()) it else RecordPrivacy.without(it, to.words) as JSONObject }
+                    written(store?.append(to.id, kind, said) ?: 0)
                 }.onFailure { to.lost.incrementAndGet() }
             }
         } catch (_: RejectedExecutionException) {
@@ -153,7 +186,7 @@ internal object RunRecords {
 
     /** [payload] is the look as Cyclone gives it to a model or a PC: typed text and passwords are already out. */
     fun looked(context: Context, payload: JSONObject, generation: Long) {
-        val to = run ?: return
+        val open = runs.toList().ifEmpty { return }
         runCatching {
             if (payload.optString("sessionId") != "default-foreground") return
             val raw = payload.optJSONObject("rawAccessibility") ?: return
@@ -163,20 +196,31 @@ internal object RunRecords {
             val shot = payload.optJSONObject("screenshot")?.optString("filePath")?.takeIf { it.isNotBlank() && it != "null" }
             val packageName = payload.optString("package")
             val fingerprint = payload.optString("accessibilityFingerprint")
-            val body = JSONObject().put("package", packageName).put("activity", payload.opt("activity")).put("observation", payload.optString("observationId"))
+            val lookedAt = System.currentTimeMillis()
+            fun body() = JSONObject().put("package", packageName).put("activity", payload.opt("activity")).put("observation", payload.optString("observationId"))
                 .put("page", payload.optString("pageKey")).put("title", payload.optString("pageTitle")).put("fingerprint", fingerprint)
                 .put("display", payload.optJSONObject("display")?.let { JSONObject(it.toString()) }).put("rotation", evidence?.opt("rotation"))
-                .put("lookMs", evidence?.opt("captureDurationMs")).put("lookedAt", System.currentTimeMillis())
+                .put("lookMs", evidence?.opt("captureDurationMs")).put("lookedAt", lookedAt)
             val app = context.applicationContext
-            var of = 0L // both steps run on the one background thread, but other events may come between them
-            add(to, "screen", { of = it }) { screen(app, to, body, nodes, packageName, fingerprint) }
-            worker.execute { runCatching { if (of > 0) picture(app, to, of, nodes, packageName, fingerprint, generation, shot) } }
+            val of = LongArray(open.size) // both steps run on the one background thread, but other events may come between them
+            open.forEachIndexed { i, to ->
+                to.lastUse = SystemClock.elapsedRealtime()
+                val body = body()
+                add(to, "screen", { of[i] = it }) { screen(app, to, body, nodes, packageName, fingerprint) }
+            }
+            worker.execute {
+                var taken = shot // one picture does for both records
+                open.forEachIndexed { i, to ->
+                    if (of[i] > 0) runCatching { taken = picture(app, to, of[i], nodes, packageName, fingerprint, generation, taken) ?: taken }
+                }
+            }
         }
     }
 
     private fun screen(context: Context, to: Run, body: JSONObject, nodes: JSONArray, packageName: String, fingerprint: String): JSONObject {
         body.put("condition", condition(context))
-        if (RecordPrivacy.isPrivate(packageName, label(context, packageName), nodes)) {
+        to.hidden = RecordPrivacy.isPrivate(packageName, label(context, packageName), nodes)
+        if (to.hidden) {
             to.lastFingerprint = ""
             return JSONObject().put("private", true).put("condition", body.opt("condition")).put("lookedAt", body.opt("lookedAt"))
         }
@@ -186,26 +230,39 @@ internal object RunRecords {
         return body
     }
 
-    fun acted(request: PhoneToolRequest, result: PhoneToolResult) {
-        val to = run ?: return
+    fun acted(context: Context, request: PhoneToolRequest, result: PhoneToolResult) {
+        val open = runs.toList().ifEmpty { return }
         runCatching {
+            // What happens on a background screen is another task's work.
+            val session = runCatching { com.cyclone.mobile.runtime.session.SessionContract.classify(request.params).sessionId }.getOrNull()
+            if (session != null && session != com.cyclone.mobile.runtime.session.ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID) return
+            val packages = listOfNotNull(DeviceState.currentPackage, request.params.optString("package").takeIf { it.isNotBlank() })
+            val words = RecordPrivacy.written(request.tool, request.params)
+            val bare = JSONObject().put("tool", request.tool).put("private", true).put("ok", result.ok).put("startedAt", result.startedAtMs)
+                .put("tookMs", result.finishedAtMs - result.startedAtMs).put("attempts", result.attempts).toString()
             val body = JSONObject().put("tool", request.tool).put("params", RecordPrivacy.params(request.tool, request.params))
                 .put("ok", result.ok).put("startedAt", result.startedAtMs).put("tookMs", result.finishedAtMs - result.startedAtMs)
                 .put("attempts", result.attempts).put("changed", if (result.beforeFingerprint == null || result.afterFingerprint == null) JSONObject.NULL
                     else result.beforeFingerprint != result.afterFingerprint)
                 .put("result", RecordPrivacy.payload(request.tool, result.payload))
                 .put("error", result.error?.let { JSONObject().put("code", it.code.name).put("message", RecordPrivacy.scrub(it.message)) } ?: JSONObject.NULL)
-            add(to, "action") { body }
+            val app = context.applicationContext
+            val full = body.toString()
+            open.forEach { to ->
+                to.lastUse = SystemClock.elapsedRealtime()
+                to.words += words
+                add(to, "action") { JSONObject(if (to.hidden || packages.any { RecordPrivacy.isPrivate(it, label(app, it), JSONArray()) }) bare else full) }
+            }
         }
     }
 
     // -- pictures ---------------------------------------------------------------------------------------------------------
 
-    /** The full-size picture of the look just written, or why there is none. */
-    private fun picture(context: Context, to: Run, of: Long, nodes: JSONArray, packageName: String, fingerprint: String, generation: Long, taken: String?) {
-        val made = store?.takeIf { it.isOpen(to.id) } ?: return
+    /** The full-size picture of the look just written, or why there is none. Returns the file, for the other record of this look. */
+    private fun picture(context: Context, to: Run, of: Long, nodes: JSONArray, packageName: String, fingerprint: String, generation: Long, taken: String?): String? {
+        val made = store?.takeIf { it.isOpen(to.id) } ?: return null
         val same = fingerprint.isNotBlank() && fingerprint == to.lastFingerprint
-        fun none(why: String) { made.append(to.id, "picture", JSONObject().put("of", of).put("missing", why)) }
+        fun none(why: String): String? { made.append(to.id, "picture", JSONObject().put("of", of).put("missing", why)); return null }
         if (RecordPrivacy.isPrivate(packageName, label(context, packageName), nodes)) return none("private screen")
         to.lastFingerprint = fingerprint
         if (!same) to.lastScreen = of
@@ -214,7 +271,7 @@ internal object RunRecords {
         val clock = SystemClock.elapsedRealtime()
         if (same && to.shotOf > 0 && generation == to.shotGeneration && DeviceState.uiGeneration() == generation && clock - to.shotAt < SAME_MS) {
             made.append(to.id, "picture", JSONObject().put("of", of).put("sameAs", to.shotOf))
-            return
+            return null
         }
         // Behind on work: the newest look matters more than a late picture of an old one.
         if (taken == null && worker.queue.size > 40) return none("the phone was too busy")
@@ -250,6 +307,7 @@ internal object RunRecords {
             to.shotOf = if (still) of else 0
             to.shotGeneration = generation
             to.shotAt = clock
+            return file.path
         } finally {
             // Ours to clear away, but one later: Cyclone may still point at its latest picture.
             if (taken == null) { spentShot?.delete(); spentShot = file }
@@ -301,12 +359,12 @@ internal object RunRecords {
             runCatching {
                 val process = ProcessBuilder("logcat", "-v", "epoch", "-T", "1", "--pid=${Process.myPid()}").redirectErrorStream(true).start()
                 to.logs = process
-                if (run !== to) process.destroy()
+                if (to !in runs) process.destroy()
                 process.inputStream.bufferedReader().use { reader ->
                     val lines = ArrayList<String>()
                     var skipped = 0
                     var sent = SystemClock.elapsedRealtime()
-                    while (run === to) {
+                    while (to in runs) {
                         if (!reader.ready()) Thread.sleep(200) else {
                             val line = reader.readLine() ?: break
                             if (lines.size < 200) lines += line.take(1_000) else skipped++
@@ -334,7 +392,7 @@ internal object RunRecords {
                 val name = args.optString("run").take(50)
                 require(name.isNotBlank()) { "run is required." }
                 val id = begin(context, "pc-$name", "pc", args.optString("goal"))
-                    ?: throw IllegalStateException("Turn on “Keep full run records” in Cyclone on the phone first.")
+                    ?: throw IllegalStateException(if (wanted(context)) "The phone can't write a record now." else "Turn on “Keep full run records” in Cyclone on the phone first.")
                 JSONObject().put("record", id)
             }
             "records.end" -> JSONObject().put("ended", end("pc-" + args.optString("run").take(50), args.optString("status").take(40).ifBlank { "ended" }))

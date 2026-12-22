@@ -8,8 +8,9 @@ An owner test build on top of 5.3.0-rc.1. It is not a release. It updates 5.3.0-
   large data have their own encrypted connections. Every action has a number, so a lost connection never makes one run twice. Off
   until "Stay linked over Wi-Fi" is switched on in PC Gateway.
 - **Full run records.** Cyclone writes down what each run saw, did and cost, with pictures, and hands it to Workbench. Off until
-  "Keep full run records" is switched on in PC Gateway; Lab missions always keep one. Private screens, passwords and codes are left
-  out, and typed text is only counted.
+  "Keep full run records" is switched on in PC Gateway; Lab missions always keep one. Banking apps, passwords and codes are left
+  out, and typed text is only counted, but a picture shows what was on the screen. Records are never in Android's backup and can
+  be deleted in the same place.
 - **Screen sharing as video.** A PC that can show it gets H.264 instead of separate pictures. It becomes less sharp before it falls
   behind. Android still asks each time sharing starts, and stops it when the phone locks.
 
