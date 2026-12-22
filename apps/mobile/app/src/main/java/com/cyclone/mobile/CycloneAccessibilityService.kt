@@ -61,6 +61,7 @@ class CycloneAccessibilityService : AccessibilityService() {
     }
 
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
+    private var nextShotAt = 0L
     private val runtimeInitExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var automationRuntimeReady = false
     @Volatile private var appLearnerRuntimeReady = false
@@ -110,6 +111,7 @@ class CycloneAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val PASTE_SETTLE_MS = 150L
+        private const val SHOT_SPACING_MS = 340L
         /** Alpha 93: the wait before a typed field is read back a second time. */
         private const val TYPE_SETTLE_MS = 150L
         // Plan 52: how long Cyclone waits for the keyboard (or its input connection) after touching a field.
@@ -1130,11 +1132,15 @@ class CycloneAccessibilityService : AccessibilityService() {
         // The Trace Field is a non-secure full-screen layer: hide it before any full-display capture.
         TraceFieldCaptureGate.hold { release ->
             val done: (Result<ScreenshotArtifact>) -> Unit = { result -> release(); callback(result) }
-            try {
-                takeDisplayScreenshot(crop, done)
-            } catch (failure: Throwable) {
-                done(Result.failure(failure))
+            fun take() = try { takeDisplayScreenshot(crop, done) } catch (failure: Throwable) { done(Result.failure(failure)) }
+            // Android refuses a second picture within a third of a second, whoever asks. Then the second waits its turn.
+            val wait = synchronized(screenshotExecutor) {
+                val now = android.os.SystemClock.uptimeMillis()
+                val turn = maxOf(now, nextShotAt)
+                nextShotAt = turn + SHOT_SPACING_MS
+                turn - now
             }
+            if (wait <= 0) take() else android.os.Handler(mainLooper).postDelayed(::take, wait)
         }
     }
 

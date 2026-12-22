@@ -784,6 +784,8 @@ object MindMissions {
             val primary = model(primaryId)
             val backup = backupId?.let { model(it) }
             save { it.copy(modelId = primaryId, modelLabel = primary.label, traceId = trace) }
+            if (run.front && variant?.fixtureOnly != true) com.cyclone.mobile.record.RunRecords.begin(context, run.id, "mission", run.mission.goal,
+                lab = run.mission.lab != null, trace = trace)
             card(context, run) { it.copy(traceSessionId = trace) }
             AgentTraceRuntime.event(context, trace, if (resume == null) "MISSION_START" else "MISSION_RESUME",
                 (if (resume == null) "Mission started with ${primary.label}" else "Mission resumed (${run.mission.resumes}) with ${primary.label}") +
@@ -1179,6 +1181,10 @@ object MindMissions {
         val ok = mission.status == MissionStatus.COMPLETED
         val budgetPause = mission.status == MissionStatus.PAUSED
         runCatching { persistTrace(context, mission, traceId) }
+        runCatching {
+            com.cyclone.mobile.record.RunRecords.end(run.id, mission.status.name.lowercase(), com.cyclone.mobile.gateway.GatewayV5LabAdapter.recordJson(
+                mission, mission.metrics ?: org.json.JSONObject(), false, com.cyclone.mobile.BuildConfig.VERSION_NAME to com.cyclone.mobile.BuildConfig.VERSION_CODE.toLong()))
+        }
         inbox.withdrawMission(run.id)
         // A budget pause releases the live slot, not the run id or the completion receipt.
         runCatching {

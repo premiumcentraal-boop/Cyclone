@@ -104,6 +104,13 @@ internal object GatewayObservationAdapter {
         args: JSONObject = JSONObject(),
         catalogPersona: AtlasPersona = AtlasPersona.LIVE,
     ): GatewayObservation {
+        val generation = com.cyclone.mobile.DeviceState.uiGeneration()
+        return look(context, args, catalogPersona).also {
+            if (catalogPersona == AtlasPersona.LIVE) com.cyclone.mobile.record.RunRecords.looked(context, it.payload, generation)
+        }
+    }
+
+    private fun look(context: Context, args: JSONObject, catalogPersona: AtlasPersona): GatewayObservation {
         val merged = ExecutionRequestScope.merge(args, args.optJSONObject("params") ?: JSONObject())
         if (args.has("workspaceId") && !merged.has("workspaceId")) merged.put("workspaceId", args.get("workspaceId"))
         if (args.has("workspaceGeneration") && !merged.has("workspaceGeneration")) {

@@ -47,7 +47,7 @@ internal object PhoneLinkRuntime {
         (ping(context, line) ?: LinkGate.refusal(line, trustId) { ownerOf(context, it) })?.let { LinkAnswer(it) } ?: handle(context, line)
 
     private fun handle(context: Context, line: String): LinkAnswer =
-        piece(context, line) ?: blobs.shape(line, ledger(context).handle(line), context.cacheDir) { ownerOf(context, it) }
+        piece(context, line) ?: blobs.shape(line, ledger(context).handle(line), listOf(context.cacheDir, java.io.File(context.filesDir, "run-records"))) { ownerOf(context, it) }
 
     /** The PC a session belongs to; null if the session is not good, or is an old read-only one. */
     private fun ownerOf(context: Context, auth: String): String? = GatewaySessionStore.resolveAuth(context, auth)?.trustId

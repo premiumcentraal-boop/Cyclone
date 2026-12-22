@@ -37,7 +37,7 @@ class LinkInteropHost {
         }
         fun handle(line: String): LinkAnswer = JSONObject(line).takeIf { it.getString("op") == LinkBlobs.OP }
             ?.let { blobs.piece(it.getString("id"), "t1", it.getJSONObject("args")) }
-            ?: blobs.shape(line, ledger.handle(line), folder) { if (it == "session") "t1" else null }
+            ?: blobs.shape(line, ledger.handle(line), listOf(folder)) { if (it == "session") "t1" else null }
         lateinit var server: LinkServer
         fun ping(line: String): String? = JSONObject(line).takeIf { it.getString("op") == "link.ping" }?.let {
             JSONObject().put("id", it.getString("id")).put("ok", true).put("result", JSONObject().put("v", 1).put("boot", boot)

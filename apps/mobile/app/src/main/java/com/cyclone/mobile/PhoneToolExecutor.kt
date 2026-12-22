@@ -64,7 +64,10 @@ object PhoneToolExecutor {
      * Read-only tools may run concurrently. Phone mutations remain strictly serialized, but a
      * wait/screenshot/read can no longer hold one global monitor and block unrelated observation.
      */
-    fun execute(context: Context, request: PhoneToolRequest): PhoneToolResult {
+    fun execute(context: Context, request: PhoneToolRequest): PhoneToolResult =
+        perform(context, request).also { com.cyclone.mobile.record.RunRecords.acted(request, it) }
+
+    private fun perform(context: Context, request: PhoneToolRequest): PhoneToolResult {
         val layer2 = com.cyclone.mobile.runtime.workspaces.Layer2Workspaces
         val management = request.tool.startsWith("workspace.") || request.tool == "phone.workspace_switch"
         if (management || request.tool in mutatingTools) return synchronized(mutationLock) {

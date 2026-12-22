@@ -153,6 +153,8 @@ internal object GatewayProtocol {
         "lab.status",
         "lab.answer",
         "lab.record",
+        // Full run records: written on the phone, collected by a paired PC, removed when it has them.
+        "records.begin", "records.end", "records.list", "records.read", "records.picture", "records.confirm",
         // Cyclone Marketplace: the phone's store of recipes and connections, read and changed from Glass.
         "market.catalog",
         "market.install",

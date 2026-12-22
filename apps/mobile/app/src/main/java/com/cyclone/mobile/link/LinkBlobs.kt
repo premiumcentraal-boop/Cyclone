@@ -75,18 +75,18 @@ internal class LinkBlobs(private val clock: () -> Long, private val newId: () ->
      * After an operation ran. A PC that asked for `parts` gets a large answer as something to fetch; one that asked for the
      * `whole` picture gets the full-size file the same way, instead of a path on the phone it can't open.
      */
-    fun shape(line: String, answer: String, picturesIn: File?, ownerOf: (String) -> String?): LinkAnswer {
+    fun shape(line: String, answer: String, picturesIn: List<File>, ownerOf: (String) -> String?): LinkAnswer {
         val picture = line.contains("\"whole\":true")
         val large = line.contains("\"parts\":true") && answer.length > PART_FROM
         if (!picture && !large) return LinkAnswer(answer)
         val ask = runCatching { JSONObject(line) }.getOrNull() ?: return LinkAnswer(answer)
         val owner = ownerOf(ask.optString("auth")) ?: return LinkAnswer(answer)
-        if (picture && ask.optString("op") == "capture.screenshot" && ask.optJSONObject("args")?.optBoolean("whole") == true) {
+        if (picture && ask.optString("op") in setOf("capture.screenshot", "records.picture") && ask.optJSONObject("args")?.optBoolean("whole") == true) {
             val json = JSONObject(answer)
             val result = json.optJSONObject("result") ?: return LinkAnswer(answer)
             val file = result.optString("filePath").takeIf { it.isNotBlank() }?.let(::File)
             result.remove("filePath")
-            if (file != null && picturesIn != null && file.canonicalFile.startsWith(picturesIn.canonicalFile)) {
+            if (file != null && picturesIn.any { file.canonicalFile.startsWith(it.canonicalFile) }) {
                 keep(owner, file)?.let { result.put("blob", it) }
             }
             return LinkAnswer(json.toString())

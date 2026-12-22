@@ -68,7 +68,7 @@ class LinkBlobsTest {
     }
 
     private fun shape(ask: JSONObject, answer: JSONObject, owner: String? = "pc-1") =
-        JSONObject(blobs.shape(ask.put("id", "r").put("auth", "s").toString(), answer.toString(), folder.root) { owner }.line)
+        JSONObject(blobs.shape(ask.put("id", "r").put("auth", "s").toString(), answer.toString(), listOf(folder.root)) { owner }.line)
 
     @Test
     fun aLargeAnswerIsFetchedInPiecesOnlyWhenAsked() {

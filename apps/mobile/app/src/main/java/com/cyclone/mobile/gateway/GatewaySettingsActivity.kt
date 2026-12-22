@@ -204,6 +204,10 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
             if (wifiLink && limited) TextButton(onClick = {
                 runCatching { activity.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${activity.packageName}"))) }
             }) { Text("Let Cyclone run with the screen off") }
+            val records = remember(tick) { com.cyclone.mobile.record.RunRecords.wanted(activity) }
+            GatewayToggle51("Keep full run records", records) { com.cyclone.mobile.record.RunRecords.setWanted(activity, it); refresh() }
+            Text("Every step with its picture, screen, timing and cost, for your paired PC. Never passwords, codes, typed text or banking apps.",
+                style = MaterialTheme.typography.bodySmall)
             val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }
             GatewayToggle51("Clipboard · PC to phone", clipboard) { GatewayDesktopPreferences.setClipboardEnabled(activity, it); refresh() }
             Text("Passwords, codes and tokens stay blocked.", style = MaterialTheme.typography.bodySmall)

@@ -549,6 +549,15 @@ internal object GatewayDispatcher {
         "safe.list", "safe.get", "safe.put", "safe.delete" -> try {
             com.cyclone.mobile.runtime.safe.SafeBridge.dispatch(context, request.op, request.args)
         } catch (_: Exception) { throw GatewayProtocolException("SAFE_UNAVAILABLE", "Safe request could not finish; existing copies were kept.") }
+        in com.cyclone.mobile.record.RunRecords.OPERATIONS -> try {
+            com.cyclone.mobile.record.RunRecords.dispatch(context, request.op, request.args)
+        } catch (error: NoSuchElementException) {
+            throw GatewayProtocolException("RECORD_GONE", error.message ?: "No such record.", request.id)
+        } catch (error: IllegalStateException) {
+            throw GatewayProtocolException("RECORDING_OFF", error.message ?: "Recording is off.", request.id)
+        } catch (error: IllegalArgumentException) {
+            throw GatewayProtocolException("INVALID_REQUEST", error.message ?: "Bad request.", request.id)
+        }
         "health.report" -> com.cyclone.mobile.runtime.health.AppHealth.report(context)
         "profiles.list", "profiles.apps", "profiles.switch", "profiles.app", "profiles.cloak", "profiles.debug" -> {
             GatewayV5ProfilesAdapter.install(context)
