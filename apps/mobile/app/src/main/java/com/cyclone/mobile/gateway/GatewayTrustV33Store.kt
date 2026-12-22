@@ -215,6 +215,8 @@ internal object GatewayV33TrustManager {
         engine(context).revoke(authToken, args).also { retireTelepathic(context,it.getString("trustId")) }
 
     private fun retireTelepathic(context: Context,trustId: String) {
+        // Rotation passes here too: that PC reconnects by itself, a removed one is refused.
+        runCatching { com.cyclone.mobile.link.PhoneLinkRuntime.onPcRemoved(context,trustId) }
         // Original trust remains authoritative, even if cleanup has to be retried.
         runCatching { TelepathicRootVault.retire(context,trustId) }
         runCatching { TelepathicApprovalStore(context).use { it.revokeLocal(trustId) } }

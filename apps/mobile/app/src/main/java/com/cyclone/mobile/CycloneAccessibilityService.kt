@@ -146,6 +146,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             .onFailure { CycloneProcessDiagnostics.recordNonFatal(this, "primary.accessibility.drive.attach", it) }
         // A Cyclone Mind mission cut off by a crash or process death minutes ago continues once the phone is reachable.
         val app = applicationContext
+        runCatching { com.cyclone.mobile.link.PhoneLinkRuntime.sync(app) }
         Thread({ runCatching { Thread.sleep(3_000); com.cyclone.mobile.mind.mission.MindMissions.onServiceReady(app) } }, "cyclone-mind-recover").start()
         runCatching { com.cyclone.mobile.ui.overlay.tracefield.TraceFieldRuntime.attach(this) }
             .onFailure { CycloneProcessDiagnostics.recordNonFatal(this, "primary.accessibility.tracefield.attach", it) }

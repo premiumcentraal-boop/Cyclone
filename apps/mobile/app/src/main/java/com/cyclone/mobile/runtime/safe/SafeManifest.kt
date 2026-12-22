@@ -57,6 +57,7 @@ internal object SafeManifest {
         prefs("cyclone_sealed_leases", Kind.NEVER, "Expiring secret leases"),
         prefs("cyclone_gateway_trust_v33", Kind.SAFE_SEALED, "Trust metadata retained; new keys require owner re-pairing"),
         prefs("cyclone_pc_gateway_v293", Kind.NEVER, "Bearer sessions must be re-established"),
+        prefs("cyclone_phone_link", Kind.NEVER, "The owner turns the Wi-Fi link on per phone"),
         prefs("cyclone_desktop_gateway_v1", Kind.SAFE, "Desktop preferences without session credentials"),
         database("cyclone_adaptive_brain_v27.db", Kind.SAFE, "Consistent Brain copy"),
         database("cyclone_brain.db", Kind.SAFE, "Consistent Brain copy"),

@@ -53,8 +53,8 @@ object LanShareProtocol {
         return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(bytes))
     }
 
-    fun transcript(phoneId: String, trustId: String, phoneNonce: String, pcNonce: String, phoneEph: String, pcEph: String): String =
-        listOf(VERSION, phoneId, trustId, phoneNonce, pcNonce, phoneEph, pcEph).joinToString("\n")
+    fun transcript(phoneId: String, trustId: String, phoneNonce: String, pcNonce: String, phoneEph: String, pcEph: String, version: String = VERSION): String =
+        listOf(version, phoneId, trustId, phoneNonce, pcNonce, phoneEph, pcEph).joinToString("\n")
 
     fun ecdh(privateKey: PrivateKey, peer: PublicKey): ByteArray = KeyAgreement.getInstance("ECDH").run {
         init(privateKey)
@@ -81,28 +81,28 @@ object LanShareProtocol {
 
     data class Keys(val phoneToPc: ByteArray, val pcToPhone: ByteArray)
 
-    fun deriveKeys(sharedSecret: ByteArray, transcript: String): Keys {
+    fun deriveKeys(sharedSecret: ByteArray, transcript: String, version: String = VERSION): Keys {
         val salt = MessageDigest.getInstance("SHA-256").digest(transcript.toByteArray(Charsets.UTF_8))
         return Keys(
-            phoneToPc = hkdf(sharedSecret, salt, "$VERSION phone->pc"),
-            pcToPhone = hkdf(sharedSecret, salt, "$VERSION pc->phone"),
+            phoneToPc = hkdf(sharedSecret, salt, "$version phone->pc"),
+            pcToPhone = hkdf(sharedSecret, salt, "$version pc->phone"),
         )
     }
 
     /** AES-256-GCM with a 96-bit counter nonce; the counter never repeats within one connection's key. */
-    class Sealer(key: ByteArray) {
+    class Sealer(key: ByteArray, private val version: String = VERSION) {
         private val spec = SecretKeySpec(key, "AES")
         private var counter = 0L
         fun seal(plain: ByteArray): ByteArray {
             val iv = ByteBuffer.allocate(12).putInt(0).putLong(counter++).array()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, spec, GCMParameterSpec(128, iv))
-            cipher.updateAAD(VERSION.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(version.toByteArray(Charsets.UTF_8))
             return iv + cipher.doFinal(plain)
         }
     }
 
-    class Opener(key: ByteArray) {
+    class Opener(key: ByteArray, private val version: String = VERSION) {
         private val spec = SecretKeySpec(key, "AES")
         private var expected = 0L
         fun open(sealed: ByteArray): ByteArray {
@@ -113,7 +113,7 @@ object LanShareProtocol {
             expected++
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, spec, GCMParameterSpec(128, iv))
-            cipher.updateAAD(VERSION.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(version.toByteArray(Charsets.UTF_8))
             return cipher.doFinal(sealed, 12, sealed.size - 12)
         }
     }

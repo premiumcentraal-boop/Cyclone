@@ -26,6 +26,7 @@
         <exclude domain="database" path="telepathic-approval-v1.db-journal" />
         <exclude domain="sharedpref" path="cyclone_gateway_trust_v33.xml" />
         <exclude domain="sharedpref" path="cyclone_pc_gateway_v293.xml" />
+        <exclude domain="sharedpref" path="cyclone_phone_link.xml" />
         <exclude domain="file" path="Cyclone Brain/Mind memory.json" />
         <exclude domain="file" path="Cyclone Brain/Missions/queue.json" />
         <exclude domain="file" path="cyclone_agent_checkpoints" />
@@ -58,6 +59,7 @@
         <exclude domain="database" path="telepathic-approval-v1.db-journal" />
         <exclude domain="sharedpref" path="cyclone_gateway_trust_v33.xml" />
         <exclude domain="sharedpref" path="cyclone_pc_gateway_v293.xml" />
+        <exclude domain="sharedpref" path="cyclone_phone_link.xml" />
         <exclude domain="file" path="Cyclone Brain/Mind memory.json" />
         <exclude domain="file" path="Cyclone Brain/Missions/queue.json" />
         <exclude domain="file" path="cyclone_agent_checkpoints" />

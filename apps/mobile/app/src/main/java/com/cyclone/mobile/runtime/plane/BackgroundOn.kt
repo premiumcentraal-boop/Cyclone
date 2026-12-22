@@ -72,6 +72,7 @@ object BackgroundWatch {
 class BackgroundBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
+        runCatching { com.cyclone.mobile.link.PhoneLinkRuntime.sync(context) }  // Android allows starting it from this broadcast
         // Shizuku may start itself a little after boot (start on boot); look again after that before telling anyone.
         val pending = goAsync()
         Thread {

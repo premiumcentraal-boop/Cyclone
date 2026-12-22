@@ -72,6 +72,7 @@ object GatewayRuntime {
         appContext = context.applicationContext
         GatewaySessionStore.enableTrusted(context)
         startLocked(context.applicationContext)
+        com.cyclone.mobile.link.PhoneLinkRuntime.sync(context)
         clearSafeError()
         return ""
     }
@@ -83,6 +84,7 @@ object GatewayRuntime {
         GatewayV33TrustManager.disconnectSessions(context)
         GatewayObservationStore.clear()
         GatewaySessionStore.disable(context)
+        com.cyclone.mobile.link.PhoneLinkRuntime.sync(context)
         listenerError = null
         clearSafeError()
         PcSessionTracker.reset()
@@ -210,6 +212,7 @@ object GatewayRuntime {
     }
 
     fun status(context: Context): JSONObject {
+        val phoneLink = com.cyclone.mobile.link.PhoneLinkRuntime.status(context)
         val current = GatewayObservationStore.current()
         val follow = FollowMeLearnerRuntime.progress()
         val socket = server
@@ -275,7 +278,8 @@ object GatewayRuntime {
             .put("pairingBootstrapListening", bootstrapListening)
             .put("pairingActive", GatewayDesktopPairingManager.active())
             .put("socketName", GatewayProtocol.SOCKET_NAME)
-            .put("networkListener", false)
+            .put("networkListener", phoneLink.optBoolean("wifi"))
+            .put("phoneLink", phoneLink)
             .put("accessibilityConnected", DeviceState.accessibilityConnected)
             .put("fleetHealth", fleetHealth(context))
             .put("phoneControlReady", phoneControlReady)
@@ -337,7 +341,7 @@ object GatewayRuntime {
     private fun startLocked(context: Context) {
         if (server?.isRunning() == true) return
         try {
-            server = GatewaySocketServer { line -> GatewayDispatcher.handle(context, line) }.also { it.start() }
+            server = GatewaySocketServer { line -> com.cyclone.mobile.link.PhoneLinkRuntime.handleUsb(context, line) }.also { it.start() }
             listenerError = null
         } catch (error: Exception) {
             server = null

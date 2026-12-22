@@ -40,6 +40,7 @@ class GatewayInitProvider : ContentProvider() {
                 runCatching { com.cyclone.mobile.runtime.health.MainThreadWatchdog.start(app) }
                 runCatching { com.cyclone.mobile.runtime.safe.SafeSchedule.install(app) }
                 runCatching { TelepathicWan.resume(app) }
+                runCatching { com.cyclone.mobile.link.PhoneLinkRuntime.sync(app) }
                 runCatching { com.cyclone.mobile.ai.OpenRouterCatalogStore.initialize(app) }
                 // Privileged profile steps and switches are journaled for diagnostics.
                 runCatching { com.cyclone.mobile.runtime.workspaces.ProfileStepJournal.attach(app) }

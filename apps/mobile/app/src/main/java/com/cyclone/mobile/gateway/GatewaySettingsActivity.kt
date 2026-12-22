@@ -196,6 +196,14 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
         }) { Text("Pair over internet · summaries only") }
         GatewayFold51("Connection settings", "", options, { options = !options }) {
             GatewayToggle51("PC Gateway", facts.enabled, ::changeGateway)
+            val wifiLink = remember(tick) { com.cyclone.mobile.link.PhoneLinkRuntime.wifiWanted(activity) }
+            GatewayToggle51("Stay linked over Wi-Fi", wifiLink) { com.cyclone.mobile.link.PhoneLinkRuntime.setWifi(activity, it); refresh() }
+            Text("Your paired PC can reach Cyclone without the cable, on the same Wi-Fi, also with the screen off. A locked phone stays locked.",
+                style = MaterialTheme.typography.bodySmall)
+            val limited = remember(tick) { activity.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(activity.packageName) == false }
+            if (wifiLink && limited) TextButton(onClick = {
+                runCatching { activity.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${activity.packageName}"))) }
+            }) { Text("Let Cyclone run with the screen off") }
             val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }
             GatewayToggle51("Clipboard · PC to phone", clipboard) { GatewayDesktopPreferences.setClipboardEnabled(activity, it); refresh() }
             Text("Passwords, codes and tokens stay blocked.", style = MaterialTheme.typography.bodySmall)
