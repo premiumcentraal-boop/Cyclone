@@ -38,6 +38,11 @@ public final class LinkPhone {
             return Collections.emptyList();
         }
 
+        /** The most bytes of answers and files to hold in memory for a PC to fetch. */
+        default int memory() {
+            return LinkBlobs.MAX_MEMORY;
+        }
+
         /** Addresses on the local network, while the Wi-Fi road is on. */
         default List<String> addresses() {
             return Collections.emptyList();
@@ -62,7 +67,7 @@ public final class LinkPhone {
         this.app = app;
         this.gate = gate;
         this.clock = clock;
-        blobs = new LinkBlobs(clock, LinkCrypto::nonce);
+        blobs = new LinkBlobs(clock, LinkCrypto::nonce, app.memory());
         ledger = new LinkLedger(app.name(), boot, clock, auth -> app.ownerOf(auth) != null, app::run);
     }
 
@@ -116,6 +121,19 @@ public final class LinkPhone {
         return LinkJson.of("v", 1, "boot", boot, "wifi", live, "port", live ? (Object) now.port() : JSONObject.NULL,
             "lanes", new JSONArray(Collections.singletonList(LinkServer.DATA)), "unrestricted", app.unrestricted(),
             "addresses", new JSONArray(live ? app.addresses() : Collections.emptyList()));
+    }
+
+    /**
+     * Holds bytes in memory for one PC to fetch, and gives what to put in the answer as {@code blob}; null if it is too large.
+     * For a file that must not be written to storage. {@link #dropFiles} ends it.
+     */
+    public JSONObject offer(String trustId, byte[] bytes) {
+        return blobs.keep(trustId, bytes);
+    }
+
+    /** Nothing that was offered can be fetched any more, not even the rest of a file that is on its way. */
+    public void dropFiles() {
+        blobs.clear();
     }
 
     /** The owner removed a PC. */

@@ -16,8 +16,6 @@ import com.cyclone.mobile.runtime.session.ExecutionSession
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.Inet4Address
-import java.net.NetworkInterface
 
 /**
  * Starts the Wi-Fi share server while the owner shares the whole screen, and answers the PC's `share.status` /
@@ -120,14 +118,5 @@ object LanShareRuntime {
     }
 
     /** IPv4 addresses on up, non-loopback interfaces (Wi-Fi first). */
-    fun localAddresses(): List<String> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback && !it.isVirtual }
-            .sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }
-            .flatMap { nic -> nic.inetAddresses.toList().filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress } }
-            .map { it.hostAddress ?: "" }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(4)
-    }.getOrDefault(emptyList())
+    fun localAddresses(): List<String> = com.cyclone.link.android.LinkAir.addresses()
 }

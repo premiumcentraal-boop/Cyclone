@@ -51,16 +51,23 @@ public final class LinkBlobs {
 
     private final LongSupplier clock;
     private final Supplier<String> newId;
+    private final int memory;
     private final LinkedHashMap<String, Blob> blobs = new LinkedHashMap<>();
 
     public LinkBlobs(LongSupplier clock, Supplier<String> newId) {
+        this(clock, newId, MAX_MEMORY);
+    }
+
+    /** {@code memory}: the most bytes to hold at once. */
+    public LinkBlobs(LongSupplier clock, Supplier<String> newId, int memory) {
         this.clock = clock;
         this.newId = newId;
+        this.memory = memory;
     }
 
     /** What the PC needs to fetch it, or null if it is too large to hold in memory. */
     public JSONObject keep(String owner, byte[] bytes) {
-        if (bytes.length == 0 || bytes.length > MAX_MEMORY) return null;
+        if (bytes.length == 0 || bytes.length > memory) return null;
         return add(new Blob(owner, bytes, null, bytes.length), LinkCrypto.sha256(bytes));
     }
 
@@ -80,7 +87,7 @@ public final class LinkBlobs {
     private synchronized JSONObject add(Blob blob, byte[] digest) {
         long now = clock.getAsLong();
         blobs.values().removeIf(it -> now > it.until);
-        while (blobs.size() >= MAX_BLOBS || blobs.values().stream().mapToLong(Blob::held).sum() + blob.held() > MAX_MEMORY) {
+        while (blobs.size() >= MAX_BLOBS || blobs.values().stream().mapToLong(Blob::held).sum() + blob.held() > memory) {
             blobs.remove(blobs.keySet().iterator().next());
         }
         String id = newId.get();
@@ -120,6 +127,10 @@ public final class LinkBlobs {
         // "raw" comes last, where the USB side of the PC looks for how many bytes follow the line.
         String head = LinkJson.of("id", requestId, "ok", true).toString();
         return new LinkAnswer(head.substring(0, head.length() - 1) + ",\"raw\":" + size + "}", raw);
+    }
+
+    public synchronized void clear() {
+        blobs.clear();
     }
 
     public synchronized void forget(String owner) {

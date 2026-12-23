@@ -12,12 +12,11 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import com.cyclone.link.android.LinkAir
 import com.cyclone.mobile.R
 import com.cyclone.mobile.gateway.GatewaySettingsActivity
 
@@ -29,7 +28,7 @@ class PhoneLinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var wifiLock: WifiManager.WifiLock? = null
     private var network: ConnectivityManager.NetworkCallback? = null
-    private var announced: NsdManager.RegistrationListener? = null
+    private val air by lazy { LinkAir(this, "Cyclone phone", SERVICE_TYPE) }
     private var addresses: List<String> = emptyList()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -85,35 +84,14 @@ class PhoneLinkService : Service() {
     private fun networkChanged(lost: Boolean) {
         if (network == null) return
         val port = runCatching { PhoneLinkRuntime.startServer(this) { main.post(::refresh) } }.getOrNull()
-        val now = com.cyclone.mobile.share.LanShareRuntime.localAddresses()
+        val now = LinkAir.addresses()
         if (lost || (addresses.isNotEmpty() && addresses.none { it in now })) PhoneLinkRuntime.dropConnections()
-        if (now != addresses || announced == null) {
-            silence()
-            if (port != null && now.isNotEmpty()) announce(port)
+        if (now != addresses || !air.announced()) {
+            air.silence()
+            if (port != null && now.isNotEmpty()) air.announce(port)
         }
         addresses = now
         refresh()
-    }
-
-    /** Helps the PC find this phone after its address changed. It proves nothing: the keys do. */
-    private fun announce(port: Int) {
-        val listener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(info: NsdServiceInfo) = Unit
-            override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) { main.post { if (announced === this) announced = null } }
-            override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
-            override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) = Unit
-        }
-        announced = listener
-        runCatching {
-            getSystemService(NsdManager::class.java).registerService(
-                NsdServiceInfo().apply { serviceName = "Cyclone phone"; serviceType = SERVICE_TYPE; setPort(port) },
-                NsdManager.PROTOCOL_DNS_SD, listener)
-        }.onFailure { announced = null }
-    }
-
-    private fun silence() {
-        announced?.let { runCatching { getSystemService(NsdManager::class.java).unregisterService(it) } }
-        announced = null
     }
 
     private fun refresh() {
@@ -139,7 +117,7 @@ class PhoneLinkService : Service() {
         val callback = network
         network = null
         callback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
-        silence()
+        air.silence()
         PhoneLinkRuntime.stopServer()
         runCatching { wifiLock?.release() }
         super.onDestroy()

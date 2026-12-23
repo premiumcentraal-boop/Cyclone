@@ -60,6 +60,24 @@ class LinkBlobsTest {
     }
 
     @Test
+    fun anAppCanHoldMoreAndDropItAllAtOnce() {
+        val app = object : LinkPhone.App {
+            override fun name() = "Meridian"
+            override fun ownerOf(auth: String?) = auth?.takeIf { it == "pc-1" }
+            override fun on() = true
+            override fun run(line: String?) = ""
+            override fun memory() = LinkBlobs.MAX_MEMORY + 1
+        }
+        val phone = LinkPhone(app, LinkGate({ false }, { false }, { true }), { now })
+        val kept = phone.offer("pc-1", ByteArray(LinkBlobs.MAX_MEMORY + 1))!!
+        val line = JSONObject().put("id", "r").put("op", LinkBlobs.OP).put("auth", "pc-1")
+            .put("args", JSONObject().put("blob", kept.getString("id")).put("offset", 0).put("max", 5)).toString()
+        assertEquals(5, phone.wifi("pc-1", line).raw!!.size)
+        phone.dropFiles()
+        assertEquals("LINK_GONE", code(phone.wifi("pc-1", line)))
+    }
+
+    @Test
     fun itNeverHoldsMoreThanItsLimits() {
         assertNull(blobs.keep("pc-1", ByteArray(LinkBlobs.MAX_MEMORY + 1)))
         val first = blobs.keep("pc-1", ByteArray(LinkBlobs.MAX_MEMORY / 2 + 1))!!.getString("id")
