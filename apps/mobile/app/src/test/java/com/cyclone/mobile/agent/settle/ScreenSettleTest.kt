@@ -18,9 +18,9 @@ class ScreenSettleTest {
         }
     }
 
-    private data class Frame(val pkg: String, val fp: String, val actionable: Int = 5, val loading: Boolean = false)
+    private data class Frame(val pkg: String, val fp: String, val actionable: Int = 5, val loading: Boolean = false, val bars: String = "")
 
-    private fun sample(frame: Frame) = SettleSample(frame.pkg, frame.fp, frame.actionable, frame.loading)
+    private fun sample(frame: Frame) = SettleSample(frame.pkg, frame.fp, frame.actionable, frame.loading, frame.bars)
 
     private fun run(script: Script, before: String = "home", budget: SettleBudget = SettleBudget(),
                     requireStable: Boolean = true, target: (Frame) -> Boolean) =
@@ -54,6 +54,40 @@ class ScreenSettleTest {
         assertEquals(SettleState.LOADING, outcome.state)
         val budget = SettleBudget()
         assertTrue(outcome.waitedMs in (budget.fastMs + budget.extendedMs)..(budget.fastMs + budget.extendedMs + 500))
+    }
+
+    @Test fun aBarThatStandsStillIsPartOfThePage() {
+        // Settings, Storage: its bars show what is in use. Every tap that ended there took the whole 9.8 s.
+        val script = Script(Frame(clock, "storage", bars = "a=40/100 b=7/100"))
+        val outcome = run(script, requireStable = false) { it.fp == "storage" }
+        assertEquals(SettleState.READY, outcome.state)
+        assertTrue("${outcome.waitedMs}", outcome.waitedMs in SettleController.STILL_MS..900)
+    }
+
+    @Test fun aBarIsRecognisedUnderBothItsNames() {
+        val nodes = org.json.JSONArray().put(org.json.JSONObject().put("id", "n1").put("role", "progress").put("range", "100.0/100.0"))
+            .put(org.json.JSONObject().put("id", "n2").put("role", "progress"))
+        val bars = com.cyclone.mobile.gateway.GatewayV33ActionAdapter.bars(nodes)
+        fun bar(name: String, id: String) = com.cyclone.mobile.gateway.GatewayV33ActionAdapter.isBar(org.json.JSONObject().put(name, id), bars)
+        assertEquals(mapOf("n1" to "100.0/100.0"), bars)
+        assertTrue(bar("rawNodeId", "n1") && bar("id", "n1"))
+        assertFalse("a spinner has no value", bar("rawNodeId", "n2") || bar("id", "n2"))
+    }
+
+    @Test fun aBarThatMovesIsStillLoading() {
+        val frames = (0..9).map { Frame(clock, "page", bars = "a=${it * 10}/100") } + Frame(clock, "page")
+        val outcome = run(Script(*frames.toTypedArray()), requireStable = false) { it.fp == "page" }
+        assertEquals(SettleState.READY, outcome.state)
+        assertEquals("only when the bar was gone", 11, outcome.captures)
+    }
+
+    @Test fun aPcGetsItsAnswerBeforeItStopsWaiting() {
+        val busy = Script(Frame(clock, "splash", loading = true))
+        val outcome = run(busy, budget = SettleBudgets.budgetFor("nobody", SettleBudget()).within(5_000)) { true }
+        assertEquals(SettleState.LOADING, outcome.state)
+        assertTrue("${outcome.waitedMs}", outcome.waitedMs in 5_000..5_300)
+        assertEquals(300L, SettleBudget().within(-40).let { it.fastMs + it.extendedMs })
+        assertEquals(SettleBudget(), SettleBudget().within(null))
     }
 
     @Test fun aDeadScreenStopsEarlyAndIsReportedUnchanged() {

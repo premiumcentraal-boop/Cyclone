@@ -1262,6 +1262,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             focused = node.isFocused, focusable = node.isFocusable, visibleToUser = node.isVisibleToUser,
             actions = accessibilityActionNames(node),
             password = password,
+            range = node.rangeInfo?.takeIf { it.type in 0..2 && it.max > it.min }?.let { "${it.current}/${it.max}" }, // type 3: no value, just busy
         )
         val selfClass = node.className?.toString().orEmpty()
         for (i in 0 until node.childCount) node.getChild(i)?.let { collectNode(it, "$path/$i", id, depth + 1, out, selfClass) }

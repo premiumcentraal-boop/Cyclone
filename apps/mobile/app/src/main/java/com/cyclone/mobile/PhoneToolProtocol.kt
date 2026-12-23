@@ -52,6 +52,8 @@ data class UiNodeSnapshot(
     val visibleToUser: Boolean,
     val actions: List<String> = emptyList(),
     val password: Boolean = false,
+    /** What a bar shows, such as "40/100". A spinner has none. */
+    val range: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -79,6 +81,7 @@ data class UiNodeSnapshot(
         .put("visibleToUser", visibleToUser)
         .put("actions", JSONArray(actions))
         .put("password", password)
+        .apply { if (range != null) put("range", range) }
 }
 
 data class UiWindowSnapshot(

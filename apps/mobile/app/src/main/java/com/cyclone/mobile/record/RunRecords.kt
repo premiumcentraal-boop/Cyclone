@@ -194,11 +194,11 @@ internal object RunRecords {
             val nodes = RecordPrivacy.compact(raw.optJSONArray("nodes") ?: JSONArray())
             val evidence = payload.optJSONObject("pageEvidence")
             val shot = payload.optJSONObject("screenshot")?.optString("filePath")?.takeIf { it.isNotBlank() && it != "null" }
-            val packageName = payload.optString("package")
+            val packageName = RecordPrivacy.said(payload, "package")
             val fingerprint = payload.optString("accessibilityFingerprint")
             val lookedAt = System.currentTimeMillis()
-            fun body() = JSONObject().put("package", packageName).put("activity", payload.opt("activity")).put("observation", payload.optString("observationId"))
-                .put("page", payload.optString("pageKey")).put("title", payload.optString("pageTitle")).put("fingerprint", fingerprint)
+            fun body() = JSONObject().put("package", packageName.ifBlank { JSONObject.NULL }).put("activity", payload.opt("activity")).put("observation", payload.optString("observationId"))
+                .put("page", payload.optString("pageKey")).put("title", RecordPrivacy.said(payload, "pageTitle")).put("fingerprint", fingerprint)
                 .put("display", payload.optJSONObject("display")?.let { JSONObject(it.toString()) }).put("rotation", evidence?.opt("rotation"))
                 .put("lookMs", evidence?.opt("captureDurationMs")).put("lookedAt", lookedAt)
             val app = context.applicationContext
@@ -224,7 +224,7 @@ internal object RunRecords {
             to.lastFingerprint = ""
             return JSONObject().put("private", true).put("condition", body.opt("condition")).put("lookedAt", body.opt("lookedAt"))
         }
-        body.put("app", label(context, packageName) ?: packageName).put("title", RecordPrivacy.scrub(body.optString("title")))
+        body.put("app", label(context, packageName) ?: packageName.ifBlank { JSONObject.NULL }).put("title", RecordPrivacy.scrub(body.optString("title")))
         if (fingerprint.isNotBlank() && fingerprint == to.lastFingerprint) body.put("sameAs", to.lastScreen)
         else body.put("nodes", RecordPrivacy.scrub(nodes))
         return body
@@ -290,11 +290,19 @@ internal object RunRecords {
         }
         try {
             // The screen may have moved on to something private while the picture was made.
-            val still = DeviceState.uiGeneration() == generation
+            // While an app opens, Cyclone may not know yet which one it is: that look says nothing about what the picture shows.
+            val still = packageName.isNotBlank() && DeviceState.uiGeneration() == generation
             if (!still) {
-                val now = CycloneAccessibilityService.instance?.observe(markFresh = false)?.toJson() ?: return none("the screen could not be checked")
-                val seen = now.optJSONArray("nodes") ?: JSONArray()
-                val front = now.optString("packageName").ifBlank { now.optString("package") }
+                var seen = JSONArray()
+                var front = ""
+                for (attempt in 1..8) {
+                    val now = CycloneAccessibilityService.instance?.observe(markFresh = false)?.toJson() ?: return none("the screen could not be checked")
+                    seen = now.optJSONArray("nodes") ?: JSONArray()
+                    front = RecordPrivacy.said(now, "package")
+                    if (front.isNotBlank()) break
+                    Thread.sleep(150) // an app that opens has a name in a moment
+                }
+                if (front.isBlank()) return none(RecordPrivacy.NOT_KNOWN)
                 if (RecordPrivacy.isPrivate(front, label(context, front), seen) || RecordPrivacy.showsSecret(seen)) return none("private screen")
             }
             if (!made.makeRoom(file.length())) return none("no room on the phone")

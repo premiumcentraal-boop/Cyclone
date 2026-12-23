@@ -116,6 +116,11 @@ internal object RecordPrivacy {
         }
     }
 
+    const val NOT_KNOWN = "it was not known which app was in front"
+
+    /** The text under [key]; empty when there is none, also where Android would write the word "null". */
+    fun said(json: JSONObject, key: String): String = if (json.isNull(key)) "" else json.optString(key).takeIf { it != "null" }.orEmpty()
+
     /** A password field, or an app Cyclone keeps off (banks, payments, authenticators): nothing of it is recorded. */
     fun isPrivate(packageName: String, label: String?, nodes: JSONArray): Boolean = Pilot.keepOff(packageName, label) ||
         (0 until nodes.length()).any { nodes.optJSONObject(it)?.optBoolean("password") == true }

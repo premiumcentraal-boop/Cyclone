@@ -105,6 +105,15 @@ class RecordStoreTest {
     }
 
     @Test
+    fun anAppThatIsNotKnownYetIsNotCalledNull() {
+        val look = JSONObject().put("package", JSONObject.NULL).put("title", "null").put("app", "com.bank")
+        assertEquals("", RecordPrivacy.said(look, "package"))
+        assertEquals("", RecordPrivacy.said(look, "title"))
+        assertEquals("", RecordPrivacy.said(look, "nothing"))
+        assertEquals("com.bank", RecordPrivacy.said(look, "app"))
+    }
+
+    @Test
     fun typedWordsAreCountedNotKept() {
         val params = JSONObject().put("text", "hunter2 geheim").put("elementId", "e1")
         val kept = RecordPrivacy.params("phone.type", params).toString()

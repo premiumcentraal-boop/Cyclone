@@ -26,6 +26,8 @@ data class SettleSample(
     val fingerprint: String,
     val actionableControls: Int,
     val loadingEvidence: Boolean,
+    /** What the bars with a value show. One that stands still is part of the page (storage in use, a song); one that moves is loading. */
+    val bars: String = "",
 )
 
 data class SettleOutcome<T>(
@@ -67,14 +69,14 @@ object ScreenStateClassifier {
 
     fun classify(
         before: String?, previous: SettleSample?, current: SettleSample?, captureFailed: Boolean, targetReached: Boolean,
-        requireStable: Boolean = true,
+        requireStable: Boolean = true, barsMoving: Boolean = false,
     ): SettleState = when {
         captureFailed || current == null -> SettleState.MOVING
-        targetReached && current.loadingEvidence -> SettleState.LOADING
+        targetReached && (current.loadingEvidence || barsMoving) -> SettleState.LOADING
         targetReached && !requireStable -> SettleState.READY
         targetReached && previous != null && previous.fingerprint == current.fingerprint -> SettleState.READY
         targetReached -> SettleState.MOVING // reached but not yet stable: one more look
-        current.loadingEvidence -> SettleState.LOADING
+        current.loadingEvidence || barsMoving -> SettleState.LOADING
         previous != null && previous.fingerprint != current.fingerprint -> SettleState.MOVING
         !before.isNullOrBlank() && current.fingerprint == before -> SettleState.UNCHANGED
         else -> SettleState.OTHER
@@ -88,9 +90,17 @@ data class SettleBudget(
     val extendedMs: Long = 8_000L,
     val pollMs: Long = 150L,
     val extendedPollMs: Long = 250L,
-)
+) {
+    /** The same wait, but over in [ms]: whoever asked is gone after that. */
+    fun within(ms: Long?): SettleBudget = if (ms == null) this else ms.coerceAtLeast(300L).let { most ->
+        copy(fastMs = minOf(fastMs, most), extendedMs = minOf(extendedMs, most - minOf(fastMs, most)))
+    }
+}
 
 object SettleController {
+    /** A bar whose value stands still this long is not loading anything. */
+    internal const val STILL_MS = 600L
+
     /**
      * Capture until the expected after-state is ready and stable, the screen stops showing activity, or the budget
      * runs out. A capture that throws counts as "still moving" (a launch animation changes the window signature).
@@ -114,13 +124,17 @@ object SettleController {
         var lastSample: SettleSample? = null
         var state = SettleState.MOVING
         var extended = false
+        var bars = ""
+        var barsSince = started
         while (true) {
             val value = runCatching { capture() }.getOrNull()
             captures += 1
             if (value == null) errors += 1
             val current = value?.let(sample)
             val reached = value != null && runCatching { targetReached(value) }.getOrDefault(false)
-            state = ScreenStateClassifier.classify(beforeFingerprint, lastSample, current, value == null, reached, requireStable)
+            if (current != null && current.bars != bars) { bars = current.bars; barsSince = nowMs() }
+            state = ScreenStateClassifier.classify(beforeFingerprint, lastSample, current, value == null, reached, requireStable,
+                barsMoving = bars.isNotEmpty() && nowMs() - barsSince < STILL_MS)
             if (value != null) {
                 last = value
                 lastSample = current

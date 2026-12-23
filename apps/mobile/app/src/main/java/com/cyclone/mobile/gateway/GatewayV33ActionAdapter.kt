@@ -17,6 +17,7 @@ import com.cyclone.mobile.runtime.session.ExecutionRequestScope
 import com.cyclone.mobile.runtime.session.ExecutionSession
 import com.cyclone.mobile.runtime.session.SessionContract
 import com.cyclone.mobile.runtime.session.SessionIdentityException
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -65,6 +66,9 @@ internal object GatewayV33ActionAdapter {
         "phone.set_alarm", "phone.set_timer", "phone.open_settings", "phone.submit_text", "phone.tap_point",
     )
 
+    /** A PC waits 9 seconds. An answer that comes later is lost, and then nobody there knows whether the step was done. */
+    internal const val PC_ANSWER_MS = 6_500L
+
     internal fun requiresMutationObservation(tool: String): Boolean = tool in mutatingTools
 
     internal fun pageTransitionSettleMs(tool: String): Long =
@@ -97,6 +101,7 @@ internal object GatewayV33ActionAdapter {
         args: JSONObject,
         publicCapability: Boolean,
     ): JSONObject {
+        val began = android.os.SystemClock.elapsedRealtime()
         val bound = bindIdentity(requestId, args)
         val beforeObservation = if (requiresMutationObservation(tool)) {
             requireFreshObservation(requestId, args, bound)
@@ -180,7 +185,8 @@ internal object GatewayV33ActionAdapter {
         val verificationFailedInExecutor = errorCode == "ASSERTION_FAILED"
         val androidExecutionOk = executorReportedOk || verificationFailedInExecutor
         val afterObservation = if (tool in mutatingTools && androidExecutionOk) {
-            captureAfterAction(context, tool, normalizedParams, beforeObservation, bound)
+            captureAfterAction(context, tool, normalizedParams, beforeObservation, bound,
+                withinMs = PC_ANSWER_MS - (android.os.SystemClock.elapsedRealtime() - began))
         } else null
         val expect = normalizedParams.optJSONObject("expect")
         val goalLabel = args.optString("goal")
@@ -256,6 +262,7 @@ internal object GatewayV33ActionAdapter {
                 .put("errorCode", errorCode.takeIf(String::isNotBlank) ?: JSONObject.NULL))
             .put("afterState", afterObservation?.let(::compactAfterState) ?: JSONObject.NULL)
             .put("verification", verification)
+            .put("settle", com.cyclone.mobile.agent.settle.SettleRecorder.take(bound.sessionId)?.toJson() ?: JSONObject.NULL) // why this step took as long as it did
             .put("routeLearning", routeLearning)
             .put("requiresReobserveBeforeNextMutation", requiresMutationObservation(tool))
             .put("publicCapability", publicCapability)
@@ -267,6 +274,7 @@ internal object GatewayV33ActionAdapter {
         params: JSONObject,
         before: GatewayObservation?,
         bound: ExecutionContext? = null,
+        withinMs: Long? = null,
     ): GatewayObservation? {
         val identity = bound ?: ExecutionRequestScope.bind(params)
         val captureArgs = ExecutionRequestScope.attach(JSONObject(params.toString()), identity)
@@ -285,7 +293,7 @@ internal object GatewayV33ActionAdapter {
         val outcome = com.cyclone.mobile.agent.settle.SettleController.run(
             beforeFingerprint = before?.let(::settleFingerprint),
             budget = com.cyclone.mobile.agent.settle.SettleBudgets.budgetFor(budgetKey,
-                com.cyclone.mobile.agent.settle.SettleBudget(fastMs = pageTransitionSettleMs(tool))),
+                com.cyclone.mobile.agent.settle.SettleBudget(fastMs = pageTransitionSettleMs(tool))).within(withinMs),
             capture = capture,
             sample = { settleSample(it, launch) },
             targetReached = { after ->
@@ -318,8 +326,18 @@ internal object GatewayV33ActionAdapter {
         observation.page.screenIdentity.takeIf { it.isNotBlank() }?.let { "${observation.page.packageName}|$it" }
             ?: observation.payload.optString("accessibilityFingerprint").ifBlank { observation.page.pageKey }
 
+    /** The bars on screen that show a value, by node. A spinner has no value and is not one of them. */
+    internal fun bars(nodes: JSONArray?): Map<String, String> = buildMap {
+        for (i in 0 until (nodes?.length() ?: 0)) nodes?.optJSONObject(i)?.let { if (it.has("range")) put(it.optString("id"), it.optString("range")) }
+    }
+
+    /** A control names its node "rawNodeId", a raw part names itself "id". */
+    internal fun isBar(evidence: JSONObject, bars: Map<String, String>) =
+        evidence.optString("rawNodeId") in bars || evidence.optString("id") in bars
+
     internal fun settleSample(observation: GatewayObservation, launch: Boolean): com.cyclone.mobile.agent.settle.SettleSample {
-        val elements = observation.elements.values.map { element ->
+        val bars = bars(observation.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes"))
+        val elements = observation.elements.values.filterNot { isBar(it.evidence, bars) }.map { element ->
             Triple(element.role, element.evidence.optString("resourceId"), element.label)
         }
         val actionable = observation.elements.values.count { element ->
@@ -332,6 +350,7 @@ internal object GatewayV33ActionAdapter {
             actionableControls = actionable,
             loadingEvidence = com.cyclone.mobile.agent.settle.ScreenStateClassifier.loadingEvidence(
                 observation.page.packageName, elements, actionable, launch),
+            bars = bars.entries.joinToString(" ") { "${it.key}=${it.value}" },
         )
     }
 

@@ -139,6 +139,12 @@ private class ExistingRuntimeBinding(
     override fun health(): ModuleHealthReport = healthProbe()
 }
 
+/** A PC numbers its requests with random characters; a policy id has to begin with a letter or digit, so 1 in 32 was refused. */
+internal fun safeActionId(raw: String): String {
+    val normalized = raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "_.:-" }.take(100)
+    return if (normalized.isEmpty()) "gateway.action.${System.nanoTime()}" else if (normalized[0] in "_.:-") "a$normalized" else normalized
+}
+
 /**
  * Android remains the authority for PC-originated mutations. Enabling the USB Gateway is treated as
  * a bounded standing user rule for the current authenticated V3.3 session. Only routine/privacy-
@@ -322,11 +328,6 @@ private class V31GatewayPolicyAuthority(
         reason: String,
         message: String,
     ) = GatewayActionAuthorityDecision(outcome, reason, message)
-
-    private fun safeActionId(raw: String): String {
-        val normalized = raw.filter { it.isLetterOrDigit() || it in "_.:-" }.take(100)
-        return normalized.ifBlank { "gateway.action.${System.nanoTime()}" }
-    }
 
     private companion object {
         val GATEWAY_PRINCIPAL = PrincipalRef("cyclone.gateway.pc", PrincipalKind.EXTERNAL_GATEWAY)

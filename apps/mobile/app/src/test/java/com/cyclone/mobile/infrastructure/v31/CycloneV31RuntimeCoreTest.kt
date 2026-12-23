@@ -51,6 +51,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CycloneV31RuntimeCoreTest {
+    @Test
+    fun `an action whose number starts with a dash is not refused`() {
+        for (raw in listOf("-3gMvfXAJhLqkk2J", "_3kpHb7-_yxsx", "abc", "é9", "  ", "::1")) {
+            val id = safeActionId(raw)
+            com.cyclone.mobile.policy.PolicyRequest(id, "phone.back", com.cyclone.mobile.policy.ActionRisk.ROUTINE,
+                com.cyclone.mobile.policy.PolicyPrincipal(com.cyclone.mobile.policy.PrincipalRef("pc", com.cyclone.mobile.policy.PrincipalKind.EXTERNAL_GATEWAY)), 1L)
+        }
+        org.junit.Assert.assertEquals("abc", safeActionId("abc"))
+        org.junit.Assert.assertNotEquals(safeActionId("-abc"), safeActionId("_abc"))
+    }
+
     private val principal = PrincipalRef("cyclone.agent", PrincipalKind.AI_AGENT)
     private val fixedClock = V31Clock { 100L }
 
