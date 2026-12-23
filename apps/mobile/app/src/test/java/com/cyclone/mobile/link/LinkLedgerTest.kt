@@ -1,5 +1,6 @@
 package com.cyclone.mobile.link
 
+import com.cyclone.link.*
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,7 +14,7 @@ class LinkLedgerTest {
     private var allowed = true
     private val runs = AtomicInteger(0)
     private var work: () -> Unit = {}
-    private val ledger = LinkLedger("boot-1", { now }, { allowed }) { line ->
+    private val ledger = LinkLedger("Cyclone", "boot-1", { now }, { allowed }) { line ->
         work()
         JSONObject().put("id", JSONObject(line).optString("id")).put("ok", true).put("result", JSONObject().put("run", runs.incrementAndGet())).toString()
     }

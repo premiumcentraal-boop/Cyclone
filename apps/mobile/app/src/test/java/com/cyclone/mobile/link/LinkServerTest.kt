@@ -1,7 +1,6 @@
 package com.cyclone.mobile.link
 
-import com.cyclone.mobile.share.LanShareProtocol
-import com.cyclone.mobile.share.LanShareServer
+import com.cyclone.link.*
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -17,42 +16,44 @@ import java.security.Signature
 import java.util.concurrent.CopyOnWriteArrayList
 
 class LinkServerTest {
-    private val phoneKey = LanShareProtocol.newEphemeral()
-    private val pcKey = LanShareProtocol.newEphemeral()
+    private val phoneKey = LinkCrypto.newEphemeral()
+    private val pcKey = LinkCrypto.newEphemeral()
     @Volatile private var trusted = true
     private val seen = CopyOnWriteArrayList<String>()
-    private val server = LinkServer(
-        trust = { id -> if (trusted && id == "trust-1") LanShareProtocol.publicKeyB64(pcKey.public) else null },
-        identity = object : LanShareServer.PhoneSigner {
-            override val phoneId = "phone-abc"
+    private val server = LinkServer(LinkServer.Config().apply {
+        version = PhoneLinkRuntime.VERSION
+        trust = LinkServer.Trust { id -> if (trusted && id == "trust-1") LinkCrypto.publicKeyB64(pcKey.public) else null }
+        identity = object : LinkServer.Signer {
+            override fun phoneId() = "phone-abc"
             override fun sign(transcript: String) = sign(phoneKey, transcript)
-        },
-        onLine = { trustId, line -> seen += "$trustId $line"; JSONObject().put("id", JSONObject(line).getString("id")).put("ok", true).toString().let { if (line.contains("raw")) LinkAnswer(it, RAW) else LinkAnswer(it) } },
-        bindAddress = InetAddress.getLoopbackAddress(), preferredPort = 0, handshakeMs = 400,
-    ).also { it.start() }
+        }
+        onLine = java.util.function.BiFunction { trustId, line -> seen += "$trustId $line"; JSONObject().put("id", JSONObject(line).getString("id")).put("ok", true).toString().let { if (line.contains("raw")) LinkAnswer(it, RAW) else LinkAnswer(it) } }
+        bindAddress = InetAddress.getLoopbackAddress()
+        handshakeMs = 400
+    }).also { it.start() }
 
     @After fun close() = server.stop()
 
     private fun sign(pair: KeyPair, text: String): String = Signature.getInstance("SHA256withECDSA").run {
-        initSign(pair.private); update(text.toByteArray()); LanShareProtocol.b64(sign())
+        initSign(pair.private); update(text.toByteArray()); LinkCrypto.b64(sign())
     }
 
-    private inner class Pc(trustId: String = "trust-1", version: String = LinkServer.VERSION, key: KeyPair = pcKey, lane: String = "") {
-        val socket = Socket(InetAddress.getLoopbackAddress(), server.port).apply { soTimeout = 3_000 }
+    private inner class Pc(trustId: String = "trust-1", version: String = PhoneLinkRuntime.VERSION, key: KeyPair = pcKey, lane: String = "") {
+        val socket = Socket(InetAddress.getLoopbackAddress(), server.port()).apply { soTimeout = 3_000 }
         val input = DataInputStream(socket.getInputStream())
         val output = DataOutputStream(socket.getOutputStream())
         val reply: JSONObject
-        private val sealer: LanShareProtocol.Sealer
-        private val opener: LanShareProtocol.Opener
+        private val sealer: LinkCrypto.Sealer
+        private val opener: LinkCrypto.Opener
 
         init {
             val hello = line()
-            val own = LanShareProtocol.newEphemeral(); val nonce = LanShareProtocol.nonce(); val pub = LanShareProtocol.publicKeyB64(own.public)
-            val text = LanShareProtocol.transcript("phone-abc", trustId, hello.getString("phoneNonce"), nonce, hello.getString("phoneEph"), pub, version)
+            val own = LinkCrypto.newEphemeral(); val nonce = LinkCrypto.nonce(); val pub = LinkCrypto.publicKeyB64(own.public)
+            val text = LinkCrypto.transcript(version, "phone-abc", trustId, hello.getString("phoneNonce"), nonce, hello.getString("phoneEph"), pub)
             output.write((JSONObject().put("trustId", trustId).put("pcNonce", nonce).put("pcEph", pub).put("pcSig", sign(key, text)).put("lane", lane).toString() + "\n").toByteArray())
             reply = line()
-            val keys = LanShareProtocol.deriveKeys(LanShareProtocol.ecdh(own.private, LanShareProtocol.decodePublicKey(hello.getString("phoneEph"))), text, version)
-            sealer = LanShareProtocol.Sealer(keys.pcToPhone, version); opener = LanShareProtocol.Opener(keys.phoneToPc, version)
+            val keys = LinkCrypto.deriveKeys(LinkCrypto.ecdh(own.private, LinkCrypto.decodePublicKey(hello.getString("phoneEph"))), text, version)
+            sealer = LinkCrypto.Sealer(keys.pcToPhone, version); opener = LinkCrypto.Opener(keys.phoneToPc, version)
         }
 
         fun line(): JSONObject {
@@ -81,7 +82,7 @@ class LinkServerTest {
     @Test
     fun theDataLaneIsItsOwnConnectionAndEndsWithThePc() {
         val commands = Pc(); commands.ask("a")
-        val data = Pc(version = LinkServer.VERSION + "/data", lane = "data")
+        val data = Pc(version = PhoneLinkRuntime.VERSION + "/data", lane = "data")
         assertEquals("b", data.ask("b"))
         assertEquals("the lanes live side by side", "c", commands.ask("c"))
         assertEquals(setOf("trust-1"), server.connectedPcs())
@@ -92,8 +93,8 @@ class LinkServerTest {
     @Test
     fun aSignatureForOneLaneDoesNotOpenAnother() {
         assertEquals("BAD_SIGNATURE", Pc(lane = "data").reply.getString("code"))
-        assertEquals("BAD_SIGNATURE", Pc(version = LinkServer.VERSION + "/data").reply.getString("code"))
-        assertEquals("BAD_HELLO", Pc(version = LinkServer.VERSION + "/other", lane = "other").reply.getString("code"))
+        assertEquals("BAD_SIGNATURE", Pc(version = PhoneLinkRuntime.VERSION + "/data").reply.getString("code"))
+        assertEquals("BAD_HELLO", Pc(version = PhoneLinkRuntime.VERSION + "/other", lane = "other").reply.getString("code"))
     }
 
     @Test
@@ -107,8 +108,8 @@ class LinkServerTest {
     @Test
     fun strangersAndAScreenShareSignatureGetNothing() {
         assertEquals("NOT_TRUSTED", Pc(trustId = "other").reply.getString("code"))
-        assertEquals("BAD_SIGNATURE", Pc(key = LanShareProtocol.newEphemeral()).reply.getString("code"))
-        assertEquals("BAD_SIGNATURE", Pc(version = LanShareProtocol.VERSION).reply.getString("code"))
+        assertEquals("BAD_SIGNATURE", Pc(key = LinkCrypto.newEphemeral()).reply.getString("code"))
+        assertEquals("BAD_SIGNATURE", Pc(version = com.cyclone.mobile.share.LanShareProtocol.VERSION).reply.getString("code"))
         assertTrue(seen.isEmpty())
     }
 
@@ -141,7 +142,7 @@ class LinkServerTest {
 
     @Test
     fun silentStrangersDoNotBlockThePc() {
-        val idle = List(4) { Socket(InetAddress.getLoopbackAddress(), server.port) }
+        val idle = List(4) { Socket(InetAddress.getLoopbackAddress(), server.port()) }
         Thread.sleep(700)
         assertEquals("a", Pc().ask("a"))
         idle.forEach { it.close() }

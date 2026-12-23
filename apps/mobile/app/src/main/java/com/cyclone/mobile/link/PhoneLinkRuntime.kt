@@ -3,26 +3,31 @@ package com.cyclone.mobile.link
 import android.content.Context
 import android.os.PowerManager
 import android.os.SystemClock
+import com.cyclone.link.LinkAnswer
+import com.cyclone.link.LinkGate
+import com.cyclone.link.LinkPhone
+import com.cyclone.link.LinkServer
 import com.cyclone.mobile.gateway.AndroidGatewayPhoneIdentity
 import com.cyclone.mobile.gateway.AndroidGatewayTrustRepository
 import com.cyclone.mobile.gateway.GatewayDispatcher
+import com.cyclone.mobile.gateway.GatewayProtocol
 import com.cyclone.mobile.gateway.GatewaySessionStore
-import com.cyclone.mobile.gateway.GatewayV33TrustManager
-import com.cyclone.mobile.share.LanShareProtocol
 import com.cyclone.mobile.share.LanShareRuntime
-import com.cyclone.mobile.share.LanShareServer
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** One link to the PC over USB and Wi-Fi (docs/TELEPATHIC_LINK.md). The owner turns the Wi-Fi road on; it is off at first. */
 internal object PhoneLinkRuntime {
     private const val PREFS = "cyclone_phone_link"
     private const val KEY_WIFI = "wifi"
-    private const val PING = "link.ping"
-    private val boot = LanShareProtocol.nonce()
-    private val blobs = LinkBlobs(SystemClock::elapsedRealtime, LanShareProtocol::nonce)
-    @Volatile private var ledger: LinkLedger? = null
+    const val VERSION = "cyclone-link-v1"
+    private const val DEFAULT_PORT = 47824
+    @Volatile private var phone: LinkPhone? = null
     @Volatile private var server: LinkServer? = null
+
+    /** The signed session handshake. It carries its own proof and changes nothing by itself. */
+    private val handshake = setOf("trust.negotiate", "trust.session.begin", "trust.session.complete")
+    internal val gate = LinkGate({ it in handshake }, { it in GatewayProtocol.unauthenticatedOperations || it.startsWith("telepathic.") },
+        { it in GatewayProtocol.legacyReadOnlyOperations })
 
     fun wifiWanted(context: Context): Boolean = prefs(context).getBoolean(KEY_WIFI, false)
 
@@ -41,42 +46,23 @@ internal object PhoneLinkRuntime {
     }
 
     /** A line from the USB socket. */
-    fun handleUsb(context: Context, line: String): LinkAnswer = ping(context, line)?.let { LinkAnswer(it) } ?: handle(context, line)
+    fun handleUsb(context: Context, line: String): LinkAnswer = phone(context).usb(line)
 
-    private fun handleWifi(context: Context, trustId: String, line: String): LinkAnswer =
-        (ping(context, line) ?: LinkGate.refusal(line, trustId) { ownerOf(context, it) })?.let { LinkAnswer(it) } ?: handle(context, line)
+    fun status(context: Context): JSONObject = phone(context).status()
 
-    private fun handle(context: Context, line: String): LinkAnswer =
-        piece(context, line) ?: blobs.shape(line, ledger(context).handle(line), listOf(context.cacheDir, java.io.File(context.filesDir, "run-records"))) { ownerOf(context, it) }
+    @Synchronized
+    private fun phone(context: Context): LinkPhone = phone ?: LinkPhone(Cyclone(context.applicationContext), gate, SystemClock::elapsedRealtime).also { phone = it }
 
-    /** The PC a session belongs to; null if the session is not good, or is an old read-only one. */
-    private fun ownerOf(context: Context, auth: String): String? = GatewaySessionStore.resolveAuth(context, auth)?.trustId
-
-    private fun piece(context: Context, line: String): LinkAnswer? {
-        if (!line.contains(LinkBlobs.OP)) return null
-        val json = runCatching { JSONObject(line) }.getOrNull()?.takeIf { it.optString("op") == LinkBlobs.OP } ?: return null
-        val id = json.optString("id")
-        val owner = ownerOf(context, json.optString("auth")).takeIf { GatewaySessionStore.enabled(context) }
-            ?: return LinkAnswer(LinkLedger.refuse(id, "AUTH_REJECTED", "Trusted session is invalid, expired or revoked"))
-        return blobs.piece(id, owner, json.optJSONObject("args") ?: JSONObject())
-    }
-
-    /** The heartbeat. It needs no session, so the link can stay up while the phone is locked. It says nothing private. */
-    private fun ping(context: Context, line: String): String? {
-        if (!line.contains(PING)) return null
-        val json = runCatching { JSONObject(line) }.getOrNull()?.takeIf { it.optString("op") == PING } ?: return null
-        return JSONObject().put("id", json.optString("id")).put("ok", true).put("error", JSONObject.NULL)
-            .put("result", status(context).put("clock", SystemClock.elapsedRealtime())).toString()
-    }
-
-    fun status(context: Context): JSONObject {
-        val live = server?.takeIf { it.isRunning }
-        return JSONObject().put("v", 1).put("boot", boot)
-            .put("wifi", live != null)
-            .put("port", live?.port ?: JSONObject.NULL)
-            .put("lanes", JSONArray(listOf(LinkServer.DATA)))
-            .put("unrestricted", unrestricted(context))
-            .put("addresses", JSONArray(if (live != null) LanShareRuntime.localAddresses() else emptyList()))
+    private class Cyclone(private val app: Context) : LinkPhone.App {
+        override fun name() = "Cyclone"
+        override fun on() = GatewaySessionStore.enabled(app)
+        /** Null if the session is not good, or is an old read-only one. */
+        override fun ownerOf(auth: String): String? = GatewaySessionStore.resolveAuth(app, auth)?.trustId
+        override fun run(line: String): String = GatewayDispatcher.handle(app, line)
+        override fun fileOps() = setOf("capture.screenshot", "records.picture")
+        override fun filesIn() = listOf(app.cacheDir, java.io.File(app.filesDir, "run-records"))
+        override fun addresses(): List<String> = LanShareRuntime.localAddresses()
+        override fun unrestricted() = unrestricted(app)
     }
 
     /** Whether Android lets Cyclone use the network with the screen off. Without it the link sleeps when the phone does. */
@@ -88,27 +74,33 @@ internal object PhoneLinkRuntime {
 
     @Synchronized
     fun startServer(context: Context, onChange: () -> Unit): Int {
-        server?.takeIf { it.isRunning }?.let { return it.port }
+        server?.takeIf { it.isRunning }?.let { return it.port() }
         val app = context.applicationContext
         val identity = AndroidGatewayPhoneIdentity(app)
         val records = AndroidGatewayTrustRepository(app)
         val lock = app.getSystemService(PowerManager::class.java)
         val ownId = identity.phoneId
-        val next = LinkServer(
-            trust = { id -> records.get(id)?.takeIf { it.revokedAtMs == null && it.phoneId == ownId }?.pcPublicKeyBase64 },
-            identity = object : LanShareServer.PhoneSigner {
-                override val phoneId = ownId
+        val phone = phone(app)
+        val next = LinkServer(LinkServer.Config().apply {
+            version = VERSION
+            this.app = "Cyclone"
+            preferredPort = DEFAULT_PORT
+            trust = LinkServer.Trust { id -> records.get(id)?.takeIf { it.revokedAtMs == null && it.phoneId == ownId }?.pcPublicKeyBase64 }
+            this.identity = object : LinkServer.Signer {
+                override fun phoneId() = ownId
                 override fun sign(transcript: String): String = identity.sign(transcript)
-            },
-            onLine = { trustId, line -> handleWifi(app, trustId, line) },
-            onChange = onChange,
-            awake = { work ->
+            }
+            onLine = java.util.function.BiFunction(phone::wifi)
+            this.onChange = Runnable(onChange)
+            working = java.util.function.BiConsumer { road, threads -> com.cyclone.mobile.gateway.GatewayLoad.worksFor(road, threads) }
+            awake = java.util.function.Consumer { work ->
                 val held = runCatching { lock.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cyclone:link").apply { acquire(15_000L) } }.getOrNull()
-                try { work() } finally { runCatching { if (held?.isHeld == true) held.release() } }
-            },
-        )
+                try { work.run() } finally { runCatching { if (held?.isHeld == true) held.release() } }
+            }
+        })
         val port = next.start()
         server = next
+        phone.serving(next)
         return port
     }
 
@@ -122,20 +114,12 @@ internal object PhoneLinkRuntime {
 
     /** The owner removed a PC, on this phone or from that PC. */
     fun onPcRemoved(context: Context, trustId: String) {
-        server?.drop(trustId)
-        blobs.forget(trustId)
+        phone(context).forget(trustId)
         runCatching { sync(context) }
         // Rotating a PC's keys passes here too; it is still paired then. Records are for a paired PC only.
         runCatching {
             if (AndroidGatewayTrustRepository(context).all().none { it.revokedAtMs == null }) com.cyclone.mobile.record.RunRecords.forgetAll(context)
         }
-    }
-
-    @Synchronized
-    private fun ledger(context: Context): LinkLedger = ledger ?: context.applicationContext.let { app ->
-        LinkLedger(boot, SystemClock::elapsedRealtime,
-            authorized = { GatewaySessionStore.resolveAuth(app, it) != null },
-            run = { GatewayDispatcher.handle(app, it) }).also { ledger = it }
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -73,7 +73,7 @@ class LanShareServerTest {
             val keys = LanShareProtocol.deriveKeys(LanShareProtocol.ecdh(ephemeral.private, LanShareProtocol.decodePublicKey(hello.getString("phoneEph"))), transcript)
             val data = DataInputStream(input)
             val sealed = ByteArray(data.readInt()).also { data.readFully(it) }
-            return reply to LanShareProtocol.Opener(keys.phoneToPc).open(sealed)
+            return reply to LanShareProtocol.opener(keys.phoneToPc).open(sealed)
         }
     }
 
@@ -93,7 +93,7 @@ class LanShareServerTest {
     }
 
     /** Plays a PC that can show video: [answer] is what it says after each video record it got. */
-    private fun watch(share: LanShareServer, records: Int, answer: (DataOutputStream, LanShareProtocol.Sealer, Long) -> Unit): List<ByteArray> =
+    private fun watch(share: LanShareServer, records: Int, answer: (DataOutputStream, com.cyclone.link.LinkCrypto.Sealer, Long) -> Unit): List<ByteArray> =
         Socket(InetAddress.getLoopbackAddress(), share.port).use { socket ->
             socket.soTimeout = 5_000
             val input = BufferedInputStream(socket.getInputStream())
@@ -107,8 +107,8 @@ class LanShareServerTest {
                 .put("video", JSONObject().put("codec", "avc").put("longEdge", 0).put("fps", 60)).toString() + "\n").toByteArray())
             line(input)
             val keys = LanShareProtocol.deriveKeys(LanShareProtocol.ecdh(own.private, LanShareProtocol.decodePublicKey(hello.getString("phoneEph"))), text)
-            val opener = LanShareProtocol.Opener(keys.phoneToPc)
-            val sealer = LanShareProtocol.Sealer(keys.pcToPhone)
+            val opener = LanShareProtocol.opener(keys.phoneToPc)
+            val sealer = LanShareProtocol.sealer(keys.pcToPhone)
             val data = DataInputStream(input)
             val got = mutableListOf<ByteArray>()
             var videos = 0L
@@ -159,7 +159,7 @@ class LanShareServerTest {
 
     @Test
     fun aPcMaySayNothingButItsCount() {
-        for (bad in listOf<(LanShareProtocol.Sealer) -> ByteArray>({ it.seal(ByteArray(9)) }, { it.seal(count(99)) }, { ByteArray(36) })) {
+        for (bad in listOf<(com.cyclone.link.LinkCrypto.Sealer) -> ByteArray>({ it.seal(ByteArray(9)) }, { it.seal(count(99)) }, { ByteArray(36) })) {
             val screen = Screen(packets = 0)
             val share = videoServer(screen).also { it.start() }
             try {
@@ -192,13 +192,13 @@ class LanShareServerTest {
     @Test
     fun sealedRecordsCannotBeReplayedOrReordered() {
         val key = LanShareProtocol.hkdf(ByteArray(32) { 1 }, ByteArray(32) { 2 }, "test")
-        val sealer = LanShareProtocol.Sealer(key)
+        val sealer = LanShareProtocol.sealer(key)
         val first = sealer.seal(byteArrayOf(1))
         val second = sealer.seal(byteArrayOf(2))
-        val opener = LanShareProtocol.Opener(key)
+        val opener = LanShareProtocol.opener(key)
         assertArrayEquals(byteArrayOf(1), opener.open(first))
         assertTrue(runCatching { opener.open(first) }.isFailure)
-        assertArrayEquals(byteArrayOf(2), LanShareProtocol.Opener(key).let { fresh -> fresh.open(first); fresh.open(second) })
+        assertArrayEquals(byteArrayOf(2), LanShareProtocol.opener(key).let { fresh -> fresh.open(first); fresh.open(second) })
     }
 
     @Test

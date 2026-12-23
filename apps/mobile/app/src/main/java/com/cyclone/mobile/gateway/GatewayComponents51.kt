@@ -111,6 +111,15 @@ private val Ice51 = Color(0xFFD8E6FF)
     else OutlinedButton(onClick = { decide(false) }, enabled = enabled, modifier = size) { Text(name, color = Ink51) }
 }
 
+@Composable internal fun GatewayCard51(label: String, body: @Composable ColumnScope.() -> Unit) {
+    V5SettingsGroup {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text(label, Modifier.semantics { heading() }, color = Ink51, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+            body()
+        }
+    }
+}
+
 @Composable internal fun GatewayFold51(label: String, summary: String, open: Boolean, toggle: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     V5SettingsGroup {
         Column(Modifier.fillMaxWidth()) {

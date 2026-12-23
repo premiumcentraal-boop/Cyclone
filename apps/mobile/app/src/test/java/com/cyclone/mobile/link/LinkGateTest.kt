@@ -1,5 +1,6 @@
 package com.cyclone.mobile.link
 
+import com.cyclone.link.*
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -9,7 +10,7 @@ class LinkGateTest {
     private fun check(op: String, auth: String = "mine", numbered: Boolean = false): String? {
         val line = JSONObject().put("id", "1").put("op", op).put("auth", auth)
         if (numbered) line.put("link", JSONObject())
-        return LinkGate.refusal(line.toString(), "trust-1") { mapOf("mine" to "trust-1", "other" to "trust-2")[it] }
+        return PhoneLinkRuntime.gate.refusal(line.toString(), "trust-1") { mapOf("mine" to "trust-1", "other" to "trust-2")[it] }
             ?.let { JSONObject(it).getJSONObject("error").getString("code") }
     }
 

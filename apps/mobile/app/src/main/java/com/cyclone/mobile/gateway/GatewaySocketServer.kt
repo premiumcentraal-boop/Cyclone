@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class GatewaySocketServer(
-    private val onLine: (String) -> com.cyclone.mobile.link.LinkAnswer,
+    private val onLine: (String) -> com.cyclone.link.LinkAnswer,
 ) : Closeable {
     companion object {
         const val MAX_CLIENT_WORKERS = 4
@@ -99,7 +99,7 @@ internal class GatewaySocketServer(
                     onLine(line)
                 } catch (error: Throwable) {
                     rethrowFatal(error)
-                    com.cyclone.mobile.link.LinkAnswer(GatewayProtocol.error("", "INTERNAL_ERROR", "Gateway request failed").toString())
+                    com.cyclone.link.LinkAnswer(GatewayProtocol.error("", "INTERNAL_ERROR", "Gateway request failed").toString())
                 }
                 output.write(response.line)
                 output.newLine()

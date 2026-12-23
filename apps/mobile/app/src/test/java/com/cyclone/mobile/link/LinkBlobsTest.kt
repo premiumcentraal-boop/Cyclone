@@ -1,5 +1,6 @@
 package com.cyclone.mobile.link
 
+import com.cyclone.link.*
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -68,7 +69,7 @@ class LinkBlobsTest {
     }
 
     private fun shape(ask: JSONObject, answer: JSONObject, owner: String? = "pc-1") =
-        JSONObject(blobs.shape(ask.put("id", "r").put("auth", "s").toString(), answer.toString(), listOf(folder.root)) { owner }.line)
+        JSONObject(blobs.shape(ask.put("id", "r").put("auth", "s").toString(), answer.toString(), setOf("capture.screenshot"), listOf(folder.root)) { owner }.line)
 
     @Test
     fun aLargeAnswerIsFetchedInPiecesOnlyWhenAsked() {

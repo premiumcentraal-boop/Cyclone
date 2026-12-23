@@ -195,8 +195,8 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
         if(review == null) TextButton(onClick = {
             activity.startActivity(Intent(activity,TelepathicDistanceActivity::class.java))
         }) { Text("Pair over internet · summaries only") }
-        GatewayFold51("Connection settings", "", options, { options = !options }) {
-            GatewayToggle51("PC Gateway", facts.enabled, ::changeGateway)
+        // Always open: a switch the PC waits for must not be hidden behind a closed section.
+        if (review == null) GatewayCard51("Without the cable") {
             val wifiLink = remember(tick) { com.cyclone.mobile.link.PhoneLinkRuntime.wifiWanted(activity) }
             GatewayToggle51("Stay linked over Wi-Fi", wifiLink) { com.cyclone.mobile.link.PhoneLinkRuntime.setWifi(activity, it); refresh() }
             Text("Your paired PC can reach Cyclone without the cable, on the same Wi-Fi, also with the screen off. A locked phone stays locked.",
@@ -211,6 +211,9 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
                 "The words Cyclone types are left out too, but a picture shows what was on the screen.", style = MaterialTheme.typography.bodySmall)
             val keptRecords = remember(tick) { com.cyclone.mobile.record.RunRecords.kept(activity) }
             if (keptRecords > 0) TextButton(onClick = { forgetRecords = true }) { Text("Delete run records from this phone") }
+        }
+        GatewayFold51("Connection settings", "", options, { options = !options }) {
+            GatewayToggle51("PC Gateway", facts.enabled, ::changeGateway)
             val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }
             GatewayToggle51("Clipboard · PC to phone", clipboard) { GatewayDesktopPreferences.setClipboardEnabled(activity, it); refresh() }
             Text("Passwords, codes and tokens stay blocked.", style = MaterialTheme.typography.bodySmall)

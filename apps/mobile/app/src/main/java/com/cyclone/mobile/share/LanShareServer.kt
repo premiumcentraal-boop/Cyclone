@@ -154,9 +154,9 @@ class LanShareServer(
 
         val shared = LanShareProtocol.ecdh(ephemeral.private, LanShareProtocol.decodePublicKey(pcEph))
         val keys = LanShareProtocol.deriveKeys(shared, transcript)
-        val sealer = LanShareProtocol.Sealer(keys.phoneToPc)
+        val sealer = LanShareProtocol.sealer(keys.phoneToPc)
         socket.soTimeout = 0
-        if (wish != null) serveVideo(socket, input, output, sealer, LanShareProtocol.Opener(keys.pcToPhone), wish)
+        if (wish != null) serveVideo(socket, input, output, sealer, LanShareProtocol.opener(keys.pcToPhone), wish)
         var lastFrame = 0L
         var lastSent = System.currentTimeMillis()
         while (running && !socket.isClosed) {
@@ -178,8 +178,8 @@ class LanShareServer(
     private class Piece(val type: Byte, val body: ByteArray)
 
     /** Video until the PC leaves. Returns early only when this phone can't make it (any more); pictures take over then. */
-    private fun serveVideo(socket: Socket, input: InputStream, output: DataOutputStream, sealer: LanShareProtocol.Sealer,
-                           opener: LanShareProtocol.Opener, wish: JSONObject) {
+    private fun serveVideo(socket: Socket, input: InputStream, output: DataOutputStream, sealer: com.cyclone.link.LinkCrypto.Sealer,
+                           opener: com.cyclone.link.LinkCrypto.Opener, wish: JSONObject) {
         val longEdge = wish.optInt("longEdge", 0).coerceIn(0, 8_192)
         val fps = wish.optInt("fps", 30).coerceIn(1, 60)
         val pace = VideoPace(maxBps = if (longEdge in 1..720) 1_500_000 else 12_000_000)

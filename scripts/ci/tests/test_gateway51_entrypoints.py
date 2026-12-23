@@ -38,4 +38,10 @@ class Gateway51EntryPoints(unittest.TestCase):
         ui=read(G/"GatewayComponents51.kt")
         self.assertIn("scroll.scrollTo(0)",ui);self.assertIn('GatewayDecision51("Allow"',ui);self.assertIn('GatewayDecision51("Deny"',ui)
 
+    def test_the_switches_the_pc_waits_for_are_not_behind_a_closed_section(self):
+        view=read(G/"GatewaySettingsActivity.kt")
+        card=view.split('GatewayCard51("Without the cable") {',1)[1].split('GatewayFold51("Connection settings"',1)[0]
+        for switch in ('GatewayToggle51("Stay linked over Wi-Fi"','GatewayToggle51("Keep full run records"'):
+            self.assertEqual(view.count(switch),1);self.assertIn(switch,card)
+
 if __name__=="__main__":unittest.main()
