@@ -23,8 +23,12 @@ class MindStepGateTest {
         assertTrue(inside.await(2, TimeUnit.SECONDS))
         // While a step runs, a short pause gives up: the switch rolls back instead of cutting an action in half.
         assertFalse(gate.pause(50))
+        // The pause is asked while the first step still runs, so the second step may not overtake it, however busy the PC is.
+        val pausing = Thread { gate.pause(5_000) }
+        pausing.start()
+        while (pausing.state != Thread.State.TIMED_WAITING) Thread.sleep(1)
         release.countDown()
-        assertTrue(gate.pause(2_000))
+        pausing.join(5_000)
         assertTrue(gate.paused)
         Thread.sleep(100)
         assertEquals("the next step waits at the boundary", 1, steps.get())
