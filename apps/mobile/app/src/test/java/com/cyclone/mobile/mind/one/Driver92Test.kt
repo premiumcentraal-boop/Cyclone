@@ -19,6 +19,10 @@ import org.junit.Test
 
 /** Driver 9.2: fewer needless thoughts, and a plan that is read however it is laid out. */
 class Driver92Test {
+    @Test fun aSettingIsNeverAWayAroundAnObstacle() {
+        assertTrue(OneMindPrompt.RULES.contains("only when the goal asks for that setting"))
+    }
+
     // ---- reading a plan -------------------------------------------------------------------------------------------------
 
     @Test fun `a plan is read when it is laid out over several lines, in a list or in one object`() {

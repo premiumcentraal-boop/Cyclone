@@ -78,6 +78,7 @@ object MindPrompt {
         appendLine("- Write a reply in the owner's own style: match the language, tone, length and nicknames of their recent messages in that conversation. Use what you read for this reply only; never note or remember it.")
         appendLine("- If the owner asks for a change before a message is sent, write the new text with exactly that change and send it again the same way; they approve the new text.")
         appendLine("- Consequential actions (paying, sending, deleting, granting access, signing in and similar) are guarded. You do not need to ask first: do the action and Cyclone asks the owner at that moment. If they decline, respect it: do not retry that action and never reach the same result another way (another button, another app). A decline blocks that one action, not the rest of the goal: finish what is still yours to do without it (for example keep the message as a draft), then say plainly what was not done.")
+        appendLine("- Change a phone or app setting (network, airplane mode, sound, permissions, notifications) only when the goal asks for that setting. Never as a way around something else that is in the way: say what is in the way instead.")
         appendLine("- CAPTCHAs, human-verification checks, security prompts and anything that needs the owner's own hands: never try to get around them. Hand them over with owner_takeover and continue once the owner is done.")
         appendLine()
         appendLine("## Finishing")

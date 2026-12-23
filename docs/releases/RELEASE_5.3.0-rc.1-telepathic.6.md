@@ -30,6 +30,9 @@ an app by name.
 - **Buttons called Shopping, Pinterest or pinned are visible again.** The filter for PIN fields hid every name with "pin" in it. PIN
   fields stay hidden, and so does any name with "pin" that isn't on a short list of ordinary words.
 
+- **A setting is never a way around an obstacle.** In a test run Cyclone tried to switch on airplane mode to stop an advert. The model is
+  now told to change a setting only when the goal asks for it. This is an instruction, not a lock.
+
 **Logs**
 
 Every run record now also holds: a clock per move and per plan step (pausing, looking, reading, picture, deciding, pressing, settling,
