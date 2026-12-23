@@ -28,7 +28,9 @@ object HumanGestureRuntimeCapabilities {
             .put("doubleTap", gesture(accessibilityConnected, background = true))
             .put("drag", gesture(accessibilityConnected && Hands.segmentedStrokesSupported, background = true))
             .put("pinch", gesture(accessibilityConnected, background = HandGesturesSupport.PINCH_ON_BACKGROUND))
-            .put("draw", gesture(accessibilityConnected, background = true).put("groundedCanvasOnly", true)))
+            .put("draw", gesture(accessibilityConnected, background = true).put("groundedCanvasOnly", true))
+            // The drawing pad takes a line as shares of the screen, checks everything under it, and rests only with chained strokes.
+            .put("drawPath", gesture(accessibilityConnected, background = true).put("wholeLineChecked", true)))
         // Plan 52: Human Hands. What the owner's Hands style makes Cyclone do on this phone right now.
         .put("hands", JSONObject()
             .put("style", Hands.style.name.lowercase())
@@ -40,7 +42,7 @@ object HumanGestureRuntimeCapabilities {
             .put("pacing", Hands.style.natural)
             .put("naturalPlacement", Hands.style.natural)
             .put("swipeStyles", true)
-            .put("gestures", JSONArray(listOf("double_tap", "drag", "pinch", "draw"))))
+            .put("gestures", JSONArray(listOf("double_tap", "drag", "pinch", "draw", "draw_path"))))
         .put("executionPlanes", JSONObject()
             .put("foregroundDisplay0", JSONObject()
                 .put("backend", "accessibility_dispatch_gesture")

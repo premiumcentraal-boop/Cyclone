@@ -66,6 +66,14 @@ object PhoneToolRegistry {
         .put("strokes", JSONObject().put("type", "array")
             .put("description", "Instead of shape: at most 4 lines of at most 64 [x, y] points, each 0 to 1 inside the canvas."))
 
+    private fun drawPathParameters(): JSONObject = humanizeParameters()
+        .put("points", JSONObject().put("type", "array").put("description", "2 to 64 places [x, y] the finger passes, each 0 to 1 across the screen, or across the control in elementId."))
+        .put("elementId", element("Optional: measure the points inside this control instead of the screen."))
+        .put("speed", JSONObject().put("type", "string").put("enum", JSONArray(listOf("slow", "normal", "fast"))).put("default", "normal"))
+        .put("durationMs", JSONObject().put("type", "integer").put("minimum", 60).put("maximum", 3000).put("description", "Instead of speed: how long the movement takes."))
+        .put("holdMs", JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 1200).put("description", "Rest before moving; 600 or more picks something up."))
+        .put("ending", JSONObject().put("type", "string").put("enum", JSONArray(listOf("glide", "flick", "rest"))).put("description", "glide slows to a stop, flick lifts while moving, rest waits a moment before lifting."))
+
     val definitions: List<PhoneToolDefinition> = listOf(
         PhoneToolDefinition("workspace.list", false, description = "List durable Layer 2 profiles, armed jobs and global mutation owner"),
         PhoneToolDefinition("workspace.register", true, description = "Register id, label, appPackage, androidUserId; display 0 only"),
@@ -89,6 +97,7 @@ object PhoneToolRegistry {
         PhoneToolDefinition("phone.drag", true, "accessibility", "Drag a control onto another control (toElementId) or by direction: press and hold to pick it up, carry it, slow into the drop, rest, release. Dropping on Trash/Bin asks the owner first", dragParameters()),
         PhoneToolDefinition("phone.pinch", true, "accessibility", "Zoom with two fingers on an area (a map, a photo, a page): scale above 1 zooms in. Main screen only for now", pinchParameters()),
         PhoneToolDefinition("phone.draw", true, "accessibility", "Draw inside a grounded drawing or signature canvas only: a named shape or up to 4 normalised strokes. Every signature needs the owner's approval", drawParameters()),
+        PhoneToolDefinition("phone.draw_path", true, "accessibility", "Drawing pad: move one finger along a line you draw over the live screen (a map, a slider, a carousel, a game, dragging something along a route). Everything under the line is checked first; deleting, paying, sending or signing asks the owner, and password fields, the keyboard and system bars are refused", drawPathParameters()),
         PhoneToolDefinition("phone.back", true, "accessibility", "Perform Android Back"),
         PhoneToolDefinition("phone.home", true, "accessibility", "Perform Android Home"),
         PhoneToolDefinition("phone.open_app", true, "app_launch", "Planner landing: launch an installed package through its launcher intent before hunting icons"),

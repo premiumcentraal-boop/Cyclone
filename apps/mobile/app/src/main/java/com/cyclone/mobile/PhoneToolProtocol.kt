@@ -399,6 +399,7 @@ object PhoneToolNames {
         "phone.drag",
         "phone.pinch",
         "phone.draw",
+        "phone.draw_path",
         "phone.back",
         "phone.home",
         "phone.open_app",

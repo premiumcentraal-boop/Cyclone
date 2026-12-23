@@ -30,6 +30,7 @@ object FastPathSurface {
         "phone.drag",
         "phone.pinch",
         "phone.draw",
+        "phone.draw_path",
     )
     val PLANNER_MCP_TOOLS = setOf(
         "phone_status",

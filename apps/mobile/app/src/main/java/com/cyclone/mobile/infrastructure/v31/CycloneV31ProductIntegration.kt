@@ -346,6 +346,7 @@ private class V31GatewayPolicyAuthority(
             "phone.tap",
             "phone.swipe",
             "phone.scroll",
+            "phone.draw_path",
             "phone.type",
             "phone.set_clipboard",
             "phone.back",

@@ -82,23 +82,36 @@ object ClickGateIntercept {
         x: Int,
         y: Int,
         windows: List<UiWindowSnapshot> = emptyList(),
-    ): List<String> {
+    ): List<String> = touchAt(nodes, x, y, windows)?.let { labelsOf(nodes, it) } ?: emptyList()
+
+    /** What a finger at one place touches: every node [under] it in the page that takes it, the [top] one, and the [control] that reacts. */
+    internal class Touched(val under: List<UiNodeSnapshot>, val top: UiNodeSnapshot, val control: UiNodeSnapshot?, val order: Comparator<UiNodeSnapshot>)
+
+    internal fun windowAt(x: Int, y: Int, windows: List<UiWindowSnapshot>): UiWindowSnapshot? = windows.filter { w ->
+        x >= w.bounds.left && x < w.bounds.right && y >= w.bounds.top && y < w.bounds.bottom
+    }.maxByOrNull { it.layer }
+
+    internal fun touchAt(nodes: List<UiNodeSnapshot>, x: Int, y: Int, windows: List<UiWindowSnapshot>): Touched? {
         val allUnder = nodes.filter { it.under(x, y) }
-        if (allUnder.isEmpty()) return emptyList()
-        val page = windows.filter { w ->
-            x >= w.bounds.left && x < w.bounds.right && y >= w.bounds.top && y < w.bounds.bottom
-        }.maxByOrNull { it.layer }
+        if (allUnder.isEmpty()) return null
+        val page = windowAt(x, y, windows)
         val under = page?.let { w -> allUnder.filter { it.windowId == w.id } }?.takeIf { it.isNotEmpty() } ?: allUnder
         val order = if (under.map { it.windowId }.distinct().size <= 1) DRAW_ORDER else {
             // Mixed windows only on the fallback path: window layer first, then tree order inside a window.
             val layer = windows.associate { it.id to it.layer }
             compareBy<UiNodeSnapshot> { layer[it.windowId] ?: Int.MIN_VALUE }.then(DRAW_ORDER)
         }
-        val control = under.filter { it.clickable || it.longClickable }.maxWithOrNull(order)
+        return Touched(under, under.maxWithOrNull(order)!!, under.filter { it.clickable || it.longClickable }.maxWithOrNull(order), order)
+    }
+
+    internal fun labelsOf(nodes: List<UiNodeSnapshot>, touched: Touched): List<String> {
+        val under = touched.under
+        val order = touched.order
+        val control = touched.control
         val labels = mutableListOf<String>()
         fun addAll(values: List<String>) = values.forEach { if (it !in labels) labels += it }
         if (control == null) {
-            addAll(labelsFor(under.maxWithOrNull(order)!!))
+            addAll(labelsFor(touched.top))
             return labels
         }
         // The words nearest the finger first, but only when they belong to the control that takes the tap.

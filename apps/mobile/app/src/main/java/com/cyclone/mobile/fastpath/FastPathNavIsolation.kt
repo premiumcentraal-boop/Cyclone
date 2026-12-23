@@ -34,6 +34,7 @@ object FastPathNavIsolation {
         "phone.drag",
         "phone.pinch",
         "phone.draw",
+        "phone.draw_path",
     )
     val SCREEN_CHANGING_TOOLS = INHERENT_NAV_TOOLS + MAYBE_NAV_TOOLS
     const val DROP_REASON =

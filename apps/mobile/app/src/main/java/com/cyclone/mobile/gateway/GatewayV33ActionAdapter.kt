@@ -51,6 +51,7 @@ internal object GatewayV33ActionAdapter {
         "phone.tap",
         "phone.swipe",
         "phone.scroll",
+        "phone.draw_path",
         "phone.type",
         "phone.back",
         "phone.home",
@@ -238,7 +239,8 @@ internal object GatewayV33ActionAdapter {
                 .put("ok", false)
                 .put("status", "OBSERVED")
                 .put("code", "NO_SEMANTIC_PROGRESS")
-                .put("message", "The action was dispatched, but the observed page did not prove the intended transition. Re-observe; do not repeat the same mutation blindly.")
+                .put("message", if (tool == "phone.draw_path") "The line was drawn. The page's own words don't show what it did (a map or a game often says nothing): look at the picture, and don't repeat it blindly."
+                    else "The action was dispatched, but the observed page did not prove the intended transition. Re-observe; do not repeat the same mutation blindly.")
                 .put("semanticSuccessClaimed", false)
         }
 

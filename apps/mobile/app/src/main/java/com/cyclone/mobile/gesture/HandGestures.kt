@@ -3,9 +3,11 @@ package com.cyclone.mobile.gesture
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
@@ -15,6 +17,7 @@ enum class TouchGestureKind(val wire: String) {
     DRAG("drag"),
     PINCH("pinch"),
     DRAW("draw"),
+    PATH("draw_path"),
 }
 
 /** One finger's stroke: its motion (times from its own touch-down) and when it touches down in the gesture. */
@@ -118,6 +121,19 @@ object HandGestures {
     /** Normalised strokes a caller may send for drawing. */
     const val DRAW_MAX_STROKES = 4
     const val DRAW_MAX_POINTS = 64
+
+    /** The drawing pad. All of it together stays well inside the 9 seconds a PC waits for an answer. */
+    const val PATH_MAX_POINTS = 64
+    const val PATH_MOVE_MIN_MS = 60L
+    const val PATH_MOVE_MAX_MS = 3_000L
+    const val PATH_HOLD_MAX_MS = 1_200L
+
+    /** The finger never leaves the drawn line by more than this, so checking the line this wide checks what is touched. */
+    const val PATH_REACH_PX = 16f
+    private const val PATH_STEP_PX = 12f
+
+    /** A longer line than this many screen heights can't be followed in time. */
+    private const val PATH_MAX_SCREENS = 8.0
 
     /** Fractions of the screen kept clear of system gestures (status bar, gesture navigation). */
     private const val EDGE_X = 0.05f
@@ -230,7 +246,7 @@ object HandGestures {
     ): TouchGesture? {
         val r = rngFor(style, rng)
         val natural = style.natural
-        val start = HandPlacement.tapPoint(from, viewport, handedness, r, natural)
+        val start = whole(HandPlacement.tapPoint(from, viewport, handedness, r, natural))
         val end = if (toTarget != null) {
             HandPlacement.safeArea(toTarget, viewport) ?: return null
             HandPlacement.tapPoint(toTarget, viewport, handedness, r, natural)
@@ -241,11 +257,8 @@ object HandGestures {
         if (distance < 24f) return null
         val pickup = (holdMs ?: if (natural) 580L + (r.nextUnit() * 200.0).roundToLong() else 650L)
             .coerceIn(DRAG_PICKUP_MIN_MS, DRAG_PICKUP_MAX_MS)
-        // A finger held still still rolls a pixel or so, far below the touch slop that would cancel the long press.
-        val settled = if (natural) {
-            val angle = r.nextUnit() * 2.0 * PI
-            viewport.insetCapped(1f).clamp(GesturePoint(start.x + cos(angle).toFloat() * 0.9f, start.y + sin(angle).toFloat() * 0.9f))
-        } else start
+        // A finger held still still rolls a pixel, far below the touch slop that would cancel the long press.
+        val settled = rolled(start, viewport)
         // Drags are deliberate: slower than a swipe of the same length, and slower still for long carries.
         val moveMs = ((330.0 + distance * 0.55) * (if (natural) 0.9 + r.nextUnit() * 0.25 else 1.0)).roundToLong().coerceIn(320L, 2_400L)
         val carried = HumanMotion.planStroke(settled, end, viewport, profileFor(style), StrokeEnding.HOLD, moveMs, handedness, r)
@@ -454,6 +467,103 @@ object HandGestures {
                 "points" to out.sumOf { it.motion.points.size }),
         )
     }
+
+    // ---- the drawing pad ---------------------------------------------------------------------------------------------
+
+    /** [points] (0..1) as places on the glass, inside [area], or null when that part of the screen can't be drawn on. */
+    fun pathOnScreen(points: List<GesturePoint>, area: GestureBounds, viewport: GestureBounds): List<GesturePoint>? {
+        val box = area.intersect(viewport)?.takeIf { it.width >= 24f && it.height >= 24f } ?: return null
+        val inside = box.insetCapped(1f)
+        return points.map { inside.clamp(GesturePoint(box.left + box.width * it.x, box.top + box.height * it.y)) }
+    }
+
+    /** Android's own edge gestures (back, home, the shade) start here: a line may not begin in this strip. */
+    fun startsOnEdge(at: GesturePoint, viewport: GestureBounds): Boolean = !safeScreen(viewport).contains(at)
+
+    /**
+     * One finger along [line] (screen places): rest if asked, follow the line with a hand's speed curve, and lift the way
+     * [ending] says. It rounds corners a touch and wobbles a hair, and stays within [PATH_REACH_PX] of the line.
+     */
+    fun path(
+        line: List<GesturePoint>,
+        viewport: GestureBounds,
+        speed: SwipeSpeed,
+        moveMs: Long?,
+        holdMs: Long,
+        ending: StrokeEnding,
+        style: HandsStyle,
+        rng: GestureRng,
+    ): TouchGesture? {
+        val r = rngFor(style, rng)
+        val natural = style.natural
+        val clean = listOf(line.first()) + line.zipWithNext().filter { (a, b) -> a.distanceTo(b) > 0.5f }.map { it.second }
+        val length = clean.zipWithNext().sumOf { (a, b) -> a.distanceTo(b).toDouble() }
+        if (clean.size < 2 || length < 24.0 || length > PATH_MAX_SCREENS * viewport.height) return null
+        val fine = ArrayList<GesturePoint>().apply { add(clean.first()) }
+        for ((a, b) in clean.zipWithNext()) {
+            val steps = ceil(a.distanceTo(b) / PATH_STEP_PX).toInt().coerceAtLeast(1)
+            for (i in 1..steps) fine += GesturePoint(a.x + (b.x - a.x) * i / steps, a.y + (b.y - a.y) * i / steps)
+        }
+        val glass = viewport.insetCapped(1f)
+        val phase = r.nextUnit() * 2.0 * PI
+        val moved = if (!natural || fine.size < 3) fine else fine.mapIndexed { i, p ->
+            if (i == 0 || i == fine.lastIndex) return@mapIndexed p
+            val before = fine[i - 1]
+            val after = fine[i + 1]
+            val dx = after.x - before.x
+            val dy = after.y - before.y
+            val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            val wobble = if (len < 1e-3f) 0f else (sin(phase + i * PATH_STEP_PX / 90.0) * 1.6).toFloat() / len
+            glass.clamp(GesturePoint((before.x + 2 * p.x + after.x) / 4f - dy * wobble, (before.y + 2 * p.y + after.y) / 4f + dx * wobble))
+        }
+        // How long one screen height takes at this speed.
+        val perScreen = when (speed) {
+            SwipeSpeed.GENTLE -> 2_400.0
+            SwipeSpeed.NORMAL -> 1_000.0
+            SwipeSpeed.FLICK -> 380.0
+        }
+        val pace = if (natural) 0.92 + r.nextUnit() * 0.16 else 1.0
+        val moving = (moveMs ?: ((60.0 + perScreen * length / viewport.height) * pace).roundToLong())
+            .coerceIn(PATH_MOVE_MIN_MS, PATH_MOVE_MAX_MS)
+        val timed = HumanMotion.timePath(moved, moving, ending, profileFor(style))
+        val points = ArrayList<TimedPoint>(timed.points.size + 2)
+        val start = timed.points.first()
+        points += start
+        if (holdMs > 0L) {
+            val at = whole(GesturePoint(start.x, start.y))
+            points[0] = TimedPoint(at.x, at.y, 0L)
+            points += rolled(at, viewport).let { TimedPoint(it.x, it.y, holdMs) }
+        }
+        timed.points.drop(1).mapTo(points) { it.copy(tMs = it.tMs + holdMs) }
+        if (ending == StrokeEnding.HOLD) points += points.last().let { it.copy(tMs = it.tMs + 180L) }
+        val motion = MotionPlan(points, StrokeShape.STRAIGHT, ending, profileFor(style))
+        return TouchGesture(
+            TouchGestureKind.PATH,
+            listOf(FingerStroke(0L, motion)),
+            simultaneous = false,
+            facts = mapOf("holdMs" to holdMs, "moveMs" to timed.durationMs, "distancePx" to length.toInt(), "points" to line.size),
+        )
+    }
+
+    /**
+     * The path of a finger that lands on [from] and waits, ending one pixel further, on [to]. Android reports whole pixels
+     * and ends a piece at its last visible change, however long the piece is: a finger that doesn't move doesn't wait at
+     * all, and an even roll of a pixel waits half the time. So the finger trembles inside its pixel, unseen, for nearly
+     * the whole wait, and takes the visible pixel last.
+     */
+    fun waiting(from: GesturePoint, to: GesturePoint): List<GesturePoint> {
+        fun toward(share: Float) = GesturePoint(from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share)
+        return (0..WAIT_TREMBLES).map { if (it % 2 == 0) from else toward(0.4f) } + to
+    }
+
+    private const val WAIT_TREMBLES = 100
+
+    /** A finger that waits lands on a whole pixel, so that trembling inside it stays unseen (see [waiting]). */
+    private fun whole(p: GesturePoint) = GesturePoint(p.x.roundToInt().toFloat(), p.y.roundToInt().toFloat())
+
+    /** One pixel beside [at]: where a finger that waited goes on from. */
+    private fun rolled(at: GesturePoint, viewport: GestureBounds): GesturePoint =
+        GesturePoint(if (at.x + 1f < viewport.right - 1f) at.x + 1f else at.x - 1f, at.y)
 
     /** A fingertip wobbles a little: smooth, sub-percent sideways noise along the stroke, kept inside the canvas. */
     private fun tremor(path: List<GesturePoint>, box: GestureBounds, rng: GestureRng): List<GesturePoint> {

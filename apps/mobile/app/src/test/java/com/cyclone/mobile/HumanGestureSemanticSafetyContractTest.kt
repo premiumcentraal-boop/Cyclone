@@ -218,7 +218,10 @@ class HumanGestureSemanticSafetyContractTest {
         assertOrdered(workspace, "workspaceGate(scope, request.tool, prepared.gateLabels", "HumanGestureDispatch.gesture(")
         assertOrdered(workspace, "PINCH_ON_BACKGROUND", "HumanGestureDispatch.gesture(")
         val foreground = slice(executor, "in HandGestureTools.TOOLS -> {\n                // Plan 52 run 6: the phone plans", "\"phone.scroll\" -> foregroundScroll")
-        assertTrue("actionWithConfirmation(service, request, before)" in foreground)
+        assertTrue("actionWithConfirmation(service, once, before)" in foreground)
+        assertTrue("a drawn line is never played twice", "HandGestureRequest.DRAW_PATH) request" in foreground && "put(\"retries\", 0)" in foreground)
+        assertOrdered(hand, "HandGestureRequest.DRAW_PATH", "HandGestureTools.plan(")
+        assertTrue("isKeyguardLocked != false" in hand && "SecretsCardRuntime.state.value?.visible == true" in hand)
     }
 
     private fun assertOrdered(source: String, first: String, second: String) {

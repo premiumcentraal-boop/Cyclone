@@ -240,7 +240,8 @@ internal object RunRecords {
             val words = RecordPrivacy.written(request.tool, request.params)
             val bare = JSONObject().put("tool", request.tool).put("private", true).put("ok", result.ok).put("startedAt", result.startedAtMs)
                 .put("tookMs", result.finishedAtMs - result.startedAtMs).put("attempts", result.attempts).toString()
-            val body = JSONObject().put("tool", request.tool).put("params", RecordPrivacy.params(request.tool, request.params))
+            val body = JSONObject().put("tool", request.tool).put("params",
+                RecordPrivacy.drawn(RecordPrivacy.params(request.tool, request.params), result.payload, result.error?.code?.name))
                 .put("ok", result.ok).put("startedAt", result.startedAtMs).put("tookMs", result.finishedAtMs - result.startedAtMs)
                 .put("attempts", result.attempts).put("changed", if (result.beforeFingerprint == null || result.afterFingerprint == null) JSONObject.NULL
                     else result.beforeFingerprint != result.afterFingerprint)

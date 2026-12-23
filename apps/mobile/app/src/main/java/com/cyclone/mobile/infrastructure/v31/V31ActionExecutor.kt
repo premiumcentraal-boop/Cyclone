@@ -262,6 +262,7 @@ class CycloneAuthorizedActionExecutor(
             "phone.replace_text",
             "phone.scroll",
             "phone.swipe",
+            "phone.draw_path",
             "phone.back",
             "phone.home",
             "phone.open_app",

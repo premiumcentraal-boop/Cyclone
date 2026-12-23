@@ -1052,6 +1052,14 @@ class CycloneAccessibilityService : AccessibilityService() {
      */
     fun handGesture(tool: String, params: org.json.JSONObject, commandId: String?): Boolean {
         if (!agentCanAct()) return false
+        if (tool == com.cyclone.mobile.gesture.HandGestureRequest.DRAW_PATH) {
+            val refused = when {
+                getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false -> "the phone is locked."
+                com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible == true -> "the owner's private card is open."
+                else -> null
+            }
+            if (refused != null) throw PhoneToolException(PhoneToolError(PhoneToolErrorCode.CAPABILITY_UNAVAILABLE, "Not drawn: $refused"))
+        }
         val snapshot = observe(markFresh = false)
         val metrics = resources.displayMetrics
         val viewport = com.cyclone.mobile.gesture.GestureBounds(0f, 0f, metrics.widthPixels.toFloat(), metrics.heightPixels.toFloat())
@@ -1062,6 +1070,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         val plan = HandGestureTools.plan(
             tool, params, snapshot, viewport, style, com.cyclone.mobile.gesture.Hands.handedness,
             com.cyclone.mobile.gesture.SeededGestureRng(seed),
+            appLabel = appLabel(snapshot.packageName),
         )
         val prepared = when (plan) {
             is HandGestureTools.Plan.Refused -> throw PhoneToolException(PhoneToolError(plan.code, plan.message))
@@ -1074,6 +1083,11 @@ class CycloneAccessibilityService : AccessibilityService() {
         }
         TraceField.acted(TraceActKind.TAP, prepared.firstTouch.x, prepared.firstTouch.y)
         return HumanGestureDispatch.gesture(this, prepared.gesture, commandId)
+    }
+
+    /** The name under the app's icon; a bank is easier to know by that than by its package. */
+    internal fun appLabel(packageName: String?): String? = packageName?.let {
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(it, 0)).toString() }.getOrNull()
     }
 
     fun goBack(): Boolean = agentCanAct() && performGlobalAction(GLOBAL_ACTION_BACK)

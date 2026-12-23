@@ -9,6 +9,7 @@ import com.cyclone.mobile.fastpath.FastPathTimings
 import com.cyclone.mobile.gesture.AndroidGestureRenderer
 import com.cyclone.mobile.gesture.GestureBounds
 import com.cyclone.mobile.gesture.GesturePoint
+import com.cyclone.mobile.gesture.HandGestures
 import com.cyclone.mobile.gesture.HandMemory
 import com.cyclone.mobile.gesture.HandPlacement
 import com.cyclone.mobile.gesture.HumanGestureEngine
@@ -420,7 +421,9 @@ object HumanGestureDispatch {
             // A piece runs through every point between its ends, so a drawn curve keeps its shape.
             val path = Path().apply {
                 moveTo(from.x, from.y)
-                for (k in cuts[index] + 1..cuts[index + 1]) lineTo(motion.points[k].x, motion.points[k].y)
+                val waits = index == 0 && cuts[1] == 1 && to.tMs - from.tMs >= 100L && from.point.distanceTo(to.point) <= 1.5f
+                if (waits) HandGestures.waiting(from.point, to.point).drop(1).forEach { lineTo(it.x, it.y) }
+                else for (k in cuts[index] + 1..cuts[index + 1]) lineTo(motion.points[k].x, motion.points[k].y)
             }
             val pieceMs = (to.tMs - from.tMs).coerceAtLeast(1L)
             val last = index == cuts.size - 2
@@ -470,6 +473,7 @@ object HumanGestureDispatch {
      * - Drag: one unbroken stroke of chained pieces (it needs them: a single stroke cannot hold still, then move).
      * - Pinch: two fingers in every chained piece; one two-stroke description when this phone takes no chains.
      * - Draw: each pen stroke chained in turn, with the pen lifted between strokes.
+     * - Path: one finger along a drawn line, chained so it can rest first and speed up and slow down.
      */
     fun gesture(
         service: CycloneAccessibilityService,
@@ -509,6 +513,19 @@ object HumanGestureDispatch {
                     val outcome = dispatchChain(service, motion, displayId)
                     if (outcome.accepted) HandMemory.touched(motion.end)
                     trace(outcome, true, motion.segments)
+                }
+                TouchGestureKind.PATH -> {
+                    val motion = gesture.strokes.single().motion
+                    val chained = Hands.segmentedStrokesSupported
+                    // One plain stroke moves at an even speed and can't rest first, so it can't pick anything up.
+                    if (!chained && (gesture.facts["holdMs"] as? Long ?: 0L) > 0L) {
+                        return@play trace(GestureDispatchOutcome(false, REASON_NEEDS_CHAINS), false, 0)
+                    }
+                    val pieceMs = (motion.durationMs / 8).coerceIn(16L, DRAW_PIECE_MS)
+                    val outcome = if (chained) dispatchChain(service, motion, displayId, pieceMs)
+                        else dispatchQueued(service, description(polylinePath(motion), motion.durationMs, displayId), motion.durationMs)
+                    if (outcome.accepted) HandMemory.touched(motion.end)
+                    trace(outcome, chained, if (chained) pieceCuts(motion, pieceMs).size - 1 else 1)
                 }
                 TouchGestureKind.PINCH -> {
                     val fingers = gesture.strokes.map { it.motion }

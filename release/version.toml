@@ -2,11 +2,11 @@
 schema = 1
 product_version = "5.3.0-rc.1"
 channel = "prerelease"
-android_version_code = 519
+android_version_code = 520
 python_version = "5.0.0-alpha.3"
 
 [components]
-mobile = "5.3.0-rc.1-telepathic.3"
+mobile = "5.3.0-rc.1-telepathic.4"
 # Cyclone for Windows ships as Cyclone-PC-<product_version>.zip (runtime + Glass + the cyclone command), versioned with
 # the gateway. The retired Cyclone One desktop window was removed in alpha 156; its last version was 1.6.0-alpha.43.
 # This Android tree does not re-version the companion, Glass, gateway or MCP components.

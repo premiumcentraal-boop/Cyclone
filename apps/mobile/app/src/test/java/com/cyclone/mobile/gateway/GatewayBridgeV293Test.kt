@@ -155,7 +155,7 @@ class GatewayBridgeV293Test {
         assertEquals(
             setOf(
                 "phone.observe", "phone.find", "phone.click", "phone.long_press", "phone.swipe",
-                "phone.scroll", "phone.type", "phone.back", "phone.home", "phone.open_app", "phone.wait_for",
+                "phone.scroll", "phone.draw_path", "phone.type", "phone.back", "phone.home", "phone.open_app", "phone.wait_for",
             ),
             GatewayActionAdapter.allowedTools.toSet(),
         )

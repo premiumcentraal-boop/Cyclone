@@ -1082,6 +1082,7 @@ class CycloneAgentEnvironment internal constructor(
             "phone.drag",
             "phone.pinch",
             "phone.draw",
+            "phone.draw_path",
         )
         private val ELEMENT_ID_REQUIRED_TOOLS = setOf(
             "phone.click",

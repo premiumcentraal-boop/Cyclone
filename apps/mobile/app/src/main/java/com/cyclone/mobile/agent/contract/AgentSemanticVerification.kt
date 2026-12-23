@@ -66,6 +66,7 @@ object AgentSemanticVerifier {
         "phone.drag",
         "phone.pinch",
         "phone.draw",
+        "phone.draw_path",
     )
 
     // PhoneToolExecutor evaluates params.expect only for actionWithConfirmation tools.
@@ -82,6 +83,7 @@ object AgentSemanticVerifier {
         "phone.drag",
         "phone.pinch",
         "phone.draw",
+        "phone.draw_path",
     )
 
     fun verify(

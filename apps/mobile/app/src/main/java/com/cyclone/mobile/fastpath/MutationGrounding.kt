@@ -1,5 +1,8 @@
 package com.cyclone.mobile.fastpath
 
+import com.cyclone.mobile.UiNodeSnapshot
+import org.json.JSONArray
+
 /** Fresh IDs and fingerprints must describe the same execution surface at dispatch. */
 object MutationGrounding {
     fun matches(requestedId: String, currentId: String?, observedFingerprint: String?, liveFingerprint: String?,
@@ -17,6 +20,21 @@ object MutationGrounding {
         requestedId.isNotBlank() && requestedId == currentId &&
             expectedSession == actualSession && expectedDisplay == actualDisplay &&
             !observedPackage.isNullOrBlank() && observedPackage == livePackage
+
+    /**
+     * A drawn line may go on when only words moved on, such as a clock or a score: every control must still be where it was
+     * in the picture the line was drawn on. What lies under the line is judged on the live screen either way.
+     */
+    fun sameLayout(observed: JSONArray?, live: List<UiNodeSnapshot>): Boolean {
+        observed ?: return false
+        val then = (0 until observed.length()).mapNotNull { observed.optJSONObject(it) }
+            .filter { it.optBoolean("visibleToUser") && (it.optBoolean("clickable") || it.optBoolean("scrollable") || it.optBoolean("editable")) }
+            .map { node -> node.optString("class") + (node.optJSONObject("bounds")?.let { b ->
+                listOf("left", "top", "right", "bottom").joinToString(",", "@") { b.optInt(it).toString() } } ?: "@?") }
+        val now = live.filter { it.visibleToUser && (it.clickable || it.scrollable || it.editable) }
+            .map { "${it.className}@${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}" }
+        return then == now
+    }
 
     fun verifiedTransition(executed: Boolean, changed: Boolean?, expectationVerified: Boolean = false): Boolean =
         executed && (expectationVerified || changed == true)

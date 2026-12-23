@@ -82,6 +82,7 @@ internal object V31Bootstrap {
         CapabilitySpec("phone.long_press", CORE_PHONE, "Request a canonical semantic long press"),
         CapabilitySpec("phone.swipe", CORE_PHONE, "Request a canonical bounded swipe"),
         CapabilitySpec("phone.scroll", CORE_PHONE, "Request canonical semantic scrolling"),
+        CapabilitySpec("phone.draw_path", CORE_PHONE, "Request one checked finger movement along a drawn line"),
         CapabilitySpec("phone.type", CORE_PHONE, "Request redacted text entry through the canonical executor", true),
         CapabilitySpec("phone.back", CORE_PHONE, "Request canonical Android back navigation"),
         CapabilitySpec("phone.home", CORE_PHONE, "Request canonical Android home navigation"),

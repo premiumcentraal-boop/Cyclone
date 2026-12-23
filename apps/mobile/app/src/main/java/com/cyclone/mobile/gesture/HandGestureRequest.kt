@@ -5,12 +5,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Plan 52 run 6: the typed requests behind `phone.double_tap`, `phone.drag`, `phone.pinch` and `phone.draw`.
+ * Plan 52 run 6: the typed requests behind `phone.double_tap`, `phone.drag`, `phone.pinch`, `phone.draw` and
+ * `phone.draw_path`.
  *
  * Every request names controls (a selector or a current elementId) and plain intents (a direction, a scale, a shape).
  * None carries screen coordinates: the phone plans every point. The one exception, by design, is `phone.draw`'s
  * `strokes`: at most 4 polylines of at most 64 points, normalised to 0..1 inside a grounded drawing canvas, so a
  * caller can draw something specific without ever addressing the rest of the screen.
+ *
+ * `phone.draw_path` is the drawing pad: one line over the live screen, as shares of it (or of a named control), never
+ * pixels. What it may cross is judged by [com.cyclone.mobile.DrawnPathCheck] along the whole line before a finger moves.
  */
 sealed class HandGestureRequest {
     abstract val kind: TouchGestureKind
@@ -38,13 +42,29 @@ sealed class HandGestureRequest {
         override val kind = TouchGestureKind.DRAW
     }
 
+    /** One finger along [points] (0..1 of the screen, or of the named control). */
+    data class DrawnPath(
+        val points: List<GesturePoint>,
+        val speed: SwipeSpeed,
+        /** How long the movement itself takes; null lets [speed] and the length decide. */
+        val moveMs: Long?,
+        /** How long the finger rests before it moves: long enough picks something up. */
+        val holdMs: Long,
+        val ending: StrokeEnding,
+    ) : HandGestureRequest() {
+        override val kind = TouchGestureKind.PATH
+    }
+
     companion object {
         val TOOLS: Map<String, TouchGestureKind> = linkedMapOf(
             "phone.double_tap" to TouchGestureKind.DOUBLE_TAP,
             "phone.drag" to TouchGestureKind.DRAG,
             "phone.pinch" to TouchGestureKind.PINCH,
             "phone.draw" to TouchGestureKind.DRAW,
+            DRAW_PATH to TouchGestureKind.PATH,
         )
+
+        const val DRAW_PATH = "phone.draw_path"
 
         /** Keys that would smuggle raw screen points in; refused on every gesture tool. */
         private val RAW_POINT_KEYS = setOf("x1", "y1", "x2", "y2", "points", "path", "fromX", "fromY", "toX", "toY")
@@ -52,13 +72,14 @@ sealed class HandGestureRequest {
         /** The request, or a reason it is malformed (nothing is dispatched for a malformed request). */
         fun parse(tool: String, params: JSONObject): Pair<HandGestureRequest?, String?> {
             if (tool !in TOOLS) return null to "unknown gesture tool $tool"
-            RAW_POINT_KEYS.firstOrNull { params.has(it) }?.let {
+            RAW_POINT_KEYS.firstOrNull { params.has(it) && !(tool == DRAW_PATH && it == "points") }?.let {
                 return null to "$tool takes controls and intents, not screen coordinates ($it)"
             }
             return when (tool) {
                 "phone.double_tap" -> DoubleTap to null
                 "phone.drag" -> drag(params)
                 "phone.pinch" -> pinch(params)
+                DRAW_PATH -> drawnPath(params)
                 else -> draw(params)
             }
         }
@@ -128,6 +149,30 @@ sealed class HandGestureRequest {
                 strokes += points
             }
             return Draw(null, strokes) to null
+        }
+
+        private fun drawnPath(params: JSONObject): Pair<HandGestureRequest?, String?> {
+            val raw = params.optJSONArray("points") ?: return null to "draw_path needs points: a list of [x, y], each from 0 to 1"
+            if (raw.length() !in 2..HandGestures.PATH_MAX_POINTS) return null to "points holds 2 to ${HandGestures.PATH_MAX_POINTS} places"
+            val points = (0 until raw.length()).map {
+                point(raw.opt(it)) ?: return null to "points are [x, y] from 0 to 1 (a share of the screen, or of the control in elementId), not pixels"
+            }
+            val speed = if (params.has("speed")) SwipeSpeed.parse(params.optString("speed"))
+                ?: return null to "speed must be slow, normal or fast" else SwipeSpeed.NORMAL
+            val moveMs = if (params.has("durationMs")) params.optLong("durationMs", -1L) else null
+            if (moveMs != null && moveMs !in HandGestures.PATH_MOVE_MIN_MS..HandGestures.PATH_MOVE_MAX_MS) {
+                return null to "durationMs must be ${HandGestures.PATH_MOVE_MIN_MS} to ${HandGestures.PATH_MOVE_MAX_MS}"
+            }
+            val hold = if (params.has("holdMs")) params.optLong("holdMs", -1L) else 0L
+            if (hold !in 0L..HandGestures.PATH_HOLD_MAX_MS) return null to "holdMs must be 0 to ${HandGestures.PATH_HOLD_MAX_MS}"
+            val ending = when (params.optString("ending").trim().lowercase()) {
+                "" -> if (speed == SwipeSpeed.FLICK) StrokeEnding.FLICK else StrokeEnding.GLIDE
+                "glide" -> StrokeEnding.GLIDE
+                "flick" -> StrokeEnding.FLICK
+                "rest" -> StrokeEnding.HOLD
+                else -> return null to "ending must be glide, flick or rest"
+            }
+            return DrawnPath(points, speed, moveMs, hold, ending) to null
         }
 
         private fun point(value: Any?): GesturePoint? {

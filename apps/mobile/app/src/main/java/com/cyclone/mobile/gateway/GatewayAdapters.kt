@@ -153,6 +153,7 @@ internal object GatewayActionAdapter {
         "phone.long_press",
         "phone.swipe",
         "phone.scroll",
+        "phone.draw_path",
         "phone.type",
         "phone.back",
         "phone.home",

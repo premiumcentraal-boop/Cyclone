@@ -91,6 +91,7 @@ object CycloneAiAccessPolicy {
         "phone.drag",
         "phone.pinch",
         "phone.draw",
+        "phone.draw_path",
     )
 
     private val balancedBlockedTools = setOf("phone.share")

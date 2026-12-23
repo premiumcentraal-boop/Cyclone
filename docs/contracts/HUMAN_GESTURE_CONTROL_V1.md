@@ -169,6 +169,24 @@ These are phone-planned, element-grounded tools. None takes screen coordinates; 
 
 They have no PC/MCP route (like `phone.swipe`). Do not disguise drag as swipe.
 
+### The drawing pad: `phone.draw_path` (build 520, PC agents)
+
+The one command where a caller describes a path outside a canvas. One finger. The PC tools offer it on the
+phone's own screen only.
+
+| Field | Meaning |
+|---|---|
+| `points` | 2 to 64 places `[x, y]`, 0..1 of the whole screen, or of `elementId` when given. Never pixels |
+| `speed` or `durationMs` | `slow` / `normal` / `fast`, or 60 to 3000 ms |
+| `holdMs` | 0 to 1200, before the first movement; 600 or more picks something up |
+| `ending` | `glide` (slow to a stop), `flick` (lift while moving), `rest` (stand still, then lift) |
+
+`DrawnPathCheck` judges every place under the requested line, a finger wide, on the live screen before dispatch. GATE judges the words of
+all of them together and the approval covers exactly that. What it refuses comes back as `CAPABILITY_UNAVAILABLE`
+(an edge start as `INVALID_REQUEST`) with a sentence that starts with "Not drawn: "; what waits for the owner as `POLICY_DENIED`. A line is never retried by the runtime. The page must be the one that was observed (`MutationGrounding.sameLayout`: words may
+differ, controls and their places may not). Result: `humanGesture.line`, thousandths of the screen, x and y in turn; for a signature
+only `signature: true`.
+
 ## Runtime-driven capability truth
 
 The PC schema knowing `humanize` is not evidence that a connected phone can execute Human Gesture.

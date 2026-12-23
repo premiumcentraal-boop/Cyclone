@@ -36,7 +36,7 @@ object PhoneToolExecutor {
         "phone.open_notification", "phone.set_clipboard", "phone.share", "phone.launch_intent",
         "phone.set_alarm", "phone.set_timer",
         // Plan 52 run 6: gestures planned on the phone from typed intents.
-        "phone.double_tap", "phone.drag", "phone.pinch", "phone.draw",
+        "phone.double_tap", "phone.drag", "phone.pinch", "phone.draw", "phone.draw_path",
     )
     private val touchHumanizeTools = setOf("phone.tap", "phone.long_press", "phone.swipe", "phone.scroll") + HandGestureTools.TOOLS
     private val humanizeAwareTools = touchHumanizeTools + "phone.click"
@@ -464,6 +464,7 @@ object PhoneToolExecutor {
                         com.cyclone.mobile.gesture.SeededGestureRng(
                             com.cyclone.mobile.gesture.HumanGestureSeed.derive(request.commandId, request.tool, System.nanoTime()),
                         ),
+                        appLabel = service.appLabel(snapshot.packageName),
                     )
                     val prepared = when (plan) {
                         is HandGestureTools.Plan.Refused -> error("${plan.code.name}: ${plan.message}")
@@ -645,6 +646,12 @@ object PhoneToolExecutor {
             if (!com.cyclone.mobile.fastpath.MutationGrounding.matches(requestedObservation, observation?.id,
                     observation?.payload?.optString("accessibilityFingerprint"), before,
                     "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId) &&
+                !(request.tool == com.cyclone.mobile.gesture.HandGestureRequest.DRAW_PATH && live != null &&
+                    com.cyclone.mobile.fastpath.MutationGrounding.scrollMatches(requestedObservation, observation?.id,
+                        observation?.payload?.optString("package"), live.packageName,
+                        "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId) &&
+                    com.cyclone.mobile.fastpath.MutationGrounding.sameLayout(
+                        observation?.payload?.optJSONObject("rawAccessibility")?.optJSONArray("nodes"), live.nodes)) &&
                 !(request.tool == "phone.scroll" && com.cyclone.mobile.fastpath.MutationGrounding.scrollMatches(requestedObservation,
                     observation?.id, observation?.payload?.optString("package"), live?.packageName,
                     "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId))) {
@@ -767,7 +774,10 @@ object PhoneToolExecutor {
             "phone.type", "phone.replace_text" -> typeEditable(service, request)
             in HandGestureTools.TOOLS -> {
                 // Plan 52 run 6: the phone plans the gesture; the approval check inside judges what it touches.
-                val outcome = actionWithConfirmation(service, request, before) {
+                // A drawn line that broke off halfway has already done something: it is never played a second time by itself.
+                val once = if (request.tool != com.cyclone.mobile.gesture.HandGestureRequest.DRAW_PATH) request
+                    else request.copy(params = JSONObject(p.toString()).put("retries", 0))
+                val outcome = actionWithConfirmation(service, once, before) {
                     service?.handGesture(request.tool, p, request.commandId) == true
                 }
                 val trace = HumanGestureDispatch.consumeTrace(request.commandId)
@@ -1168,7 +1178,7 @@ object PhoneToolExecutor {
         "phone.scroll" -> RuntimeGestureKind.SCROLL
         "phone.swipe" -> RuntimeGestureKind.SWIPE
         "phone.double_tap" -> RuntimeGestureKind.COORDINATE_TAP
-        "phone.drag", "phone.pinch", "phone.draw" -> RuntimeGestureKind.SWIPE
+        "phone.drag", "phone.pinch", "phone.draw", "phone.draw_path" -> RuntimeGestureKind.SWIPE
         else -> RuntimeGestureKind.PRECISION
     }
 

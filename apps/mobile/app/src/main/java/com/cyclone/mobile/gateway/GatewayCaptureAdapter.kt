@@ -40,6 +40,9 @@ internal object GatewayCaptureAdapter {
         }
         val maxDimension = args.optInt("maxDimension", 0).takeIf { it > 0 }
         val includeBase64 = args.optBoolean("includeBase64", false)
+        // A picture that leaves for an outside agent: the same screens stay private as in a run record, looked at before and after.
+        val forAgent = args.optBoolean("forAgent", false)
+        if (forAgent) keepPrivate(context, execution)
         val frame = if (execution.sessionId == ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID) {
             val service = CycloneAccessibilityService.instance
                 ?: throw GatewayProtocolException("ACCESSIBILITY_NOT_CONNECTED", "Cyclone Accessibility is not connected")
@@ -53,6 +56,13 @@ internal object GatewayCaptureAdapter {
                 ?: throw GatewayProtocolException("FRAME_STREAM_STALLED", "no fresh frame from the requested display")
             encodeArtifact(artifact, maxDimension, includeBase64)
         }
+        if (forAgent) {
+            runCatching { keepPrivate(context, execution) }.onFailure {
+                frame.optString("filePath").takeIf(String::isNotBlank)?.let { path -> java.io.File(path).delete() }
+                throw it
+            }
+            frame.put("checkedForAgent", true)
+        }
         val pageKey = try {
             GatewayObservationStore.current(execution)?.page?.pageKey
         } catch (_: SessionIdentityException) {
@@ -64,6 +74,24 @@ internal object GatewayCaptureAdapter {
         }
         val payload = frame.put("sessionId", execution.sessionId).put("displayId", execution.displayId)
         return SessionContract.attach(payload, plane)
+    }
+
+    /** Throws when the screen now is one that nobody outside this phone gets a picture of. */
+    private fun keepPrivate(context: Context, execution: com.cyclone.mobile.runtime.session.ExecutionContext) {
+        fun no(why: String): Nothing = throw GatewayProtocolException("POLICY_DENIED", "No picture: $why")
+        if (execution.sessionId != ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID) no("only of the phone's own screen.")
+        if (context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false) no("the phone is locked.")
+        if (com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible == true) no("the owner's private card is open.")
+        val service = CycloneAccessibilityService.instance ?: no("Accessibility is off.")
+        val now = service.observe(markFresh = false)
+        agentPictureRefusal(now.packageName, service.appLabel(now.packageName), now.toJson().optJSONArray("nodes") ?: org.json.JSONArray())?.let { no(it) }
+    }
+
+    internal fun agentPictureRefusal(packageName: String?, label: String?, nodes: org.json.JSONArray): String? = when {
+        packageName.isNullOrBlank() -> "${com.cyclone.mobile.record.RecordPrivacy.NOT_KNOWN}. Try again in a moment."
+        com.cyclone.mobile.record.RecordPrivacy.isPrivate(packageName, label, nodes) -> "this screen is private."
+        com.cyclone.mobile.record.RecordPrivacy.showsSecret(nodes) -> "a code or secret is on the screen."
+        else -> null
     }
 
     private fun encodeArtifact(

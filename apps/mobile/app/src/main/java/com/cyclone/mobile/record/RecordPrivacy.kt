@@ -27,6 +27,14 @@ internal object RecordPrivacy {
         return out
     }
 
+    /** A line that signed something or was not drawn (refused, or waiting for the owner): a record says how many places it had, not where. */
+    fun drawn(params: JSONObject, payload: Any?, errorCode: String?): JSONObject {
+        val signed = (payload as? JSONObject)?.optJSONObject("humanGesture")?.optBoolean("signature") == true
+        val points = params.optJSONArray("points")
+        if (points != null && (signed || errorCode != null)) params.put("points", "<${points.length()} places>")
+        return params
+    }
+
     /** What came back from an action: where it landed and how it was checked. Never the words of a typing action. */
     fun payload(tool: String, payload: Any?): Any {
         val json = (payload as? JSONObject)?.takeIf { tool !in noResult } ?: return JSONObject.NULL

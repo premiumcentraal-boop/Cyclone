@@ -67,6 +67,8 @@ class HumanGestureRuntimeCapabilitiesTest {
         val off = HumanGestureRuntimeCapabilities.toJson(false).getJSONObject("actions")
         assertFalse(off.getJSONObject("pinch").getBoolean("supported"))
         val hands = HumanGestureRuntimeCapabilities.toJson(true).getJSONObject("hands")
-        assertEquals(4, hands.getJSONArray("gestures").length())
+        assertEquals(5, hands.getJSONArray("gestures").length())
+        assertTrue(actions.getJSONObject("drawPath").getBoolean("supported"))
+        assertTrue("says that the whole line is judged", actions.getJSONObject("drawPath").getBoolean("wholeLineChecked"))
     }
 }
