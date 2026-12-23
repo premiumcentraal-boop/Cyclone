@@ -20,7 +20,7 @@ import java.io.ByteArrayOutputStream
 /**
  * Starts the Wi-Fi share server while the owner shares the whole screen, and answers the PC's `share.status` /
  * `share.request`. Sharing always starts on the phone: Android's "Cyclone will start capturing" consent plus the
- * ongoing "Cyclone live view is on" notification with Stop.
+ * ongoing "Cyclone is sharing your screen" notification with Stop.
  */
 object LanShareRuntime {
     private const val MAX_LONG_EDGE = 1280
