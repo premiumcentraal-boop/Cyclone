@@ -61,6 +61,7 @@ class CycloneAccessibilityService : AccessibilityService() {
     }
 
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
+    private val pictureWriter = Executors.newSingleThreadExecutor()
     private var nextShotAt = 0L
     private val runtimeInitExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var automationRuntimeReady = false
@@ -312,6 +313,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         DeviceState.accessibilityConnected = false
         runCatching { runtimeInitExecutor.shutdownNow() }
         runCatching { screenshotExecutor.shutdownNow() }
+        runCatching { pictureWriter.shutdown() }
         super.onDestroy()
     }
 
@@ -1142,11 +1144,14 @@ class CycloneAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    fun takeScreenshot(crop: UiBounds? = null, callback: (Result<ScreenshotArtifact>) -> Unit) {
+    fun takeScreenshot(crop: UiBounds? = null, callback: (Result<ScreenshotArtifact>) -> Unit) = takeScreenshot(crop, false, callback)
+
+    /** [quick]: a JPEG for a model that waits, see [com.cyclone.mobile.capture.ShotFile]. */
+    fun takeScreenshot(crop: UiBounds?, quick: Boolean, callback: (Result<ScreenshotArtifact>) -> Unit) {
         // The Trace Field is a non-secure full-screen layer: hide it before any full-display capture.
         TraceFieldCaptureGate.hold { release ->
             val done: (Result<ScreenshotArtifact>) -> Unit = { result -> release(); callback(result) }
-            fun take() = try { takeDisplayScreenshot(crop, done) } catch (failure: Throwable) { done(Result.failure(failure)) }
+            fun take() = try { takeDisplayScreenshot(crop, quick, release, done) } catch (failure: Throwable) { done(Result.failure(failure)) }
             // Android refuses a second picture within a third of a second, whoever asks. Then the second waits its turn.
             val wait = synchronized(screenshotExecutor) {
                 val now = android.os.SystemClock.uptimeMillis()
@@ -1158,14 +1163,19 @@ class CycloneAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun takeDisplayScreenshot(crop: UiBounds?, callback: (Result<ScreenshotArtifact>) -> Unit) {
+    private fun takeDisplayScreenshot(crop: UiBounds?, quick: Boolean, framed: () -> Unit, callback: (Result<ScreenshotArtifact>) -> Unit) {
         takeScreenshot(Display.DEFAULT_DISPLAY, screenshotExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
-                val outcome = runCatching {
+                val copied = runCatching {
                     try {
                         val wrapped = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB))
                             ?: error("Unable to map screenshot buffer")
-                        val bitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: wrapped
+                        wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: error("Unable to copy screenshot buffer")
+                    } finally { result.hardwareBuffer.close() }
+                }
+                framed()
+                // Writing an exact picture is slow; the next one (a model may be waiting for it) must not queue behind it.
+                val write = Runnable { callback(copied.mapCatching { bitmap ->
                         if (crop == null) com.cyclone.mobile.ui.overlay.tracefield.TraceFieldBackdrop.ingest(bitmap)
                         val boundedCrop = crop?.let { bounds ->
                             UiBounds(
@@ -1174,13 +1184,13 @@ class CycloneAccessibilityService : AccessibilityService() {
                             ).takeIf { it.width > 0 && it.height > 0 }
                         }
                         val outputBitmap = boundedCrop?.let { Bitmap.createBitmap(bitmap, it.left, it.top, it.width, it.height) } ?: bitmap
-                        val file = File(cacheDir, "cyclone-${System.currentTimeMillis()}.png")
-                        FileOutputStream(file).use { output -> outputBitmap.compress(Bitmap.CompressFormat.PNG, 95, output) }
+                        val file = File(cacheDir, "cyclone-${System.currentTimeMillis()}.${com.cyclone.mobile.capture.ShotFile.extension(quick)}")
+                        com.cyclone.mobile.capture.ShotFile.write(outputBitmap, file, quick, 95)
+                        if (quick) cacheDir.listFiles { f -> f.name.startsWith("cyclone-") && f.extension == "jpg" }?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { it.delete() }
                         DeviceState.lastScreenshotPath = file.absolutePath
                         ScreenshotArtifact(file, outputBitmap.width, outputBitmap.height, boundedCrop, System.currentTimeMillis(), capturedAtMonotonicMs = result.timestamp)
-                    } finally { result.hardwareBuffer.close() }
-                }
-                callback(outcome)
+                }) }
+                if (quick || runCatching { pictureWriter.execute(write) }.isFailure) write.run()
             }
 
             override fun onFailure(errorCode: Int) {
@@ -1249,17 +1259,18 @@ class CycloneAccessibilityService : AccessibilityService() {
             snapshot.bounds == UiBounds(rect.left, rect.top, rect.right, rect.bottom)
     }
 
-    private fun collectNode(node: AccessibilityNodeInfo, path: String, parentId: String?, depth: Int, out: MutableList<UiNodeSnapshot>, parentClassName: String = "") {
+    private fun collectNode(node: AccessibilityNodeInfo, path: String, parentId: String?, depth: Int, out: MutableList<UiNodeSnapshot>, parentClassName: String = "",
+        known: Pair<UiBounds, String>? = null) {
         if (depth > 40 || out.size >= 2500) return
-        val rect = Rect().also { node.getBoundsInScreen(it) }
-        val bounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom)
-        val id = stableNodeId(path, node, bounds)
-        val childIds = mutableListOf<String>()
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val childRect = Rect().also { child.getBoundsInScreen(it) }
-            childIds += stableNodeId("$path/$i", child, UiBounds(childRect.left, childRect.top, childRect.right, childRect.bottom))
+        fun place(of: AccessibilityNodeInfo, at: String): Pair<UiBounds, String> {
+            val rect = Rect().also { of.getBoundsInScreen(it) }
+            val bounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom)
+            return bounds to stableNodeId(at, of, bounds)
         }
+        val (bounds, id) = known ?: place(node, path)
+        // Driver 9.2: every item is fetched and named once; before, once as somebody's child and once more as itself.
+        val children = (0 until node.childCount).mapNotNull { i -> node.getChild(i)?.let { child -> Triple("$path/$i", child, place(child, "$path/$i")) } }
+        val childIds = children.map { it.third.second }
         val password = node.isPassword
         val sensitive = isSensitiveEditable(node)
         val safeText = if (sensitive) "" else node.text?.toString().orEmpty()
@@ -1277,9 +1288,10 @@ class CycloneAccessibilityService : AccessibilityService() {
             actions = accessibilityActionNames(node),
             password = password,
             range = node.rangeInfo?.takeIf { it.type in 0..2 && it.max > it.min }?.let { "${it.current}/${it.max}" }, // type 3: no value, just busy
+            order = node.drawingOrder,
         )
         val selfClass = node.className?.toString().orEmpty()
-        for (i in 0 until node.childCount) node.getChild(i)?.let { collectNode(it, "$path/$i", id, depth + 1, out, selfClass) }
+        children.forEach { (at, child, placed) -> collectNode(child, at, id, depth + 1, out, selfClass, placed) }
     }
 
     private fun accessibilityActionNames(node: AccessibilityNodeInfo): List<String> = node.actionList.orEmpty().map { action ->
@@ -1393,7 +1405,12 @@ class CycloneAccessibilityService : AccessibilityService() {
     }
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+        .digest(value.toByteArray()).let { bytes ->
+            val out = CharArray(bytes.size * 2)
+            bytes.forEachIndexed { i, b -> out[i * 2] = HEX[(b.toInt() shr 4) and 15]; out[i * 2 + 1] = HEX[b.toInt() and 15] }
+            String(out)
+        }
+    private val HEX = "0123456789abcdef".toCharArray()
 }
 private data class AccessibilityTypeHandle(
     val path: String,

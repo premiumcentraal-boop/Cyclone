@@ -8,6 +8,7 @@ import com.cyclone.mobile.agent.contract.AgentPageCard
 import com.cyclone.mobile.agent.tools.CycloneAgentEnvironmentApi
 import com.cyclone.mobile.mind.MindToolCatalog.FIND_SCROLLS
 import com.cyclone.mobile.mind.MindToolCatalog.MAX_SEQUENCE
+import com.cyclone.mobile.record.StepClock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -201,7 +202,16 @@ class PhoneMindToolbox(
         }
     }
 
-    override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult {
+    override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult = StepClock.step(call.name) {
+        executeStep(call, arguments).also { done ->
+            StepClock.say("ok", done.ok)
+            StepClock.say("changed", done.changedScreen)
+            if (done.ownerWaitMs > 0) StepClock.say("ownerMs", done.ownerWaitMs)
+            if (!done.ok) StepClock.say("why", done.brief.take(200))
+        }
+    }
+
+    private fun executeStep(call: MindToolCall, arguments: JSONObject): MindToolResult {
         if (!allowed()) return notAdmitted()
         if (fixtureOnly && call.name !in FIXTURE_TOOLS) return MindToolResult.error("This benchmark tool is outside the fixture scope.")
         if (call.name !in PHONE_TOOLS) {
@@ -324,7 +334,7 @@ class PhoneMindToolbox(
         "remember" -> remember(arguments)
         "forget" -> forget(arguments.optString("id"))
         "tap_point" -> tapPoint(arguments)
-        "swipe" -> swipe(arguments)
+        "swipe" -> swipes(arguments)
         "double_tap" -> onElement(arguments, "phone.double_tap", "Double-tapped")
         "drag" -> drag(arguments)
         "zoom" -> zoom(arguments)
@@ -389,10 +399,12 @@ class PhoneMindToolbox(
             com.cyclone.mobile.gesture.SeededGestureRng(System.nanoTime()),
         )
         var left = pause
-        while (left > 0 && !cancelled()) {
-            val slice = minOf(left, 50L)
-            Thread.sleep(slice)
-            left -= slice
+        StepClock.time("pause") {
+            while (left > 0 && !cancelled()) {
+                val slice = minOf(left, 50L)
+                Thread.sleep(slice)
+                left -= slice
+            }
         }
     }
 
@@ -444,10 +456,10 @@ class PhoneMindToolbox(
     }
 
     private fun observeAndRender(header: String?, image: Boolean = false): MindToolResult {
-        var observed = if (image) env.observeWithImage(goal) else env.observe(goal)
+        var observed = StepClock.time("look") { if (image) env.observeWithImage(goal) else env.observe(goal) }
         // Screens that accessibility cannot describe (games, canvases, some web views) come with a picture right away.
         val weak = observed.page?.let { !it.treeUseful || env.allControls().ifEmpty { it.controls }.isEmpty() } == true
-        if (!image && weak) env.observeWithImage(goal).takeIf { it.page != null }?.let { observed = it }
+        if (!image && weak) StepClock.time("look") { env.observeWithImage(goal) }.takeIf { it.page != null }?.let { observed = it }
         val page = observed.page ?: return MindToolResult(
             listOfNotNull(header, "The screen could not be read: ${observed.failure?.message ?: "unknown reason"}.").joinToString("\n"),
             // Alpha 93: the brief names the failure, not the header ("Screenshot … attached." logged as failed misled).
@@ -469,6 +481,7 @@ class PhoneMindToolbox(
         val text = listOfNotNull(header, rendered, lines.takeIf { it.isNotEmpty() }?.joinToString("\n"), hint, card).joinToString("\n\n")
         val brief = (header ?: "Read the screen") + " — " + MindScreen.brief(page, appLabel(page.packageName))
         val dataUrl = observed.image?.optString("pngBase64")?.takeIf { it.isNotBlank() }?.let { png -> prepareShot(page, bound, png, observed.image!!) }
+        if (image && dataUrl == null) noPicture = whyNoPicture(observed.image).also { StepClock.say("noPicture", it) }
         return MindToolResult(text + portSkillsContext(), brief.take(200), imageDataUrl = dataUrl)
     }
 
@@ -481,13 +494,14 @@ class PhoneMindToolbox(
      */
     fun stepScreen(image: Boolean = false): com.cyclone.mobile.mind.one.StepScreen? {
         if (!allowed()) return null
-        val observed = if (image) env.observeWithImage(goal) else env.observe(goal)
+        val observed = StepClock.time("look") { if (image) env.observeWithImage(goal) else env.observe(goal) }
         val page = observed.page ?: return null
         val bound = bind(page)
         val label = appLabel(page.packageName)
         val sensitive = bound.any { it.password } || runCatching { com.cyclone.mobile.mind.pilot.Pilot.keepOff(page.packageName, label) }.getOrDefault(false)
         val png = observed.image?.optString("pngBase64")?.takeIf { it.isNotBlank() }
         val shot = if (sensitive || png == null) null else runCatching { prepareShot(page, bound, png, observed.image!!) }.getOrNull()
+        if (image && shot == null) StepClock.say("noPicture", if (sensitive) "private screen" else whyNoPicture(observed.image))
         return com.cyclone.mobile.mind.one.StepScreen(
             packageName = page.packageName,
             appLabel = label ?: page.packageName,
@@ -510,7 +524,8 @@ class PhoneMindToolbox(
                     (resource.startsWith("${page.packageName}:id/") || resource.startsWith("android:id/"))
                 com.cyclone.mobile.mind.one.StepControl(ref.ref, ref.label, ref.role, ref.editable,
                     focused = ref.editable && evidence?.optBoolean("focused") == true,
-                    value = fieldValues[ref.elementId], driverKey = driverKey, nativeWitness = isNativeWitness)
+                    value = fieldValues[ref.elementId], driverKey = driverKey, nativeWitness = isNativeWitness,
+                    box = bounds?.let { listOf(it.optInt("left"), it.optInt("top"), it.optInt("right"), it.optInt("bottom")) })
             },
             texts = MindScreen.textLines(page).take(60),
             weak = !page.treeUseful || bound.isEmpty(),
@@ -680,13 +695,22 @@ class PhoneMindToolbox(
         return result.copy(ok = outcome is com.cyclone.mobile.mind.map.WalkOutcome.Arrived, changedScreen = moves > 0, mapMoves = moves)
     }
 
+    private var noPicture: String? = null
+
+    private fun whyNoPicture(image: JSONObject?): String = when {
+        image == null -> "none was taken"
+        image.optString("errorCode") == "IMAGE_CAPTURE_SKEW" -> "it came too late, after ${image.optLong("tookMs")} ms"
+        else -> image.optString("why").ifBlank { image.optString("errorCode").ifBlank { "Android gave none" } }
+    }
+
     private fun look(): MindToolResult {
+        noPicture = null
         val result = observeAndRender("Screenshot of the current screen attached.", image = true)
         val size = shotSize
         return if (result.imageDataUrl != null) result.copy(text = result.text + if (size == null) "" else
             "\n\nThe screenshot is ${size.first}×${size.second} pixels; boxes labelled e1, e2… are the refs above. Prefer refs; for something with no ref, tap_point takes x,y in these pixels.")
         else if (result.ok) result.copy(text = "A screenshot could not be taken; here is the text description.\n\n${result.text}",
-            brief = "No screenshot; text only — " + result.brief.substringAfter(" — ", result.brief))
+            brief = "No screenshot; text only${noPicture?.let { " ($it)" }.orEmpty()} — " + result.brief.substringAfter(" — ", result.brief))
         else result.copy(text = "A screenshot could not be taken. ${result.brief}.")
     }
 
@@ -811,7 +835,7 @@ class PhoneMindToolbox(
             MindMark(ref.ref, box.optInt("left"), box.optInt("top"), box.optInt("right"), box.optInt("bottom"))
                 .takeIf { it.right > it.left && it.bottom > it.top }
         }.take(MAX_MARKS)
-        val marked = runCatching { marker?.mark(png, marks, screenWidth, screenHeight) }.getOrNull()
+        val marked = runCatching { StepClock.time("mark") { marker?.mark(png, marks, screenWidth, screenHeight) } }.getOrNull()
         if (marked != null && marked.width > 0 && marked.height > 0) {
             shotSize = marked.width to marked.height
             shotScale = (if (screenWidth > 0) screenWidth.toDouble() / marked.width else 1.0) to
@@ -819,7 +843,7 @@ class PhoneMindToolbox(
             return marked.dataUrl
         }
         rememberShot(page, image)
-        return "data:image/png;base64,$png"
+        return "data:${com.cyclone.mobile.capture.ShotFile.mimeOfBase64(png)};base64,$png"
     }
 
     private fun rememberShot(page: AgentPageCard, image: JSONObject) {
@@ -1391,7 +1415,8 @@ class PhoneMindToolbox(
             "(a safety check, nothing was pressed). For a text box: tap_point on it, then type_text with focused=true. " +
             "Otherwise use screen_find with more specific words, or tap_point."
         "DISAPPEARED" -> "Not done: that control is no longer on the screen. Here is the screen now."
-        "OCCLUDED" -> "Not done: that control is covered or disabled right now (a dialog or overlay may be on top). " +
+        "OCCLUDED" -> "Not done: " + (COVERED_BY.find(message.orEmpty())?.groupValues?.get(1)?.let { "\"$it\" lies over that control. " }
+            ?: "that control is covered or disabled right now (a dialog or overlay may be on top). ") +
             "Close what covers it, or wait for it to become available."
         "SCOPE_MISMATCH" -> "Not done: the screen moved to another page or app before Cyclone could act. Here is the screen now."
         "STALE_FRAME" -> "Not done: that ref belongs to an older screen. Use a ref from the screen below."
@@ -1431,6 +1456,45 @@ class PhoneMindToolbox(
      * Carousels, tabs and horizontal lists. The executor classifies what sits under the start point like a tap, so
      * swipe-to-delete or slide-to-pay raises the approval card.
      */
+    /**
+     * Driver 9.2: several swipes from one decision (three photos on, a few moves in a game). Each one is an ordinary swipe with
+     * its own look, checks and approval. It stops as soon as the page is another one, a swipe doesn't go through, or there is
+     * nothing further that way.
+     */
+    private fun swipes(arguments: JSONObject): MindToolResult {
+        val more = arguments.optJSONArray("then") ?: return swipe(arguments)
+        val moves = listOf(arguments.optString("direction")) + (0 until more.length()).map { more.optString(it) }
+        if (moves.size > MAX_SWIPES) return MindToolResult.error("then holds at most ${MAX_SWIPES - 1} more swipes.")
+        moves.firstOrNull { it.lowercase() !in setOf("left", "right", "up", "down") }
+            ?.let { return MindToolResult.error("then holds only left, right, up or down, not \"$it\".") }
+        val began = screen?.packageName to screen?.activity
+        val done = mutableListOf<String>()
+        var waited = 0L
+        var changed = false
+        for ((index, direction) in moves.withIndex()) {
+            val result = swipe(JSONObject(arguments.toString()).put("direction", direction))
+            waited += result.ownerWaitMs
+            changed = changed || result.changedScreen
+            val left = moves.drop(index + 1)
+            val still = result.text.contains(UNCHANGED.trim())
+            val now = screen?.packageName to screen?.activity
+            val why = when {
+                !result.ok -> "this one didn't go through"
+                left.isEmpty() -> null
+                cancelled() -> "the owner stopped"
+                began.first != null && now != began -> "another page opened"
+                still && left.first().equals(direction, true) -> "nothing moved, so there is nothing further that way"
+                else -> { done += direction; continue }
+            }
+            if (result.ok) done += direction
+            val head = (if (done.isEmpty()) "" else "Swiped ${done.joinToString(", ")}. ") +
+                (if (why == null) "" else "Stopped: $why." + if (left.isEmpty()) "" else " Not done: ${left.joinToString(", ")}.")
+            return result.copy(text = head.trim() + "\n" + result.text, brief = "swiped ${done.joinToString(", ").ifEmpty { "nothing" }}" +
+                if (why == null) "" else " ($why)", changedScreen = changed, ownerWaitMs = waited)
+        }
+        return MindToolResult.error("Nothing was swiped.")
+    }
+
     private fun swipe(arguments: JSONObject): MindToolResult {
         val direction = arguments.optString("direction").lowercase()
         if (direction !in setOf("left", "right", "up", "down")) return MindToolResult.error("direction must be left, right, up or down.")
@@ -2235,6 +2299,7 @@ class PhoneMindToolbox(
         private const val MAX_VALUE_FIELDS = 8
         val VALUE_KINDS = MindToolCatalog.VALUE_KINDS
         /** Tools that need a usable screen; memory, planning, questions and finishing work with the phone locked. */
+        private const val MAX_SWIPES = 5
         private val PHONE_TOOLS = setOf("screen_read", "screen_look", "screen_find", "tap", "tap_sequence", "tap_point", "long_press", "type_text",
             "press_enter", "scroll", "swipe", "double_tap", "drag", "zoom", "draw", "back", "home", "wait", "open_app", "open_link", "open_settings", "set_timer",
             "set_alarm", "vault_fill", "open_notification", "go_to", "port_send", "port_wait")
@@ -2266,6 +2331,7 @@ class PhoneMindToolbox(
         const val SIGNUP_NO = "Not now"
         private val TAP_TOOLS = setOf("phone.click", "phone.tap", "phone.tap_point")
         private val REVALIDATION = Regex("Target revalidation: ([A-Z_]+)")
+        private val COVERED_BY = Regex("\"([^\"]{1,60})\" lies over it")
         private const val UNCHANGED = ". The screen did not visibly change."
         private val NAVIGATION = setOf("phone.open_app", "phone.launch_intent", "phone.open_settings", "phone.set_timer", "phone.set_alarm", "phone.back", "phone.home")
         private val SENSITIVE = Regex("(?i)password|passcode|wachtwoord|\\bpin\\b|one[- ]time|otp|verification code|verificatiecode|cvv|cvc|card number|kaartnummer|security code")

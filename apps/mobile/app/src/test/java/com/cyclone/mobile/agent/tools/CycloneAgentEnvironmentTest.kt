@@ -645,6 +645,34 @@ class CycloneAgentEnvironmentTest {
 
     private fun elementId(observation: GatewayObservation) = observation.elements.keys.first()
 
+    private fun live(id: String, generation: Long, label: String = "Next") = observation(id, "home", "fp-$id", label).copy(uiGeneration = generation, capturedAt = System.currentTimeMillis())
+        .also { it.elements.values.single().evidence.put("bounds", JSONObject().put("left", 0).put("top", 0).put("right", 120).put("bottom", 48)) }
+
+    @Test fun theLookAnActionEndedOnIsUsedAgainWhileNothingMoved() {
+        val runtime = FakeRuntime(live("one", 5), live("two", 6))
+        val env = CycloneAgentEnvironment(runtime, revalidateTargets = true)
+        runtime.shown = 5
+        val first = env.observe("go").page!!
+        env.act("phone.click", JSONObject().put("elementId", first.controls.first().elementId), "go")
+        assertEquals("nothing moved since the first look", 1, runtime.captureCalls)
+        assertTrue("the executor is told who waits", runtime.lastParams!!.getBoolean("callerSettles"))
+        runtime.shown = 6
+        assertEquals("two", env.observe("go").page!!.observationId)
+        assertEquals(1, runtime.captureCalls)
+        runtime.captureQueue.addLast(live("three", 6))
+        assertEquals("used once only", "three", env.observe("go").page!!.observationId)
+    }
+
+    @Test fun aScreenThatMovedIsAlwaysReadAgain() {
+        val runtime = FakeRuntime(live("one", 5), live("two", 6)).apply { captureQueue.addLast(live("fresh", 9)); captureQueue.addLast(live("later", 9)) }
+        val env = CycloneAgentEnvironment(runtime, revalidateTargets = true)
+        val first = env.observe("go").page!!
+        runtime.shown = 9
+        env.act("phone.click", JSONObject().put("elementId", first.controls.first().elementId), "go")
+        assertEquals("fresh", runtime.lastParams!!.getString("observationId"))
+        assertEquals("later", env.observe("go").page!!.observationId)
+    }
+
     private class FakeRuntime(
         initial: GatewayObservation,
         var afterObservation: GatewayObservation?,
@@ -667,6 +695,8 @@ class CycloneAgentEnvironmentTest {
             currentObservation = value
             return value
         }
+        var shown = -1L
+        override fun uiGeneration() = shown
         override fun current() = currentObservation
         override fun search(observation: GatewayObservation, query: String, limit: Int) =
             GatewayObservationAdapter.search(observation, query, limit)

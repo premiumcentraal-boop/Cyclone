@@ -29,7 +29,6 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
-import kotlin.math.max
 
 internal data class GatewayElement(
     val id: String,
@@ -60,6 +59,8 @@ internal data class GatewayObservation(
      * fields are never included.
      */
     val fieldValues: Map<String, String> = emptyMap(),
+    /** How many screen events there had been when this was read; the same number now means nothing was heard to change. -1: not known. */
+    val uiGeneration: Long = -1,
 ) {
     override fun toString(): String = "GatewayObservation(id=$id, package=${page.packageName}, generation=$generation)"
 }
@@ -67,31 +68,50 @@ internal data class GatewayObservation(
 internal object GatewayObservationStore {
     private val scoped = com.cyclone.mobile.runtime.session.SessionObservationStore(
         com.cyclone.mobile.ai.vision.live.LiveVisionRuntime.sessions)
-    fun current(sessionId: String? = null): GatewayObservation? = scoped.current(sessionId)?.let(::project)
+    fun current(sessionId: String? = null): GatewayObservation? = scoped.current(sessionId)?.let(::handOut)
     fun current(execution: ExecutionContext): GatewayObservation? =
-        scoped.current(execution.sessionId, execution.displayId)?.let(::project)
-    fun replace(observation: GatewayObservation): GatewayObservation = project(
+        scoped.current(execution.sessionId, execution.displayId)?.let(::handOut)
+    fun replace(observation: GatewayObservation): GatewayObservation = handOut(
         scoped.publish(observation.execution.sessionId, observation.execution.displayId, observation.id,
             observation, observation.capturedAt))
-    private fun project(envelope: com.cyclone.mobile.runtime.session.SessionObservationEnvelope): GatewayObservation {
+
+    // Driver 9.2: a stored look is stamped once, not at every question about it. One tap asks four to six times, and each
+    // time the whole page was written out and read back.
+    private class Stamped(val source: GatewayObservation, val generation: Long, val look: GatewayObservation)
+    private val stamped = ArrayDeque<Stamped>() // one per screen in use: the phone's own and a few background ones
+
+    private fun handOut(envelope: com.cyclone.mobile.runtime.session.SessionObservationEnvelope): GatewayObservation {
         val source = envelope.payload as GatewayObservation
-        val identity = com.cyclone.mobile.runtime.session.ObservationIdentity.fromPayload(source.id, envelope.generation,
-            source.execution, source.capturedAt, source.payload)
-        val elements = source.elements.mapValues { (_, element) -> element.copy(evidence = JSONObject(element.evidence.toString())
-            .put("observation", identity.toJson()).put("generation", envelope.generation)) }
-        val payload = JSONObject(source.payload.toString()).put("observation", identity.toJson()).put("generation", envelope.generation)
-        payload.optJSONObject("pageContext")?.put("observation", identity.toJson())
-        payload.optJSONObject("screenshot")?.put("observation", identity.toJson())?.put("generation", envelope.generation)
-        payload.optJSONArray("semanticControls")?.let { controls ->
-            for (i in 0 until controls.length()) controls.optJSONObject(i)?.let { control ->
-                control.put("observation", identity.toJson()).put("generation", envelope.generation)
-            }
+        val known = synchronized(stamped) { stamped.firstOrNull { it.source === source && it.generation == envelope.generation }?.look }
+        val look = known ?: stamp(source, envelope.generation).also {
+            synchronized(stamped) { stamped.addFirst(Stamped(source, envelope.generation, it)); while (stamped.size > 4) stamped.removeLast() }
         }
-        return source.copy(generation = envelope.generation, elements = elements,
-            page = source.page.copy(observation = identity, controls = source.page.controls.map { it.copy(selector = JSONObject(it.selector.toString())) }),
+        // Whoever asked may add to the top of the payload; the look itself stays as it was seen.
+        return look.copy(payload = ScreenMatch.shallow(look.payload))
+    }
+
+    private fun stamp(source: GatewayObservation, generation: Long): GatewayObservation {
+        val identity = com.cyclone.mobile.runtime.session.ObservationIdentity.fromPayload(source.id, generation,
+            source.execution, source.capturedAt, source.payload).toJson()
+        fun own(json: JSONObject) = ScreenMatch.shallow(json).put("observation", identity)
+        val elements = source.elements.mapValues { (_, element) ->
+            element.copy(evidence = own(element.evidence).put("generation", generation)) }
+        val payload = own(source.payload).put("generation", generation)
+        payload.optJSONObject("pageContext")?.let { payload.put("pageContext", own(it)) }
+        payload.optJSONObject("screenshot")?.let { payload.put("screenshot", own(it).put("generation", generation)) }
+        payload.optJSONArray("semanticControls")?.let { controls ->
+            payload.put("semanticControls", JSONArray().also { out ->
+                for (i in 0 until controls.length()) out.put(controls.optJSONObject(i)?.let { own(it).put("generation", generation) } ?: controls.opt(i))
+            })
+        }
+        val seen = com.cyclone.mobile.runtime.session.ObservationIdentity.fromPayload(source.id, generation,
+            source.execution, source.capturedAt, source.payload)
+        return source.copy(generation = generation, elements = elements,
+            page = source.page.copy(observation = seen, controls = source.page.controls.map { it.copy(selector = JSONObject(it.selector.toString())) }),
             payload = payload)
     }
-    fun clear(sessionId: String? = null) { scoped.clear(sessionId) }
+
+    fun clear(sessionId: String? = null) { scoped.clear(sessionId); synchronized(stamped) { stamped.clear() } }
 }
 
 internal object GatewayObservationAdapter {
@@ -106,7 +126,7 @@ internal object GatewayObservationAdapter {
     ): GatewayObservation {
         val generation = com.cyclone.mobile.DeviceState.uiGeneration()
         return look(context, args, catalogPersona).also {
-            if (catalogPersona == AtlasPersona.LIVE) com.cyclone.mobile.record.RunRecords.looked(context, it.payload, generation)
+            if (catalogPersona == AtlasPersona.LIVE) com.cyclone.mobile.record.RunRecords.looked(context, it.payload, it.uiGeneration.takeIf { seen -> seen >= 0 } ?: generation)
         }
     }
 
@@ -143,21 +163,26 @@ internal object GatewayObservationAdapter {
         val settleQuietMs = args.optLong("settleQuietMs", 0L).coerceIn(0L, 1_000L)
         val settleMaxMs = args.optLong("settleMaxMs", 0L).coerceIn(0L, 6_000L)
         val tolerateContentChange = catalogPersona == AtlasPersona.MAPPING && args.optBoolean("tolerateContentChange", false)
+        var uiGeneration = -1L
         val captured = try {
             com.cyclone.mobile.agent.SemanticCaptureBoundary.captureRetrying(::surface,
                 tolerateContentChange = tolerateContentChange,
                 settle = {
-                    service.waitForUiQuiet()
+                    com.cyclone.mobile.record.StepClock.time("quiet") { service.waitForUiQuiet() }
                     if (settleMaxMs > 0) service.waitForRevisionQuiet(execution.displayId, settleQuietMs.coerceAtLeast(90L), settleMaxMs)
                 },
-                semantic = { if (background) com.cyclone.mobile.runtime.background.WorkspaceRuntime.observe(execution) else service.observe(markFresh = false) },
+                semantic = { if (background) com.cyclone.mobile.runtime.background.WorkspaceRuntime.observe(execution) else {
+                    uiGeneration = com.cyclone.mobile.DeviceState.uiGeneration()
+                    com.cyclone.mobile.record.StepClock.time("read") { service.observe(markFresh = false) }
+                } },
                 image = if (!includeScreenshot) null else ({
-                    val result = com.cyclone.mobile.PhoneToolExecutor.execute(context, com.cyclone.mobile.PhoneToolRequest(
+                    val result = com.cyclone.mobile.record.StepClock.time("picture") { com.cyclone.mobile.PhoneToolExecutor.execute(context, com.cyclone.mobile.PhoneToolRequest(
                         "observation-image-${UUID.randomUUID()}", "phone.screenshot", JSONObject()
                             .put("sessionId", execution.sessionId).put("displayId", execution.displayId)
                             .put("minCapturedAtMonotonicMs", android.os.SystemClock.uptimeMillis())
-                            .put("includeBase64", args.optBoolean("includeScreenshotBase64", false))))
-                    if (!result.ok) JSONObject().put("available", false).put("errorCode", "SCREENSHOT_FAILED")
+                            .put("quick", args.optBoolean("quickPicture", false))
+                            .put("includeBase64", args.optBoolean("includeScreenshotBase64", false)))) }
+                    if (!result.ok) JSONObject().put("available", false).put("errorCode", "SCREENSHOT_FAILED").put("why", result.error?.message?.take(120) ?: "")
                     else result.payload as? JSONObject ?: JSONObject().put("available", false)
                 }))
         } catch (error: Exception) {
@@ -183,18 +208,20 @@ internal object GatewayObservationAdapter {
         val safeRaw = GatewayPrivacy.sanitizeAccessibilitySnapshot(raw)
         // Learning and legacy page projection never receive raw editable text. The unsanitized
         // snapshot remains process-local only for salted, non-exported verification state below.
-        val learned = PageAwarenessRuntime.capture(context, safeRaw)
-        val page = com.cyclone.mobile.agent.tools.ObservationProjections.freshLegacy(safeRaw, learned)
+        val derived = com.cyclone.mobile.applearner.PageSignatureEngine.fromSnapshot(safeRaw)
+        val learned = PageAwarenessRuntime.capture(context, safeRaw, derived = derived)
+        val page = com.cyclone.mobile.agent.tools.ObservationProjections.freshLegacy(safeRaw, learned, derived)
         val observationId = UUID.randomUUID().toString()
         val rawNodes = safeRaw.optJSONArray("nodes") ?: JSONArray()
         val rawTextById = snapshot.nodes.associate { it.id to it.text }
+        val match = ScreenMatch(rawNodes)
         val elements = linkedMapOf<String, GatewayElement>()
         val semanticControls = JSONArray()
         val controlSignatures = linkedSetOf<String>()
 
         page.controls.forEach { control ->
             controlSignatures += signature(control)
-            val matchingNode = bestNode(control, rawNodes)
+            val matchingNode = match.best(control.selector)
             val elementId = "semantic:$observationId:${control.key}"
             val evidence = JSONObject()
                 .put("elementId", elementId)
@@ -296,7 +323,7 @@ internal object GatewayObservationAdapter {
             val label = node.optString("text").takeUnless { it == "<redacted>" }.orEmpty()
                 .ifBlank { node.optString("contentDescription").takeUnless { it == "<redacted>" }.orEmpty() }
                 .ifBlank { node.optString("resourceId").substringAfterLast('/').replace('_', ' ') }
-            val evidence = JSONObject(node.toString())
+            val evidence = ScreenMatch.shallow(node)
                 .put("elementId", elementId)
                 .put("observationId", observationId)
                 .put("source", "raw_accessibility")
@@ -417,7 +444,7 @@ internal object GatewayObservationAdapter {
             GatewayObservationStore.clear(execution.sessionId)
             throw captureChanged()
         }
-        payload = SessionContract.attach(payload, plane)
+        payload = SessionContract.mark(payload, plane)
         val activeMapping = runCatching {
             MappingSessionRuntime.controller(context).statusForPlane(
                 MappingPlaneRequest(plane.sessionId, plane.displayId,
@@ -457,7 +484,7 @@ internal object GatewayObservationAdapter {
             element.id to value.take(500)
         }.toMap()
         return GatewayObservationStore.replace(GatewayObservation(observationId, snapshot.timestampMs, page, payload, elements, execution,
-            persona = observedPersona, fieldValues = fieldValues))
+            persona = observedPersona, fieldValues = fieldValues, uiGeneration = uiGeneration))
     }
 
     private fun captureChanged() = GatewayProtocolException("OBSERVATION_CHANGED_DURING_CAPTURE",
@@ -550,42 +577,6 @@ internal object GatewayObservationAdapter {
         return evidence.optString("textStateDigest") == expected
     }
 
-    private fun bestNode(control: PageControl, nodes: JSONArray): JSONObject? {
-        val selector = control.selector
-        var best: JSONObject? = null
-        var bestScore = -1
-        for (index in 0 until nodes.length()) {
-            val node = nodes.optJSONObject(index) ?: continue
-            var score = 0
-            val resource = selector.optString("resourceId")
-            val text = selector.optString("text")
-            val description = selector.optString("contentDescription")
-            val role = selector.optString("role")
-            if (resource.isNotBlank()) score += if (resource == node.optString("resourceId")) 8 else -5
-            if (text.isNotBlank()) {
-                val nodeText = normalize(node.optString("text"))
-                val descText = normalize(node.optString("contentDescription"))
-                val wanted = normalize(text)
-                if (wanted == nodeText || wanted == descText) score += 5
-            }
-            if (description.isNotBlank()) score += if (normalize(description) == normalize(node.optString("contentDescription"))) 5 else 0
-            if (role.isNotBlank() && role.equals(node.optString("role"), ignoreCase = true)) score += 2
-            val clickable = node.optBoolean("clickable")
-            val actions = node.optJSONArray("actions")
-            var hasClick = clickable
-            if (actions != null) {
-                for (i in 0 until actions.length()) {
-                    if (actions.optString(i) == "ACTION_CLICK") hasClick = true
-                }
-            }
-            val nodeRole = node.optString("role").lowercase(Locale.US)
-            if (hasClick || nodeRole in setOf("button", "tab", "row", "textbox", "switch", "checkbox")) score += 6
-            if (!hasClick && nodeRole in setOf("text", "generic")) score -= 4
-            if (score > bestScore) { bestScore = score; best = node }
-        }
-        return best?.takeIf { bestScore > 0 }
-    }
-
     private fun score(query: String, element: GatewayElement): Double {
         val label = normalize(element.label)
         val semantic = normalize(element.semanticName)
@@ -605,10 +596,7 @@ internal object GatewayObservationAdapter {
         return (0.50 + ratio * 0.35 + if (element.source == "semantic") 0.05 else 0.0).coerceAtMost(0.89)
     }
 
-    private fun normalize(value: String): String = value.lowercase(Locale.US)
-        .replace(Regex("[^a-z0-9]+"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun normalize(value: String): String = ScreenMatch.words(value)
 
     private fun semanticize(value: String): String = normalize(value).replace(' ', '_').take(100)
 

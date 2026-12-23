@@ -718,6 +718,33 @@ class PhoneMindToolboxTest {
         assertFalse(box.run("swipe", """{"direction":"sideways"}""").ok)
     }
 
+    @Test fun severalSwipesFromOneDecisionAreEachCheckedAndStopWhenThePageIsAnotherOne() {
+        fun box(env: FakeEnv) = PhoneMindToolbox(env, FakeOwner(), device, "goal").also { it.run("screen_read") }
+        val env = FakeEnv(login)
+        val all = box(env).run("swipe", """{"direction":"left","then":["down","left"]}""")
+        assertTrue(all.text, all.ok)
+        assertEquals(listOf("left", "down", "left"), env.acts.map { it.second.getString("direction") })
+        assertTrue("each one keeps its own guard", env.acts.all { it.second.getBoolean("guard") })
+        assertTrue(all.text, all.text.startsWith("Swiped left, down, left."))
+
+        val away = FakeEnv(login)
+        away.onAct = { _, _ -> away.screen = FakeScreen("com.other.app", login.controls) }
+        val stopped = box(away).run("swipe", """{"direction":"left","then":["left","left"]}""")
+        assertEquals(1, away.acts.size)
+        assertTrue(stopped.text, stopped.text.contains("another page opened") && stopped.text.contains("Not done: left, left"))
+
+        val refused = FakeEnv(login).apply { nextFailures.add(AgentFailureClass.POLICY_DENIED) }
+        val no = PhoneMindToolbox(refused, FakeOwner().apply { approval = MindApproval.DECLINED }, device, "goal").also { it.run("screen_read") }
+            .run("swipe", """{"direction":"left","then":["down"]}""")
+        assertFalse(no.ok)
+        assertEquals("a refusal is never followed by the next swipe", 1, refused.acts.size)
+
+        val none = FakeEnv(login)
+        assertFalse(box(none).run("swipe", """{"direction":"left","then":["sideways"]}""").ok)
+        assertFalse(box(none).run("swipe", """{"direction":"left","then":["left","left","left","left","left"]}""").ok)
+        assertEquals(0, none.acts.size)
+    }
+
     @Test fun gesturesAreIntentsTheEngineTurnsIntoAHand() {
         val env = FakeEnv(login)
         val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")

@@ -207,12 +207,24 @@ class Conductor(
     private var lastAnswerKind: WakeKind? = null
 
     /** The model that answers a wake of [kind]: the officer for a Flash run's plan, consults and glances, else the captain. */
+    /**
+     * Driver 9.2: the first answer to a hitch is a quick one (low effort), the way a person tries the obvious thing first.
+     * Only when that didn't get the run going again does the next hitch get the owner's full effort. The first plan, a
+     * changed goal and the wheel always do.
+     */
+    private var hitches = 0
+    private var quick = false
+    private fun effortFor(kind: WakeKind, trigger: String): Effort {
+        if (kind != WakeKind.REPLAN || trigger !in HITCHES) return kind.effort
+        return if (hitches++ == 0) Effort.LOW else kind.effort
+    }
+
     private fun modelFor(kind: WakeKind): MindModel {
         val officer = firstOfficer
         if (officer != null && profile.difficulty == Difficulty.FLASH && FirstOfficer.answers(kind) && !officerFailed) {
             return officerModel ?: officer(Effort.LOW).also { officerModel = it }
         }
-        return captain(kind.effort)
+        return captain(if (quick) Effort.LOW else kind.effort)
     }
 
     /** The captain: the owner's model at [effort], or the backup once the run switched to it. */
@@ -322,6 +334,7 @@ class Conductor(
         when (o) {
             is StepOutcome.Done -> {
                 score = score.mark(o.step.id, StepState.DONE).event("step", "✓ ${line(o.step)} (rung ${o.rung})", clock(), o.step.id)
+                if (o.verdict == Verdict.HELD) hitches = 0 // proven progress: the next hitch is a new one
                 if (glance != null) movesSinceGlance += o.step.id
                 if (o.divergence == 1 && ++minorDoubts >= 2) {
                     minorDoubts = 0
@@ -540,7 +553,9 @@ class Conductor(
         if (runFence == null && profile.streams && model is StreamingMindModel) { streamPlan(model, kind, trigger, reason, notes); return }
         var reply = think(kind, trigger, reason, screen = true, notes = notes)
         if (reply.plan == null && reply.kind in NEEDS_A_PLAN) {
-            reply = think(kind, "no_plan", "No plan lines came back. Write the plan now, one JSON object per line.")
+            // The thought is in the conversation already, or it used up the whole answer: thinking just as long again won't help.
+            reply = think(kind, "no_plan", if (lastCutOff) "Your answer ran into its length limit before the plan was written. Write the plan now, briefly, one JSON object per line."
+                else "No plan lines came back. Write the plan now, one JSON object per line.", effort = Effort.LOW)
         }
         if (reply.plan == null && reply.kind in NEEDS_A_PLAN) {
             if (wheel != null) { driveWheel("no plan could be written"); return }
@@ -550,7 +565,9 @@ class Conductor(
     }
 
     /** Appends a briefing, asks the mind, appends its reply and reads the typed decision. */
-    private fun think(kind: WakeKind, trigger: String, reason: String, screen: Boolean = false, notes: List<String> = emptyList()): WakeReply {
+    private fun think(kind: WakeKind, trigger: String, reason: String, screen: Boolean = false, notes: List<String> = emptyList(),
+                      effort: Effort? = null): WakeReply {
+        quick = (effort ?: effortFor(kind, trigger)) == Effort.LOW
         var needsFresh = screen
         while (true) {
             holdWhilePaused()
@@ -579,14 +596,23 @@ class Conductor(
     }
 
     private fun answer(kind: WakeKind, trigger: String, reason: String, reply: MindModelReply): WakeReply {
+        lastCutOff = reply.cutOff
         conversation.add(MindMessage.Assistant(reply.text, reply.toolCalls, reply.reasoningDetails))
         if (reply.toolCalls.isNotEmpty()) {
             // The mind wanted to act itself: every call gets its answer, and that is a choice of the wheel.
             reply.toolCalls.forEach { conversation.add(MindMessage.Tool(it.id, it.name, OneMindPrompt.NOT_A_WHEEL_TURN, OneMindPrompt.NOT_A_WHEEL_TURN)) }
             return WakeReply(WakeReply.Kind.WHEEL, why = "it wanted to act itself ($reason)")
         }
-        return WakeReply.read(reply.text, goalText, "w$wakes.")
+        return WakeReply.read(reply.text, goalText, "w$wakes.").also { read ->
+            com.cyclone.mobile.record.StepClock.event("answer") {
+                org.json.JSONObject().put("name", kind.name.lowercase()).put("trigger", trigger).put("quick", quick).put("cutOff", reply.cutOff)
+                    .put("read", read.kind.name.lowercase()).put("steps", read.plan?.steps?.size ?: 0).put("why", read.why.take(300))
+                    .put("chars", reply.text.length).put("text", reply.text.take(if (read.plan == null) 2_000 else 6_000))
+            }
+        }
     }
+
+    private var lastCutOff = false
 
     /**
      * One mind call, with recovery (plan 75, alpha 145): a transient failure or a slow answer is asked again once; a
@@ -663,7 +689,7 @@ class Conductor(
 
     private fun record(kind: WakeKind, model: MindModel, reply: MindModelReply?, ms: Long, ok: Boolean) {
         ledger.add(LedgerEntry(clock(), if (profile.difficulty == Difficulty.FLASH) "flash" else "mind", model.id,
-            inputTokens = reply?.usage?.promptTokens ?: 0, outputTokens = reply?.usage?.completionTokens ?: 0,
+            inputTokens = reply?.usage?.promptTokens ?: 0, cachedTokens = reply?.usage?.cachedTokens ?: 0, outputTokens = reply?.usage?.completionTokens ?: 0,
             costUsd = reply?.usage?.costUsd ?: 0.0, ms = ms, ok = ok,
             stage = (if (model === officerModel) "officer_" else "") + kind.name.lowercase()))
         score = score.event("ledger", "${kind.name.lowercase()} call: ${model.label}${if (ok) "" else " (failed)"}", clock())
@@ -690,7 +716,7 @@ class Conductor(
                     }
                     if (score.plan != null) countReplan()
                     // Plan 75 alpha 147: the contract. A plan keeps the done check the run started with.
-                    val fixed = contractDone?.let { plan.copy(done = it) } ?: plan
+                    val fixed = contractDone?.let { plan.copy(done = it) } ?: plan.copy(done = plan.done?.let { goalProof(it, score.goal.text) })
                     contractDone = contractDone ?: fixed.done
                     score = score.replan(fixed).event("plan", "Plan version ${(score.plan?.version ?: 0) + 1}: ${reply.why.ifBlank { "new plan" }}", clock())
                     currentMilestone = null
@@ -1108,6 +1134,8 @@ class Conductor(
         val REPLAN_TRIGGERS = setOf("reveal_needs_view", "surprise", "drift", "divergence", "stuck", "unreadable", "crew_error")
         /** Triggers that count against Flash's surprise budget. */
         val SURPRISE_TRIGGERS = setOf("surprise", "drift", "divergence")
+        /** Something went differently: a quick answer first. */
+        private val HITCHES = setOf("missed", "previous_missed", "surprise", "drift", "divergence", "blocked", "popup", "unreadable")
         private val NEEDS_A_PLAN = setOf(WakeReply.Kind.CONTINUE, WakeReply.Kind.ADJUST, WakeReply.Kind.REPLAN, WakeReply.Kind.DETOUR, WakeReply.Kind.SKIP, WakeReply.Kind.RECALL)
         const val MAX_DETOURS = 3
         const val MAX_DEPTH = 8
@@ -1133,6 +1161,17 @@ class Conductor(
             // Plan 75 alpha 148: a strong proof with no model's answer needs to hold again on a fresh read (see finish).
             Verdict.HELD -> if (strong) (yes?.let { it >= FusedBoard.YES } ?: (again == Verdict.HELD)) else yes != null && yes >= FusedBoard.YES
             Verdict.UNKNOWN -> yes != null && yes >= FusedBoard.SURE
+        }
+
+        /**
+         * What proves the goal, without where the mind happened to picture itself looking. "A photo is saved" is as true in
+         * one app as in another: an app counts only when the goal itself names it, or when nothing else is left to check.
+         */
+        fun goalProof(done: Expect, goal: String): Expect {
+            if (done !is Expect.All) return done
+            val said = com.cyclone.mobile.mind.modes.InstantGrammar.normalize(goal)
+            val kept = done.parts.filter { it !is Expect.AppIs || said.contains(com.cyclone.mobile.mind.modes.InstantGrammar.normalize(it.app)) }
+            return if (kept.isEmpty()) done else kept.singleOrNull() ?: Expect.All(kept)
         }
 
         /** True when [e] names something the goal shows, not just where the phone is. */

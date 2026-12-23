@@ -155,6 +155,63 @@ class HandsRevalidationTest {
         assertFalse(OwnerMissionTyping.allows(field, ""))
     }
 
+    // ---- driver 9.2: only what lies over the press point can take the press ------------------------------------------
+
+    private fun button(obs: String, name: String, path: String, bounds: JSONObject) =
+        element("semantic:$obs:$name", name, "button", path, "node-$name", bounds, clickable = true)
+
+    /** The same screens with Android's own tree beside them: which item is painted above which. */
+    private fun painted(screen: GatewayObservation, vararg order: Pair<String, Int>): GatewayObservation = screen.apply {
+        val nodes = org.json.JSONArray(order.map { (path, at) -> JSONObject().put("path", path).put("order", at).put("windowId", 1) })
+        payload.put("rawAccessibility", JSONObject().put("nodes", nodes))
+    }
+
+    @Test fun neighboursWhoseEdgesTouchAreNotInTheWay() {
+        fun look(obs: String) = screen(obs, button(obs, "All", "/0/1", box(0, 100, 203, 200)), button(obs, "Photos", "/0/2", box(200, 100, 400, 200)))
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:Photos").status)
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:All").status)
+    }
+
+    @Test fun whatAndroidPaintsUnderneathIsNotInTheWayAndWhatLiesOnTopStillIs() {
+        fun look(obs: String) = painted(screen(obs, button(obs, "Open", "0/2/1", box(800, 2000, 1000, 2100)), button(obs, "Row", "0/1/7", box(0, 1950, 1080, 2150))),
+            "0" to 0, "0/1" to 1, "0/2" to 2, "0/2/1" to 1, "0/1/7" to 7)
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:Open").status)
+        val covered = CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:Row")
+        assertEquals("the bar doesn't cover the middle of the row", TargetDrift.MATCHED, covered.status)
+        fun over(obs: String) = painted(screen(obs, button(obs, "Allow", "0/2/1", box(300, 1900, 800, 2200)), button(obs, "Row", "0/1/7", box(0, 1950, 1080, 2150))),
+            "0" to 0, "0/1" to 1, "0/2" to 2, "0/2/1" to 1, "0/1/7" to 7)
+        val refused = CurrentTargetRevalidation.resolve(over("a"), over("b"), "semantic:a:Row")
+        assertEquals(TargetDrift.AMBIGUOUS, refused.status)
+        assertEquals("it says what is on top", "Allow", refused.by)
+    }
+
+    @Test fun withoutAKnownPaintOrderWhateverCoversThePointStaysInTheWay() {
+        fun look(obs: String, vararg order: Pair<String, Int>) = painted(screen(obs, button(obs, "Open", "0/2/1", box(800, 2000, 1000, 2100)),
+            button(obs, "Row", "0/1/7", box(0, 1950, 1080, 2150))), *order)
+        listOf(arrayOf(), arrayOf("0" to 0, "0/1" to 0, "0/2" to 0, "0/2/1" to 0, "0/1/7" to 0)).forEach { order ->
+            assertEquals(TargetDrift.AMBIGUOUS, CurrentTargetRevalidation.resolve(look("a", *order), look("b", *order), "semantic:a:Open").status)
+        }
+    }
+
+    @Test fun scrollingAListIsNotStoppedByWhatIsInTheList() {
+        fun look(obs: String) = screen(obs, element("semantic:$obs:list", "Results", "list", "0/1", "l", box(0, 300, 1080, 2200)),
+            button(obs, "Item", "0/1/4", box(0, 900, 1080, 1700)))
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:list", need = TouchNeed.AREA).status)
+        assertEquals("a tap in its middle would land on the item", TargetDrift.AMBIGUOUS,
+            CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:list").status)
+        assertEquals(TouchNeed.AREA, TouchNeed.of("phone.scroll"))
+        assertEquals(TouchNeed.POINT, TouchNeed.of("phone.click"))
+        assertEquals(TouchNeed.NODE, TouchNeed.of("phone.type"))
+    }
+
+    @Test fun aControlWithoutWordsIsKnownByItsNodeOnlyWhileTheScreenIsTheSame() {
+        fun look(obs: String, print: String) = screen(obs, element("semantic:$obs:x", "", "button", "0/3", "n9", box(0, 0, 100, 100), clickable = true))
+            .apply { payload.put("accessibilityFingerprint", print) }
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a", "p"), look("b", "p"), "semantic:a:x").status)
+        assertEquals(TargetDrift.AMBIGUOUS, CurrentTargetRevalidation.resolve(look("a", "p"), look("b", "q"), "semantic:a:x").status)
+        assertEquals(TargetDrift.AMBIGUOUS, CurrentTargetRevalidation.resolve(look("a", ""), look("b", ""), "semantic:a:x").status)
+    }
+
     // ---- fixture -------------------------------------------------------------------------------------------------
 
     private fun composer(

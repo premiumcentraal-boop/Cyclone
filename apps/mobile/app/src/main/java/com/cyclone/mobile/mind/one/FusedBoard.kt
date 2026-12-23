@@ -228,14 +228,16 @@ object FusedBoard {
         val pick = reply.choice("next")?.choice ?: return null
         val any = anyDoes(reply, ask)
         val judged = finalists(ask).associate { it.ref to reply.noul("is_${it.ref}")?.yes }
+        val byRef = ask.candidates.associateBy { it.ref }
+        fun same(ref: String) = byRef[pick]?.let { p -> byRef[ref]?.let(p::sameThing) } == true
         reply.choice("next_rev")?.choice?.let { rev ->
-            val bothDo = any && pick !in VERBS && rev !in VERBS && (judged[rev] ?: 1.0) >= CONFIRM
+            val bothDo = same(rev) || any && pick !in VERBS && rev !in VERBS && (judged[rev] ?: 1.0) >= CONFIRM
             if (rev != pick && !bothDo) return "the pick changed when the options were reversed ($pick, then $rev)"
         }
         if (pick in VERBS) return null
         judged[pick]?.let { if (it < CONFIRM) return "the pick wasn't sure on its own (%.2f)".format(java.util.Locale.ROOT, it) }
         if (any) return null
-        judged.filterKeys { it != pick }.entries.firstOrNull { (it.value ?: 0.0) >= RIVAL }?.let {
+        judged.filterKeys { it != pick && !same(it) }.entries.firstOrNull { (it.value ?: 0.0) >= RIVAL }?.let {
             return "another control also looks like the step (${it.key})"
         }
         return null

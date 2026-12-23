@@ -56,6 +56,7 @@ object FastPathLoop {
         observeFingerprint: () -> String?,
         nowMs: () -> Long = { System.currentTimeMillis() },
         initialSettleMs: Long = FastPathTimings.SETTLE_MS,
+        ladderMs: LongArray = FastPathTimings.LADDER_MS,
     ): FastPathSettleResult {
         val started = nowMs()
         var observations = 0
@@ -69,7 +70,7 @@ object FastPathLoop {
         if (fingerprintChanged(beforeFingerprint, after)) {
             return result(true, true, observations, started, nowMs(), warning = null, after)
         }
-        for (wait in FastPathTimings.LADDER_MS) {
+        for (wait in ladderMs) {
             sleepMs(wait)
             after = observe()
             if (fingerprintChanged(beforeFingerprint, after)) {

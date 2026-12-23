@@ -106,9 +106,18 @@ class CycloneAgentEnvironment internal constructor(
         return value
     }
 
+    /** Driver 9.2: the look an action ended on. The next reader gets this one, as long as the phone hasn't shown anything new. */
+    private var afterAction: GatewayObservation? = null
+
+    private fun stillShown(look: GatewayObservation): Boolean = look.uiGeneration >= 0 && look.uiGeneration == runtime.uiGeneration() &&
+        System.currentTimeMillis() - look.capturedAt in 0..REUSE_MS && runtime.current()?.id == look.id && fixturePackage == null
+
     override fun observe(goal: String): AgentObservationResult = synchronized(this) {
         runCatching {
-            val observation = captureScoped()
+            val known = afterAction?.takeIf(::stillShown)
+            afterAction = null
+            if (known != null) com.cyclone.mobile.record.StepClock.time("reused") {}
+            val observation = known ?: captureScoped()
             val generation = scope.publish(observation.id, observation.generation.takeIf { it > 0 })
             AgentObservationResult(page = pageCard(observation, goal, generation, actionable = true))
         }.getOrElse { AgentObservationResult(failure = failureFromThrowable(it, AgentFailureLayer.OBSERVATION)) }
@@ -119,7 +128,7 @@ class CycloneAgentEnvironment internal constructor(
             val observation = if (fixturePackage == null) runtime.captureWithImage() else captureScoped()
             val generation = scope.publish(observation.id, observation.generation.takeIf { it > 0 })
             AgentObservationResult(page = pageCard(observation, goal, generation, actionable = true),
-                image = observation.payload.optJSONObject("screenshot")?.let { JSONObject(it.toString()) })
+                image = observation.payload.optJSONObject("screenshot")?.let { com.cyclone.mobile.gateway.ScreenMatch.shallow(it) })
         }.getOrElse {
             invalidateObservation()
             AgentObservationResult(failure = failureFromThrowable(it, AgentFailureLayer.OBSERVATION))
@@ -311,17 +320,22 @@ class CycloneAgentEnvironment internal constructor(
 
         // Re-observe once at the execution boundary, then bind a new ID. Never repair coordinates.
         if (revalidateTargets && rawElementId != null) {
-            val fresh = runCatching { captureScoped() }.getOrElse {
+            val fresh = before.takeIf(::stillShown) ?: runCatching { com.cyclone.mobile.record.StepClock.time("check") { captureScoped() } }.getOrElse {
                 scope.expire()
                 return@synchronized failureEnvelope(tool, effectiveGoal,
                     failureFromThrowable(it, AgentFailureLayer.OBSERVATION), before, visibleGeneration)
             }
             val report = CurrentTargetRevalidation.resolve(before, fresh, rawElementId,
-                requiresTouchClearance = tool !in setOf("phone.type", "phone.replace_text"))
+                need = TouchNeed.of(tool))
             scope.expire()
+            if (report.elementId == null) {
+                com.cyclone.mobile.record.StepClock.say("refused", report.status.name)
+                com.cyclone.mobile.record.StepClock.say("coveredBy", report.by?.take(60))
+            }
             if (report.elementId == null) return@synchronized failureEnvelope(tool, effectiveGoal,
                 AgentFailure(AgentFailureClass.STALE_OBSERVATION, AgentFailureLayer.OBSERVATION, false,
-                    "Target revalidation: ${report.status.name}. Inspect a fresh same-scope control.", report.status.name),
+                    "Target revalidation: ${report.status.name}. Inspect a fresh same-scope control." +
+                        report.by?.let { " \"${it.take(60)}\" lies over it." }.orEmpty(), report.status.name),
                 before, visibleGeneration)
             before = fresh
             visibleGeneration = scope.publish(fresh.id, fresh.generation.takeIf { it > 0 })
@@ -329,6 +343,7 @@ class CycloneAgentEnvironment internal constructor(
         }
         val normalizedParams = JSONObject(params.toString())
             .put("fastPath", true)
+            .put("callerSettles", true)
         fixturePackage?.let { normalizedParams.put("fixturePackage", it) }
         dropSelector?.let { normalizedParams.remove("toElementId"); normalizedParams.put("toSelector", it) }
         if (com.cyclone.mobile.fastpath.MutationGrounding.requiredFor(tool)) {
@@ -451,9 +466,9 @@ class CycloneAgentEnvironment internal constructor(
                         .let { area -> sidewaysAt?.let { sidewaysBand(area, it) } ?: area })
                 }
                 com.cyclone.mobile.gesture.driver91.Driver91Foreground.withCurrentObservation(before) {
-                    runtime.execute(requestId, tool, normalizedParams)
+                    com.cyclone.mobile.record.StepClock.time("press") { runtime.execute(requestId, tool, normalizedParams) }
                 }
-            } else runtime.execute(requestId, tool, normalizedParams)
+            } else com.cyclone.mobile.record.StepClock.time("press") { runtime.execute(requestId, tool, normalizedParams) }
         }.getOrElse { error ->
             val envelope = failureEnvelope(
                 tool,
@@ -469,11 +484,12 @@ class CycloneAgentEnvironment internal constructor(
         val executorAssertionFailed = result.error?.code == PhoneToolErrorCode.ASSERTION_FAILED
         val androidExecutionOk = result.ok || executorAssertionFailed
         val after = if (ActionOutcomePolicy.shouldCaptureAfter(result.error?.code)) {
-            runCatching { runtime.captureAfter(tool, normalizedParams, before) }.getOrNull()
+            runCatching { com.cyclone.mobile.record.StepClock.time("settle") { runtime.captureAfter(tool, normalizedParams, before) } }.getOrNull()
                 ?.takeIf { fixtureAllowed(it.page.packageName) }
         } else {
             null
         }
+        afterAction = after
         val verification = runtime.verify(
             tool = tool,
             expectedPackage = normalizedParams.optString("package"),
@@ -1080,6 +1096,8 @@ class CycloneAgentEnvironment internal constructor(
          */
         private val PROOF_STATES = setOf("CHECKED_STATE_CHANGED", "FOCUSED_STATE_CHANGED", "EDITABLE_TEXT_CHANGED")
         private const val DEFAULT_LOCATE_LIMIT = 8
+        /** A look is only handed on this long after it was taken. */
+        const val REUSE_MS = 10_000L
         private const val DEFAULT_SEARCH_LIMIT = 20
         private const val PAGE_CARD_GOAL_CANDIDATES = 10
         private const val PAGE_CARD_CONTROL_LIMIT = 36
@@ -1164,6 +1182,8 @@ internal interface CycloneAgentRuntimePort {
     fun capture(): GatewayObservation
     fun captureWithImage(): GatewayObservation = capture()
     fun current(): GatewayObservation?
+    /** How many screen events the phone has seen; -1 when that isn't known for this screen. */
+    fun uiGeneration(): Long = -1
     fun search(observation: GatewayObservation, query: String, limit: Int): JSONArray
     fun element(observation: GatewayObservation, elementId: String): JSONObject
     fun screenshot(goal: String): JSONObject
@@ -1226,8 +1246,9 @@ private class AndroidCycloneAgentRuntimePort(
     override fun fieldValue(observation: GatewayObservation, elementId: String): String? =
         GatewayObservationAdapter.fieldValue(observation, elementId)
     override fun captureWithImage(): GatewayObservation = GatewayObservationAdapter.capture(context,
-        scoped(JSONObject().put("includeScreenshot", true).put("includeScreenshotBase64", true)))
+        scoped(JSONObject().put("includeScreenshot", true).put("includeScreenshotBase64", true).put("quickPicture", true)))
     override fun current(): GatewayObservation? = GatewayObservationStore.current(execution.sessionId)
+    override fun uiGeneration(): Long = if (background) -1 else DeviceState.uiGeneration()
 
     override fun search(
         observation: GatewayObservation,

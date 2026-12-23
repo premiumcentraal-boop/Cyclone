@@ -83,14 +83,20 @@ object SemanticCaptureBoundary {
             JSONObject().put("available", false).put("errorCode", "SCREENSHOT_FAILED")
         } }
         val imageEnd = image?.let { clock() }
-        if (image != null && before != surface()) throw CaptureChanged()
+        // The picture may show a page on which only the content went on moving (a video, an animation), when the caller
+        // accepts that for the words as well. Another window, size, rotation or scope never.
+        val shown = if (image == null) before else surface()
+        if (before != shown && !(tolerateContentChange && before.copy(revision = 0) == shown.copy(revision = 0))) throw CaptureChanged()
         val accepted = pixels?.let {
             val frameTime = if (it.isNull("capturedAtMonotonicMs")) -1L else it.optLong("capturedAtMonotonicMs", -1)
             val valid = it.optBoolean("available", true) && it.optString("sessionId") == before.sessionId &&
                 it.optInt("displayId", -1) == before.displayId && imageGeometryMatches(it, before) && frameTime in imageStart!!..imageEnd!! &&
-                imageEnd - start in 0..ObservationCoherence.MAX_CAPTURE_SKEW_MS
-            if (valid) JSONObject(it.toString()).put("available", true).put("association", "same_generation")
+                // Counted from the end of the reading: the check above proved the page stood still while it was read, so a
+                // long page does not use up the time its picture may take.
+                imageEnd!! - end in 0..ObservationCoherence.MAX_CAPTURE_SKEW_MS
+            if (valid) com.cyclone.mobile.gateway.ScreenMatch.shallow(it).put("available", true).put("association", if (before == shown) "same_generation" else "same_windows")
             else JSONObject().put("available", false).put("errorCode", if (it.optBoolean("available", true)) "IMAGE_CAPTURE_SKEW" else "SCREENSHOT_FAILED")
+                .put("tookMs", imageEnd!! - end)
         }
         return CapturedSemantic(tree, before, start, end, accepted, imageStart, imageEnd)
     }

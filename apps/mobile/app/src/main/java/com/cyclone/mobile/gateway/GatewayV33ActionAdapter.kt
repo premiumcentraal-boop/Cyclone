@@ -298,7 +298,16 @@ internal object GatewayV33ActionAdapter {
                 com.cyclone.mobile.agent.settle.SettleBudget(fastMs = pageTransitionSettleMs(tool))).within(withinMs),
             capture = capture,
             sample = { settleSample(it, launch) },
+            beforeDetail = before?.payload?.optString("accessibilityFingerprint"),
+            quietForMs = if (identity.sessionId != com.cyclone.mobile.runtime.session.ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID) null
+                else ({ System.currentTimeMillis() - com.cyclone.mobile.DeviceState.lastUiEventAtMs }),
             targetReached = { after ->
+                // Driver 9.2: compared with the screen before the action. Without it no tap inside an app was ever seen
+                // to have worked, and every one of them waited the whole window.
+                (!launch && before != null && verifiedByAfterState(tool, params.optString("package"), before.page.pageKey,
+                    before.payload.optString("accessibilityFingerprint"), after.page.packageName, after.page.pageKey,
+                    after.payload.optString("accessibilityFingerprint"), beforeObservation = before, afterObservation = after,
+                    expectedUri = params.optString("uri"))) ||
                 verifiedByAfterState(
                     tool,
                     params.optString("package"),
@@ -315,6 +324,7 @@ internal object GatewayV33ActionAdapter {
             requireStable = launch,
         )
         com.cyclone.mobile.agent.settle.SettleRecorder.record(identity.sessionId, outcome)
+        com.cyclone.mobile.record.StepClock.say("settled", "${outcome.state.wire}: ${outcome.reason}")
         if (outcome.ready) outcome.value?.page?.packageName?.let { com.cyclone.mobile.agent.settle.SettleBudgets.record(it, outcome.waitedMs) }
         return outcome.value
     }
@@ -353,6 +363,7 @@ internal object GatewayV33ActionAdapter {
             loadingEvidence = com.cyclone.mobile.agent.settle.ScreenStateClassifier.loadingEvidence(
                 observation.page.packageName, elements, actionable, launch),
             bars = bars.entries.joinToString(" ") { "${it.key}=${it.value}" },
+            detail = observation.payload.optString("accessibilityFingerprint"),
         )
     }
 

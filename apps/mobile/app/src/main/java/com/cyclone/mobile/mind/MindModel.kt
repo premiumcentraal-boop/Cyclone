@@ -47,6 +47,21 @@ class OpenRouterMindModel(
 
     private fun request(request: MindModelRequest, requestCancelled: () -> Boolean): MindModelReply {
         val body = body(request)
+        val asked = System.currentTimeMillis()
+        fun log(reply: MindModelReply?, problem: String?) = com.cyclone.mobile.record.StepClock.event("think") {
+            JSONObject().put("model", id).put("effort", reasoningEffort ?: "default").put("ms", System.currentTimeMillis() - asked)
+                .put("messages", request.messages.length()).put("sentChars", body.toString().length).put("room", body.optInt("max_tokens"))
+                .put("in", reply?.usage?.promptTokens ?: 0).put("cached", reply?.usage?.cachedTokens ?: 0)
+                .put("out", reply?.usage?.completionTokens ?: 0).put("thinking", reply?.usage?.reasoningTokens ?: 0)
+                .put("cost", reply?.usage?.costUsd ?: 0.0).put("finish", reply?.finish ?: "").put("chars", reply?.text?.length ?: 0)
+                .put("calls", JSONArray(reply?.toolCalls?.map { it.name }.orEmpty())).put("ok", reply != null)
+                .put("problem", problem?.take(200) ?: JSONObject.NULL)
+        }
+        return try { send(body, request, requestCancelled).also { log(it, if (it.cutOff) "cut off at its length limit" else null) } }
+        catch (error: MindModelError) { log(null, error.javaClass.simpleName + ": " + error.message.orEmpty()); throw error }
+    }
+
+    private fun send(body: JSONObject, request: MindModelRequest, requestCancelled: () -> Boolean): MindModelReply {
         val http = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -96,7 +111,7 @@ class OpenRouterMindModel(
         val maximum = catalog?.maxOutputTokens ?: 16_384
         val messages = if (promptCaching(id)) withCacheBreakpoints(request.messages) else request.messages
         val body = JSONObject().put("model", id).put("messages", messages).put("stream", false)
-            .put("max_tokens", 8_192.coerceAtMost(maximum.coerceAtLeast(1_024)))
+            .put("max_tokens", answerRoom(catalog?.reasoning, reasoningEffort).coerceAtMost(maximum.coerceAtLeast(1_024)))
             .put("provider", JSONObject().put("sort", "latency").put("allow_fallbacks", profile?.allowProviderFallbacks ?: true))
             .put("usage", JSONObject().put("include", true))
         if (request.nativeTools && request.tools.isNotEmpty()) {
@@ -108,6 +123,18 @@ class OpenRouterMindModel(
     }
 
     companion object {
+        /**
+         * How long an answer may be. A model that thinks spends the same allowance on thinking first: with the old fixed
+         * 8,192 a deep first thought used all of it, and the plan itself never came. Only what is written is paid for.
+         */
+        internal fun answerRoom(reasoning: com.cyclone.mobile.ai.CatalogReasoning?, effort: String?): Int =
+            when (OpenRouterReasoningContract.exactEffort(reasoning, effort)) {
+                "none", "minimal", "low" -> 8_192
+                "high", "xhigh", "max" -> 32_768
+                null -> if (reasoning == null) 8_192 else 16_384
+                else -> 16_384
+            }
+
         /**
          * Anthropic routes cache only at explicit breakpoints. A mission re-sends its whole conversation every turn, so
          * one breakpoint on the system prompt (tools + instructions) and one on the newest user message make every turn
@@ -153,7 +180,9 @@ class OpenRouterMindModel(
             }
             val envelope = if (calls.isEmpty()) envelopeCalls(text) else null
             val usage = json.optJSONObject("usage")?.let {
-                MindUsage(it.optInt("prompt_tokens"), it.optInt("completion_tokens"), it.optDouble("cost", 0.0).takeIf { c -> !c.isNaN() } ?: 0.0)
+                MindUsage(it.optInt("prompt_tokens"), it.optInt("completion_tokens"), it.optDouble("cost", 0.0).takeIf { c -> !c.isNaN() } ?: 0.0,
+                    it.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens") ?: 0,
+                    it.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens") ?: 0)
             } ?: MindUsage()
             return MindModelReply(
                 text = envelope?.first ?: text,
@@ -161,6 +190,7 @@ class OpenRouterMindModel(
                 reasoningDetails = message.optJSONArray("reasoning_details"),
                 usage = usage,
                 latencyMs = latencyMs,
+                finish = json.optJSONArray("choices")?.optJSONObject(0)?.let { c -> if (c.isNull("finish_reason")) "" else c.optString("finish_reason") }.orEmpty(),
             )
         }
 

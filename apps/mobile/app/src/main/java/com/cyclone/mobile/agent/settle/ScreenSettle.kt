@@ -28,6 +28,8 @@ data class SettleSample(
     val loadingEvidence: Boolean,
     /** What the bars with a value show. One that stands still is part of the page (storage in use, a song); one that moves is loading. */
     val bars: String = "",
+    /** Everything on the page, also words that change while it stays the same page. Empty when the caller doesn't compare it. */
+    val detail: String = "",
 )
 
 data class SettleOutcome<T>(
@@ -100,6 +102,12 @@ data class SettleBudget(
 object SettleController {
     /** A bar whose value stands still this long is not loading anything. */
     internal const val STILL_MS = 600L
+    /** Driver 9.2: a page that changed and then got no screen event for this long has finished changing. */
+    internal const val QUIET_MS = 300L
+    /** The first sign after a press can be the press itself (a highlight), so a small change is never the answer before this. */
+    internal const val FIRST_MS = 450L
+    /** A page that changed but never stands still (a game, a feed, a running clock) isn't waited for any longer than this. */
+    internal const val RESTLESS_MS = 1_000L
 
     /**
      * Capture until the expected after-state is ready and stable, the screen stops showing activity, or the budget
@@ -116,6 +124,9 @@ object SettleController {
         nowMs: () -> Long = System::currentTimeMillis,
         sleepMs: (Long) -> Unit = { Thread.sleep(it) },
         cancelled: () -> Boolean = { false },
+        /** Driver 9.2: the page's detail before the action, and how long ago the screen last said something. Without them: as before. */
+        beforeDetail: String? = null,
+        quietForMs: (() -> Long)? = null,
     ): SettleOutcome<T> {
         val started = nowMs()
         var captures = 0
@@ -135,11 +146,22 @@ object SettleController {
             if (current != null && current.bars != bars) { bars = current.bars; barsSince = nowMs() }
             state = ScreenStateClassifier.classify(beforeFingerprint, lastSample, current, value == null, reached, requireStable,
                 barsMoving = bars.isNotEmpty() && nowMs() - barsSince < STILL_MS)
+            val twice = current != null && current.detail.isNotEmpty() && current.detail == lastSample?.detail
             if (value != null) {
                 last = value
                 lastSample = current
             }
             val elapsed = nowMs() - started
+            if (!requireStable && quietForMs != null && !beforeDetail.isNullOrEmpty() && current != null) {
+                val still = twice || quietForMs() >= QUIET_MS
+                val waiting = current.loadingEvidence || (bars.isNotEmpty() && nowMs() - barsSince < STILL_MS)
+                // Reached, but still being drawn: one more look instead of handing over a half page.
+                if (state == SettleState.READY && !still && elapsed < RESTLESS_MS) { sleepMs(budget.pollMs); continue }
+                if (state != SettleState.READY && !waiting && current.detail != beforeDetail) {
+                    if (still && elapsed >= FIRST_MS) return outcome(last, state, elapsed, captures, errors, extended, "changed and stands still")
+                    if (elapsed >= RESTLESS_MS) return outcome(last, state, elapsed, captures, errors, extended, "changed, and keeps moving")
+                }
+            }
             if (state == SettleState.READY) return outcome(last, state, elapsed, captures, errors, extended, "expected after-state is stable")
             if (cancelled()) return outcome(last, state, elapsed, captures, errors, extended, "cancelled")
             val busy = state == SettleState.MOVING || state == SettleState.LOADING

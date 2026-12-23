@@ -168,4 +168,38 @@ class SemanticCaptureBoundaryTest {
         val resized = { surface = surface.copy(revision = surface.revision + 1, width = 101); "tree" }
         try { SemanticCaptureBoundary.capture({ surface }, resized, clock = { 10L }, tolerateContentChange = true); fail("A resized screen was accepted") } catch (_: CaptureChanged) { }
     }
+
+    @Test fun aLongPageDoesNotUseUpTheTimeItsPictureMayTake() {
+        var now = 10L
+        val captured = SemanticCaptureBoundary.capture({ initial }, { now = 1_900L; "tree" }, { now = 2_300L; image(1_950) }, { now })
+        assertTrue(captured.image!!.getBoolean("available"))
+    }
+
+    @Test fun aMovingPageKeepsItsPictureOnTheLastTryOnly() {
+        fun attempt(tolerate: Boolean, change: (ObservationSurface) -> ObservationSurface): CapturedSemantic<String> {
+            var stamp = initial
+            return SemanticCaptureBoundary.capture({ stamp }, { "tree" }, { stamp = change(stamp); image() }, { 12L }, tolerateContentChange = tolerate)
+        }
+        val moved: (ObservationSurface) -> ObservationSurface = { it.copy(revision = it.revision + 1) }
+        try { attempt(false, moved); fail("a moving page was taken at the first try") } catch (_: CaptureChanged) { }
+        val captured = attempt(true, moved)
+        assertTrue(captured.image!!.getBoolean("available"))
+        assertEquals("same_windows", captured.image.getString("association"))
+        try { attempt(true) { it.copy(windowSignature = "window:42") }; fail("another window") } catch (_: CaptureChanged) { }
+    }
+
+    @Test fun aPictureThatCameTooLateSaysHowLate() {
+        var now = 10L
+        val captured = SemanticCaptureBoundary.capture({ initial }, { "tree" }, { now = 3_000L; image(20) }, { now })
+        assertEquals("IMAGE_CAPTURE_SKEW", captured.image!!.getString("errorCode"))
+        assertEquals(2_990L, captured.image.getLong("tookMs"))
+    }
+
+    @Test fun aQuickPictureIsCalledWhatItIs() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        assertEquals("image/jpeg", com.cyclone.mobile.capture.ShotFile.mime(jpeg))
+        assertEquals("image/jpeg", com.cyclone.mobile.capture.ShotFile.mimeOfBase64(java.util.Base64.getEncoder().encodeToString(jpeg)))
+        assertEquals("image/png", com.cyclone.mobile.capture.ShotFile.mime(byteArrayOf(0x89.toByte(), 0x50, 0x4E)))
+        assertEquals("image/png", com.cyclone.mobile.capture.ShotFile.mime(null))
+    }
 }

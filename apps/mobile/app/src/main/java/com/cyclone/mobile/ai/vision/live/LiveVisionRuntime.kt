@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityWindowInfo
 import com.cyclone.mobile.CycloneAccessibilityService
 import com.cyclone.mobile.UiBounds
+import com.cyclone.mobile.capture.ShotFile
 import com.cyclone.mobile.runtime.session.ExecutionSession
 import com.cyclone.mobile.runtime.session.ExecutionSessionStore
 import java.io.File
@@ -127,13 +128,13 @@ object LiveVisionRuntime {
 
     fun capture(cacheDir: File, crop: UiBounds? = null,
                 sessionId: String = ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID,
-                waitMs: Long = 800, minCapturedAtMonotonicMs: Long? = null): CycloneAccessibilityService.ScreenshotArtifact? {
+                waitMs: Long = 800, minCapturedAtMonotonicMs: Long? = null, quick: Boolean = false): CycloneAccessibilityService.ScreenshotArtifact? {
         val requestDeadline = SystemClock.uptimeMillis() + waitMs.coerceIn(0, 2_000)
         if (minCapturedAtMonotonicMs != null && sessionId == ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID)
             com.cyclone.mobile.capture.LiveCaptureService.sampler.requestBurst(SystemClock.uptimeMillis())
         // Window capture excludes Cyclone's own overlay even when full-display live capture is active.
         if (sessionId == ExecutionSession.DEFAULT_FOREGROUND_SESSION_ID && crop == null) {
-            captureForegroundWindowBelowOverlay(cacheDir, if (minCapturedAtMonotonicMs == null) 2_000 else waitMs.coerceIn(0, 2_000))
+            captureForegroundWindowBelowOverlay(cacheDir, if (minCapturedAtMonotonicMs == null) 2_000 else waitMs.coerceIn(0, 2_000), quick)
                 ?.takeIf { minCapturedAtMonotonicMs == null || (it.capturedAtMonotonicMs ?: -1) >= minCapturedAtMonotonicMs }
                 ?.let { return it }
         }
@@ -173,8 +174,8 @@ object LiveVisionRuntime {
             val output = bounds?.let { Bitmap.createBitmap(bitmap, it.left, it.top, it.width, it.height) } ?: bitmap
             try {
                 val directory = File(cacheDir, "live-evidence").apply { mkdirs() }
-                val file = File(directory, "${UUID.randomUUID()}.png")
-                file.outputStream().use { check(output.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                val file = File(directory, "${UUID.randomUUID()}.${ShotFile.extension(quick)}")
+                ShotFile.write(output, file, quick)
                 directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
                 return CycloneAccessibilityService.ScreenshotArtifact(file, output.width, output.height, bounds,
                     System.currentTimeMillis(), frame, bounds ?: UiBounds(0, 0, output.width, output.height))
@@ -187,7 +188,7 @@ object LiveVisionRuntime {
      * is visually above it. Android explicitly provides takeScreenshotOfWindow for this case, so
      * foreground agents no longer need the overlay to disappear before they can see the host app.
      */
-    private fun captureForegroundWindowBelowOverlay(cacheDir: File, waitMs: Long): CycloneAccessibilityService.ScreenshotArtifact? {
+    private fun captureForegroundWindowBelowOverlay(cacheDir: File, waitMs: Long, quick: Boolean): CycloneAccessibilityService.ScreenshotArtifact? {
         if (Build.VERSION.SDK_INT < 34) return null
         val service = CycloneAccessibilityService.instance ?: return null
         val targetId = service.foregroundTaskWindowId() ?: return null
@@ -195,7 +196,7 @@ object LiveVisionRuntime {
 
         val rect = android.graphics.Rect().also { target.getBoundsInScreen(it) }
         val latch = CountDownLatch(1)
-        var captured: CycloneAccessibilityService.ScreenshotArtifact? = null
+        val taken = java.util.concurrent.atomic.AtomicReference<Pair<Bitmap, Long>?>()
         service.takeScreenshotOfWindow(target.id, screenshotExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                 try {
@@ -203,28 +204,12 @@ object LiveVisionRuntime {
                         result.hardwareBuffer,
                         result.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB),
                     ) ?: return
-                    val bitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: wrapped
+                    val bitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return
                     // Reuse this observation for the Trace Field's colour grid; no extra capture.
                     com.cyclone.mobile.ui.overlay.tracefield.TraceFieldBackdrop.ingest(bitmap)
                     // The same observation feeds the Glass picture (downscaled, memory only): no extra capture.
                     com.cyclone.mobile.ui.overlay.water.GlassSource.ingest(bitmap, rect.left, rect.top)
-                    try {
-                        val directory = File(cacheDir, "live-evidence").apply { mkdirs() }
-                        val file = File(directory, "${UUID.randomUUID()}.png")
-                        file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                        directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
-                        captured = CycloneAccessibilityService.ScreenshotArtifact(
-                            file = file,
-                            width = bitmap.width,
-                            height = bitmap.height,
-                            crop = null,
-                            timestampMs = System.currentTimeMillis(),
-                            displayBounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom),
-                            capturedAtMonotonicMs = result.timestamp,
-                        )
-                    } finally {
-                        if (bitmap !== wrapped) bitmap.recycle()
-                    }
+                    taken.set(bitmap to result.timestamp)
                 } finally {
                     result.hardwareBuffer.close()
                     latch.countDown()
@@ -238,6 +223,22 @@ object LiveVisionRuntime {
             }
         })
         if (!latch.await(waitMs, TimeUnit.MILLISECONDS)) return null
-        return captured
+        // Written on the caller's own thread: the next picture does not wait until this one is on disk.
+        val (bitmap, at) = taken.get() ?: return null
+        try {
+            val directory = File(cacheDir, "live-evidence").apply { mkdirs() }
+            val file = File(directory, "${UUID.randomUUID()}.${ShotFile.extension(quick)}")
+            ShotFile.write(bitmap, file, quick)
+            directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { it.delete() }
+            return CycloneAccessibilityService.ScreenshotArtifact(
+                file = file,
+                width = bitmap.width,
+                height = bitmap.height,
+                crop = null,
+                timestampMs = System.currentTimeMillis(),
+                displayBounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom),
+                capturedAtMonotonicMs = at,
+            )
+        } finally { bitmap.recycle() }
     }
 }

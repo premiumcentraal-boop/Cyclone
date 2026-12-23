@@ -54,6 +54,8 @@ data class UiNodeSnapshot(
     val password: Boolean = false,
     /** What a bar shows, such as "40/100". A spinner has none. */
     val range: String? = null,
+    /** Android's order of painting among the items of one parent, higher is on top; 0 when it is not known. */
+    val order: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -81,7 +83,7 @@ data class UiNodeSnapshot(
         .put("visibleToUser", visibleToUser)
         .put("actions", JSONArray(actions))
         .put("password", password)
-        .apply { if (range != null) put("range", range) }
+        .apply { if (range != null) put("range", range); if (order > 0) put("order", order) }
 }
 
 data class UiWindowSnapshot(

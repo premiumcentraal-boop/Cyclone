@@ -96,12 +96,14 @@ object SessionContract {
     }
 
     fun attach(payload: JSONObject, plane: SessionPlane): JSONObject {
-        val out = JSONObject(payload.toString())
-        out.put("plane", plane.toJson())
-        out.put("sessionId", plane.sessionId)
-        out.put("displayId", plane.displayId)
-        return out
+        return mark(JSONObject(payload.toString()), plane)
     }
+
+    /** The same as [attach], written on [payload] itself: only for a payload its maker still has to itself. */
+    fun mark(payload: JSONObject, plane: SessionPlane): JSONObject = payload
+        .put("plane", plane.toJson())
+        .put("sessionId", plane.sessionId)
+        .put("displayId", plane.displayId)
 
     private fun hasUiSession(params: JSONObject): Boolean =
         nonBlankSession(params) || params.optJSONObject("executionContext")?.let(::nonBlankSession) == true

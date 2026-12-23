@@ -111,6 +111,17 @@ internal object RecordPrivacy {
         else -> value
     }
 
+    /** Only what can't quote anybody: numbers, yes and no, and what kind of line it is. */
+    fun numbers(value: JSONObject): JSONObject = JSONObject().also { out ->
+        value.keys().forEach { key ->
+            when (val v = value.opt(key)) {
+                is Number, is Boolean -> out.put(key, v)
+                is JSONObject -> out.put(key, numbers(v))
+                is String -> if (key in setOf("name", "inside", "model", "effort", "finish")) out.put(key, v)
+            }
+        }
+    }
+
     /** The parts of a screen's nodes that say something; blanks and "no" are left out. */
     fun compact(nodes: JSONArray): JSONArray = JSONArray().also { out ->
         for (i in 0 until nodes.length()) {

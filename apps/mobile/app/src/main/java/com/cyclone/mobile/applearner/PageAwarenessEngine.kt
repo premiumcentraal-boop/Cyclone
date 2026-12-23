@@ -88,9 +88,10 @@ object PageAwarenessRuntime {
         initialized = true
     }
 
-    fun capture(context: Context, snapshot: JSONObject, previewPath: String? = null): PageContext {
+    fun capture(context: Context, snapshot: JSONObject, previewPath: String? = null,
+        derived: PageContext = PageSignatureEngine.fromSnapshot(snapshot)): PageContext {
         initialize(context)
-        return store.capture(snapshot, previewPath)
+        return store.capture(snapshot, previewPath, derived)
     }
 
     fun current(context: Context, snapshot: JSONObject): PageContext = capture(context, snapshot, null)
@@ -156,8 +157,7 @@ class PageAwarenessStore(context: Context) : SQLiteOpenHelper(
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
     @Synchronized
-    fun capture(snapshot: JSONObject, previewPath: String? = null): PageContext {
-        val derived = PageSignatureEngine.fromSnapshot(snapshot)
+    fun capture(snapshot: JSONObject, previewPath: String? = null, derived: PageContext = PageSignatureEngine.fromSnapshot(snapshot)): PageContext {
         val existing = get(derived.pageKey)
         val now = System.currentTimeMillis()
         val mergedPreview = existing?.previewPath ?: previewPath

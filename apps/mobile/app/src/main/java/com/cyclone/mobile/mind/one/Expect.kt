@@ -38,7 +38,19 @@ data class StepControl(
     /** Local, transient node identity, not a ref and never an input authority. */
     val driverKey: String? = null,
     val nativeWitness: Boolean = false,
-)
+    /** Where it is (left, top, right, bottom), only to tell a control from its own frame. Never sent to a provider. */
+    val box: List<Int>? = null,
+) {
+    /** The same thing twice in the page's tree: one lies inside the other, and they carry the same words. */
+    fun sameThing(other: StepControl): Boolean {
+        val a = box ?: return false
+        val b = other.box ?: return false
+        if (a.size != 4 || b.size != 4 || editable != other.editable) return false
+        fun inside(x: List<Int>, y: List<Int>) = x[0] >= y[0] && x[1] >= y[1] && x[2] <= y[2] && x[3] <= y[3]
+        val name = InstantGrammar.normalize(label)
+        return name.isNotBlank() && name == InstantGrammar.normalize(other.label) && (inside(a, b) || inside(b, a))
+    }
+}
 
 /**
  * Plan 69 §4.4: a postcondition the code checks after a step, and the done predicate of a whole plan. When code can't

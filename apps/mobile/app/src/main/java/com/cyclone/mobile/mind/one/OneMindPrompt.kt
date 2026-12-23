@@ -60,7 +60,8 @@ object OneMindPrompt {
         |A step that opens a menu should expect the exact new control, not just a changed screen. Keep the dependent action separate.
         |The done line must prove the whole goal, not where it starts: "open my profile in Instagram" is
         |{"all":[{"app":"Instagram"},{"control":"Edit profile"}]}, never just {"app":"Instagram"}. An app or "changed" alone
-        |proves nothing: a finish with only those is checked again before it counts.
+        |proves nothing: a finish with only those is checked again before it counts. Name an app there only if the goal names it,
+        |and never ask for more than the goal does: which app you use to check something is not part of the goal.
         |
         |Decisions: continue (go on; new order lines replace your orders), adjust (step lines replace the rest of this milestone),
         |replan (milestone and step lines replace the remaining milestones; finished ones stay finished), detour (a short side
@@ -70,6 +71,11 @@ object OneMindPrompt {
         |reopen something from the folded history).""".trimMargin()
 
     val RULES = """## Rules
+        |- Take the shortest way a practised person would: open the exact page or link at once instead of walking there through
+        |  menus, no step for what is already so, no detours to be extra sure. Finish as soon as the goal is shown to hold.
+        |- Something saved, sent or set is confirmed once, by the app's own message or by one look where it went. Never do it again
+        |  to be sure.
+        |- An order's question must be about something you can see and that is not so yet; "unclear" or "maybe" is no order.
         |- Numbers, names, amounts and codes come only from facts. Never invent or retype them: use {fact_name}.
         |- You never approve anything. Sends, payments, deletes and grants are gated by code and the owner approves them on the
         |  phone. Mark such steps "risk":"gated" (or "irreversible" for a final purchase or submit).

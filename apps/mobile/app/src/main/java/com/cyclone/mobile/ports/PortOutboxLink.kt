@@ -25,7 +25,7 @@ class PortOutboxLink(
         answer(outbox.awaitMatched(run(app).copy(plugin = plugin), port, match.optString("ask"), timeoutS, cancelled = cancelled, match = match))
 
     override fun send(port: String, data: JSONObject, image: ByteArray?, app: String?): String? =
-        outbox.emit(run(app), port, data, image)
+        outbox.emit(run(app), port, data, image, com.cyclone.mobile.capture.ShotFile.mime(image))
 
     override fun wait(port: String, ask: String, timeoutS: Int, place: String?, app: String?, cancelled: () -> Boolean): MindPortAnswer {
         val answer = outbox.await(run(app), port, ask, timeoutS, place, cancelled)

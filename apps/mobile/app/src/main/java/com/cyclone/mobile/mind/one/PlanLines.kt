@@ -152,9 +152,56 @@ object PlanLines {
     }
 
     /** Reads a whole reply at once. */
-    fun read(text: String, firstTitle: String, idPrefix: String = ""): Draft = Draft(firstTitle, idPrefix).also { d ->
-        text.lineSequence().forEach { d.line(it) }
+    fun read(text: String, firstTitle: String, idPrefix: String = ""): Draft {
+        val lines = Draft(firstTitle, idPrefix).also { d -> text.lineSequence().forEach { d.line(it) } }
+        if (lines.hasSteps) return lines
+        // The same lines laid out differently: an object spread over several lines, or all of them inside one list or object.
+        val loose = Draft(firstTitle, idPrefix).also { d -> objects(text).forEach { d.line(it) } }
+        return if (loose.hasSteps || (lines.decision == null && loose.decision != null)) loose else lines
     }
+
+    /** Every plan object in [text], in the order written, whatever is around it. An object that holds others gives way to them. */
+    internal fun objects(text: String): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < text.length) {
+            if (text[i] != '{') { i++; continue }
+            val end = closing(text, i)
+            val json = if (end < 0) null else runCatching { JSONObject(text.substring(i, end + 1)) }.getOrNull()
+            when {
+                json == null -> i++
+                KEYS.any { json.has(it) && (it != "step" || json.opt(it) is String) } && LISTS.none { json.optJSONArray(it) != null } -> { out += json.toString(); i = end + 1 }
+                else -> {
+                    // {"milestone":"…","steps":[…]}: the title first, then what is inside it.
+                    if (json.opt("milestone") is String) out += JSONObject().put("milestone", json.getString("milestone")).put("review", json.optBoolean("review")).toString()
+                    else if (json.opt("decision") is String) out += JSONObject(json.toString()).also { d -> LISTS.forEach(d::remove) }.toString()
+                    i++
+                }
+            }
+        }
+        return out
+    }
+
+    private fun closing(text: String, from: Int): Int {
+        var depth = 0
+        var quoted = false
+        var i = from
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                quoted && c == '\\' -> i++
+                c == '"' -> quoted = !quoted
+                quoted -> Unit
+                c == '{' -> depth++
+                c == '}' -> if (--depth == 0) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private val KEYS = listOf("decision", "milestone", "step", "order", "fact", "done")
+    private val LISTS = listOf("steps", "milestones", "plan", "lines", "orders", "facts")
 
     private val ACTION = Regex("^[a-z][a-z0-9_]{1,40}$")
     private val STEP_ID = Regex("^[a-z0-9_.-]{1,24}$")

@@ -2,9 +2,12 @@ package com.cyclone.mobile.mind
 
 import org.json.JSONArray
 
-data class MindUsage(val promptTokens: Int = 0, val completionTokens: Int = 0, val costUsd: Double = 0.0) {
+data class MindUsage(val promptTokens: Int = 0, val completionTokens: Int = 0, val costUsd: Double = 0.0,
+    /** Of the prompt: read back from the provider's cache. Of the answer: spent on thinking. */
+    val cachedTokens: Int = 0, val reasoningTokens: Int = 0) {
     operator fun plus(other: MindUsage) = MindUsage(promptTokens + other.promptTokens,
-        completionTokens + other.completionTokens, costUsd + other.costUsd)
+        completionTokens + other.completionTokens, costUsd + other.costUsd,
+        cachedTokens + other.cachedTokens, reasoningTokens + other.reasoningTokens)
 }
 
 data class MindModelReply(
@@ -13,7 +16,12 @@ data class MindModelReply(
     val reasoningDetails: JSONArray? = null,
     val usage: MindUsage = MindUsage(),
     val latencyMs: Long = 0,
-)
+    /** Why the model stopped writing, in the provider's word ("stop", "length", "tool_calls"); empty when it didn't say. */
+    val finish: String = "",
+) {
+    /** The answer ran into its length limit, so what is there may be half of it, or nothing after a long thought. */
+    val cutOff: Boolean get() = finish == "length"
+}
 
 data class MindModelRequest(
     val messages: JSONArray,

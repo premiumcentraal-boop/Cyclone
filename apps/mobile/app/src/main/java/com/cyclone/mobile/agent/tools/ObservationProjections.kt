@@ -11,8 +11,9 @@ enum class ObservationProjectionMode { SHADOW, AUTHORITATIVE }
 
 /** Pure projections. This object has no runtime/device/source port and cannot capture. */
 internal object ObservationProjections {
-    fun freshLegacy(snapshot: JSONObject, learned: com.cyclone.mobile.applearner.PageContext): com.cyclone.mobile.applearner.PageContext =
-        com.cyclone.mobile.applearner.PageSignatureEngine.fromSnapshot(snapshot).copy(
+    fun freshLegacy(snapshot: JSONObject, learned: com.cyclone.mobile.applearner.PageContext,
+        derived: com.cyclone.mobile.applearner.PageContext = com.cyclone.mobile.applearner.PageSignatureEngine.fromSnapshot(snapshot)): com.cyclone.mobile.applearner.PageContext =
+        derived.copy(
             observationCount = learned.observationCount, firstSeenAt = learned.firstSeenAt,
             lastSeenAt = snapshot.optLong("timestampMs", 0), isNew = learned.isNew, previewPath = null)
 

@@ -182,6 +182,12 @@ internal object RunRecords {
         }
     }
 
+    /** How the run itself is going: a move's clock, a model call, a decision. On a private screen only its numbers are kept. */
+    fun note(kind: String, body: JSONObject) {
+        val open = runs.toList().ifEmpty { return }
+        runCatching { open.forEach { to -> add(to, kind) { if (to.hidden) RecordPrivacy.numbers(body) else RecordPrivacy.scrub(body) as JSONObject } } }
+    }
+
     // -- the three taps -------------------------------------------------------------------------------------------------
 
     /** [payload] is the look as Cyclone gives it to a model or a PC: typed text and passwords are already out. */
@@ -278,7 +284,8 @@ internal object RunRecords {
         if (taken == null && worker.queue.size > 40) return none("the phone was too busy")
         val started = System.currentTimeMillis()
         val file: File
-        if (taken != null) file = File(taken) else {
+        val given = taken?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
+        if (given != null) file = given else {
             val latch = CountDownLatch(1)
             var got: Result<CycloneAccessibilityService.ScreenshotArtifact>? = null
             val service = CycloneAccessibilityService.instance ?: return none("Accessibility is off")
@@ -308,7 +315,11 @@ internal object RunRecords {
             }
             if (!made.makeRoom(file.length())) return none("no room on the phone")
             val target = made.pictureFile(to.id, of)
-            file.copyTo(target, overwrite = true)
+            // The model's own picture is a quick JPEG. It is kept exactly as the model saw it, in the record's one format.
+            if (file.extension == "jpg") android.graphics.BitmapFactory.decodeFile(file.path)?.let { shown ->
+                try { com.cyclone.mobile.capture.ShotFile.write(shown, target, quick = false) } finally { shown.recycle() }
+            } ?: return none("the picture could not be read")
+            else file.copyTo(target, overwrite = true)
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(target.path, bounds)
             made.append(to.id, "picture", JSONObject().put("of", of).put("bytes", target.length()).put("width", bounds.outWidth).put("height", bounds.outHeight)
@@ -319,7 +330,7 @@ internal object RunRecords {
             return file.path
         } finally {
             // Ours to clear away, but one later: Cyclone may still point at its latest picture.
-            if (taken == null) { spentShot?.delete(); spentShot = file }
+            if (given == null) { spentShot?.delete(); spentShot = file }
         }
     }
 

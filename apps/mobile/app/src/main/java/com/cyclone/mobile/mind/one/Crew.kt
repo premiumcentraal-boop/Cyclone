@@ -1,5 +1,6 @@
 package com.cyclone.mobile.mind.one
 
+import com.cyclone.mobile.record.StepClock
 import com.cyclone.mobile.decisions.DReply
 import com.cyclone.mobile.mind.MindToolCall
 import com.cyclone.mobile.mind.MindToolbox
@@ -52,7 +53,10 @@ class EngineCrew(
         memory = memory, now = now, driverActive = driverActive, settlePause = settlePause)
     private var undoCalls = 0
 
-    override fun run(step: Step, score: Score): StepOutcome = engine.run(step, score)
+    override fun run(step: Step, score: Score): StepOutcome = StepClock.step("crew") {
+        StepClock.say("step", listOfNotNull(step.action, step.target).joinToString(" · ").take(160))
+        engine.run(step, score).also { StepClock.say("outcome", outcome(it)) }
+    }
     override fun actAt(barrier: StepOutcome.AtBarrier, score: Score): StepOutcome = engine.actAt(barrier, score)
     override fun look(image: Boolean): StepScreen? = runCatching { eyes.look(image) }.getOrNull()
     override fun finalAnswer(): String? = hands.finalAnswer()
@@ -72,6 +76,13 @@ class EngineCrew(
     override fun undo(moves: Int) = repeat(if (revealUnresolved()) 0 else moves.coerceIn(0, MAX_UNDO)) {
         runCatching { hands.execute(MindToolCall("undo-${++undoCalls}", "back", "{}"), JSONObject()) }
         recorded += "undo" to "Pressed Back to take back a move"
+    }
+
+    private fun outcome(o: StepOutcome): String = when (o) {
+        is StepOutcome.Done -> "done, ${o.verdict.name.lowercase()}"
+        is StepOutcome.NeedsMind -> "wakes the mind (${o.trigger}): ${o.reason}".take(240)
+        is StepOutcome.Missed -> "missed: ${o.reason}".take(240)
+        else -> o.javaClass.simpleName
     }
 
     override fun drain(): List<Pair<String, String>> = buildList { while (true) add(recorded.poll() ?: break) }

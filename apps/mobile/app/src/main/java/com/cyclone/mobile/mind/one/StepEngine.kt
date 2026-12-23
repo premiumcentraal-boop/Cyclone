@@ -187,7 +187,14 @@ class StepEngine(
         }
         r.ordersFired.firstOrNull()?.let { return StepOutcome.OrderFired(step, it) }
         r.branchesFired.minOrNull()?.let { i -> step.branches.getOrNull(i)?.let { b -> return StepOutcome.Branched(step, b.then, b.condition) } }
-        if ((r.surprise ?: 0.0) >= FusedBoard.SURE) return StepOutcome.NeedsMind(step, "surprise", "The screen is not what the plan expected")
+        // A page may look different from what the plan pictured. That is no reason to stop when every reader names the same
+        // control for this step, surely and without a doubt, and its press can be taken back: what it does is checked after.
+        val knowsTheWay = step.risk == Risk.UNDOABLE && !tripwire && r.doubt == null && r.nextSure >= FusedBoard.ACT_SURE &&
+            screen.controls.any { it.ref == r.next }
+        if ((r.surprise ?: 0.0) >= FusedBoard.SURE) {
+            if (!knowsTheWay) return StepOutcome.NeedsMind(step, "surprise", "The screen is not what the plan expected")
+            record("surprise", "Unexpected screen, but the step's control is clear: going on")
+        }
         if ((r.fitsPlan ?: 1.0) < 1 - FusedBoard.SURE) return StepOutcome.NeedsMind(step, "drift", "The screen doesn't fit the step")
         if ((r.divergence ?: 0) >= 2) return StepOutcome.NeedsMind(step, "divergence", "The run looks ${FusedBoard.DIVERGENCE[r.divergence!!].replace('_', ' ')}")
 
@@ -477,7 +484,7 @@ class StepEngine(
             score.orders, tripwire, image, history = moves.toList(), known = known)
         asks++
         val deciding = now()
-        val readings = runCatching { board.ask(FusedBoard.request(ask), ask) }.getOrDefault(emptyList())
+        val readings = com.cyclone.mobile.record.StepClock.time("decide") { runCatching { board.ask(FusedBoard.request(ask), ask) }.getOrDefault(emptyList()) }
         val pickRisk = readings.firstNotNullOfOrNull { r -> screen.controls.firstOrNull { it.ref == r.next } }?.let { riskOf(step, it.label) } ?: step.risk
         val undoable = pickRisk == Risk.UNDOABLE
         val combined = FusedBoard.combine(readings, undoable = undoable)
@@ -487,9 +494,22 @@ class StepEngine(
             splits = stats.splits + if (split) 1 else 0,
             doubts = stats.doubts + if (readings.any { it.doubt != null }) 1 else 0)
         // Only an easy-to-undo move without a tripwire may be settled by a follow-up; the strict rule stays for the rest.
+        com.cyclone.mobile.record.StepClock.event("decide") { decided(step, screen, ask, readings, combined, now() - deciding) }
         val reading = combined ?: return null
         if (split && reading.next == FusedBoard.NEEDS_MIND && undoable && !tripwire) settle(reading, ask, readings)?.let { return it }
         return reading
+    }
+
+    /** What each decision model said about this step, for the run record. */
+    private fun decided(step: Step, screen: StepScreen, ask: FusedBoard.Ask, readings: List<FusedBoard.Reading>, combined: FusedBoard.Reading?, ms: Long): JSONObject {
+        fun name(ref: String?) = ref?.let { r -> screen.controls.firstOrNull { it.ref == r }?.let { "$r \"${it.label.take(60)}\"" } ?: r } ?: "no answer"
+        fun two(value: Double?): Any = value?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL
+        fun line(r: FusedBoard.Reading) = JSONObject().put("pick", name(r.next)).put("sure", two(r.nextSure)).put("doubt", r.doubt ?: JSONObject.NULL)
+            .put("fits", two(r.fitsPlan)).put("surprise", two(r.surprise)).put("before", two(r.verified)).put("blocked", r.blockedBy ?: JSONObject.NULL)
+            .put("popup", r.popup ?: JSONObject.NULL).put("inTheWay", two(r.inTheWay)).put("orders", org.json.JSONArray(r.ordersFired))
+        return JSONObject().put("name", step.action).put("target", step.target?.take(160) ?: JSONObject.NULL).put("ms", ms)
+            .put("controls", ask.candidates.size).put("picture", ask.withImage).put("weak", screen.weak)
+            .put("said", org.json.JSONArray(readings.map(::line))).put("together", combined?.let(::line) ?: JSONObject.NULL)
     }
 
     // ---- code decisions ---------------------------------------------------------------------------------------------

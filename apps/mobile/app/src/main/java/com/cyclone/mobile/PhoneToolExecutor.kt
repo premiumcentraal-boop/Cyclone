@@ -1479,6 +1479,8 @@ object PhoneToolExecutor {
                 lastSnapshot = service.observe(markFresh = false)
                 lastSnapshot?.fingerprint
             },
+            // Driver 9.2: the agent waits for its page itself right after this, so waiting here too was the same wait twice.
+            ladderMs = if (params.optBoolean("callerSettles", false)) longArrayOf() else com.cyclone.mobile.fastpath.FastPathTimings.LADDER_MS,
         )
         return lastSnapshot to settle
     }
@@ -1488,8 +1490,9 @@ object PhoneToolExecutor {
         val crop = params.optJSONObject("crop")?.let {
             UiBounds(it.optInt("left"), it.optInt("top"), it.optInt("right"), it.optInt("bottom"))
         }
+        val quick = params.optBoolean("quick", false)
         com.cyclone.mobile.ai.vision.live.LiveVisionRuntime.capture(service.cacheDir, crop,
-            minCapturedAtMonotonicMs = params.optLong("minCapturedAtMonotonicMs", -1).takeIf { it >= 0 })?.let { artifact ->
+            minCapturedAtMonotonicMs = params.optLong("minCapturedAtMonotonicMs", -1).takeIf { it >= 0 }, quick = quick)?.let { artifact ->
             return Outcome(artifact.toJson().apply {
                 if (params.optBoolean("includeBase64", false)) {
                     put("pngBase64", Base64.encodeToString(artifact.file.readBytes(), Base64.NO_WRAP))
@@ -1498,7 +1501,7 @@ object PhoneToolExecutor {
         }
         val latch = CountDownLatch(1)
         var captured: Result<CycloneAccessibilityService.ScreenshotArtifact>? = null
-        service.takeScreenshot(crop) { result -> captured = result; latch.countDown() }
+        service.takeScreenshot(crop, quick) { result -> captured = result; latch.countDown() }
         if (!latch.await(8, TimeUnit.SECONDS)) return errorResult(PhoneToolErrorCode.TIMEOUT, "Screenshot timed out")
         val artifact = captured?.getOrElse { return errorResult(PhoneToolErrorCode.ACTION_FAILED, it.message ?: "Screenshot failed") }
             ?: return errorResult(PhoneToolErrorCode.ACTION_FAILED, "Screenshot did not return a result")

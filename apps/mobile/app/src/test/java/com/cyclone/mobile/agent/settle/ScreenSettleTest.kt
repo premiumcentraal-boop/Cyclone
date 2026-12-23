@@ -158,4 +158,42 @@ class SettleBudgetsTest {
         SettleBudgets.forget("com.slow")
         assertEquals(base, SettleBudgets.budgetFor("com.slow", base))
     }
+
+    // ---- driver 9.2 ---------------------------------------------------------------------------------------------------
+
+    private data class Page(val fp: String, val detail: String, val loading: Boolean = false)
+
+    /** A page over time: [at] says what is on screen, [quiet] how long ago it last changed. */
+    private fun watch(quiet: (Long) -> Long, at: (Long) -> Page): SettleOutcome<Page> {
+        var now = 0L
+        return SettleController.run("home", SettleBudget(), { now += 40; at(now) }, { SettleSample("app", it.fp, 5, it.loading, "", detail = it.detail) },
+            { false }, requireStable = false, nowMs = { now }, sleepMs = { now += it }, beforeDetail = "home-1", quietForMs = { quiet(now) })
+    }
+
+    @Test fun aPageThatChangedAndStandsStillIsNotWaitedForAnyLonger() {
+        val outcome = watch({ it - 200 }) { if (it < 200) Page("home", "home-1") else Page("next", "next-1") }
+        assertEquals("next", outcome.value!!.fp)
+        assertTrue("${outcome.waitedMs}", outcome.waitedMs in SettleController.FIRST_MS..750)
+    }
+
+    @Test fun aPageThatNeverStandsStillGetsOneSecond() {
+        val outcome = watch({ 0 }) { Page("game", "frame-$it") }
+        assertTrue("${outcome.waitedMs}", outcome.waitedMs in SettleController.RESTLESS_MS..1_250)
+    }
+
+    @Test fun aPageThatDidNotChangeStillGetsTheWholeWait() {
+        val outcome = watch({ it }) { Page("home", "home-1") }
+        assertEquals(SettleState.UNCHANGED, outcome.state)
+        assertTrue("${outcome.waitedMs}", outcome.waitedMs >= 1_800)
+    }
+
+    @Test fun aSlowPageIsNotTakenForAnUnchangedOne() {
+        val outcome = watch({ (it - 1_500).coerceAtLeast(0) }) { if (it < 1_500) Page("home", "home-1") else Page("next", "next-1") }
+        assertEquals("next", outcome.value!!.fp)
+    }
+
+    @Test fun aPageThatIsLoadingIsWaitedForAsBefore() {
+        val outcome = watch({ it }) { if (it < 3_000) Page("next", "spin", loading = true) else Page("next", "ready") }
+        assertEquals("ready", outcome.value!!.detail)
+    }
 }
