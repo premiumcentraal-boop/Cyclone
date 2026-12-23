@@ -19,6 +19,10 @@ benchmark, a game or an app by name, and nothing raises a score only.
 - **Something beside the task isn't something in the way.** An ad, a cookie bar or a rating card that doesn't cover the wanted control no
   longer stops the plan.
 - **"Any of these will do" is an answer.** For a step that is easy to undo, several good candidates no longer count as doubt.
+- **A slow page is no longer a failed step.** Cyclone stopped waiting at the first thing that changed after a tap, also when that was a
+  spinner or an empty page. It then called the step missed and asked the big model for a new plan. Now it looks again, for at most 2.5
+  seconds, and stops sooner when the page has come to rest. It never taps twice for this. Driver 8.4 did this for menus only; now it goes
+  for every step the plan can check.
 - **Cyclone's own Back doesn't close what the plan just opened.**
 - **A typed request always gets an answer or a run.** It is never silently ignored.
 

@@ -61,8 +61,8 @@ class StepEngine(
     private val record: (kind: String, line: String) -> Unit = { _, _ -> },
     private val memory: MoveMemory? = null,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
-    driverActive: () -> Boolean = { !Thread.currentThread().isInterrupted },
-    settlePause: () -> Unit = { Thread.sleep(65) },
+    private val driverActive: () -> Boolean = { !Thread.currentThread().isInterrupted },
+    private val settlePause: () -> Unit = { Thread.sleep(65) },
 ) {
     private val driver = Driver84(now, driverActive, settlePause)
     fun revealUnresolved(): Boolean = driver.unresolved()
@@ -342,6 +342,11 @@ class StepEngine(
             record("driver", "Reveal independently confirmed")
             after = final
         }
+        // Alpha 143: a step the plan gave no check still has to show it happened: an opened app is the one in front, a
+        // tap changed the screen. "The tool said ok" is not proof.
+        val expect = step.expect ?: implied(name, args)
+        if (result.ok && reveal == null && !retryStep && expect != null && !(expect == Expect.Changed && result.screenProof != null))
+            after = awaitLate(name, expect, before, after, score)
         if (result.ok) countMove(name, moved = after != null && after.fingerprint != before.fingerprint)
         // A controlled transition does not publish a fact before observation supports it.
         if (result.ok) step.args["as"]?.takeIf { FACT_NAME.matches(it) }?.let { record("fact:$it", result.text.take(Score.MAX_FACT)) }
@@ -361,9 +366,6 @@ class StepEngine(
                 else -> run(step, score)
             }
         }
-        // Alpha 143: a step the plan gave no check still has to show it happened: an opened app is the one in front, a
-        // tap changed the screen. "The tool said ok" is not proof.
-        val expect = step.expect ?: implied(name, args)
         val verdict = when {
             after == null -> Verdict.UNKNOWN
             // Alpha 144: "a tap is the kind of tool that changes screens" is not proof; what the phone showed is.
@@ -390,6 +392,47 @@ class StepEngine(
             Verdict.UNKNOWN -> { pendingVerify = expect?.let { step to it }; breaker.stepDone(); StepOutcome.Done(step, verdict, rung) }
             Verdict.HELD -> { breaker.stepDone(); StepOutcome.Done(step, verdict, rung) }
         }
+    }
+
+    /**
+     * The phone stops waiting at the first thing that changes after a move: a pressed button, a spinner, an empty page.
+     * What the step expects often comes a moment later. Before a step is called missed (which wakes the mind on a
+     * half-loaded page and counts against the tap in the app's memory), look again until it is there, the screen has come
+     * to rest without it, or [LATE_MS] is over. This only reads: nothing is pressed again and no model is asked.
+     */
+    private fun awaitLate(name: String, expect: Expect, before: StepScreen, first: StepScreen?, score: Score): StepScreen? {
+        fun late(s: StepScreen?) = s == null || (!s.sensitive && ExpectCheck.check(expect, s, before, score.facts, settings) == Verdict.MISSED)
+        if (!late(first) || !onScreen(expect, score.facts)) return first
+        val from = now()
+        var latest = first
+        var restSince = from
+        repeat(LATE_LOOKS) { i ->
+            val rest = if (latest != null && latest!!.fingerprint == before.fingerprint) UNMOVED_MS else REST_MS
+            val resting = latest != null && !latest!!.weak && name !in OPENERS && now() - restSince >= rest
+            if (!driverActive() || resting || now() - from >= LATE_MS) return latest
+            val seen = try {
+                repeat(minOf(i + 1, 3)) { settlePause() }
+                if (!driverActive()) return latest
+                read { eyes.look(false) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return latest
+            } catch (_: Exception) { null } ?: return@repeat
+            if (seen.fingerprint != latest?.fingerprint) restSince = now()
+            latest = seen
+            if (!late(seen)) {
+                if (!seen.sensitive) record("late", "${ExpectCheck.describe(expect)}: there after ${now() - from} ms more")
+                return seen
+            }
+        }
+        return latest
+    }
+
+    /** Whether looking again can settle [e]: a fact that was never found doesn't appear by waiting. */
+    private fun onScreen(e: Expect, facts: List<Fact>): Boolean = when (e) {
+        is Expect.HasFact -> facts.any { it.name == e.name }
+        is Expect.All -> e.parts.all { onScreen(it, facts) }
+        else -> true
     }
 
     /**
@@ -505,6 +548,13 @@ class StepEngine(
         val AUTO_DISMISS = setOf("cookie_banner", "rating_prompt", "update_prompt", "ad")
         /** What a step may go on beside when it doesn't cover the step's control. A permission prompt is never one of them. */
         val BESIDE = setOf("cookie_banner", "rating_prompt", "update_prompt", "ad", "other")
+        /** How long, and how often at most, a step looks for something that comes late. */
+        const val LATE_MS = 2_500L
+        const val LATE_LOOKS = 10
+        /** A page that has changed and then stood still this long has finished loading. */
+        const val REST_MS = 1_200L
+        /** Nothing moved at all: the phone already waited for a first change before this. */
+        const val UNMOVED_MS = 600L
         val OPENERS = setOf("open_app", "open_link", "open_settings")
         /** Actions that always carry the risk questions, whatever the plan says. */
         val TRIPWIRE_ACTIONS = setOf("type_text", "press_enter")
