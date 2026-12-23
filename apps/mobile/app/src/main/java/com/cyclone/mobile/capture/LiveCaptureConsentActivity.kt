@@ -36,9 +36,13 @@ class LiveCaptureConsentActivity : Activity() {
             }
             startActivityForResult(capture, CONSENT)
         }.onFailure {
-            LiveCaptureSessionManager.transition(generation, ScreenSharePhase.ERROR, "Screen sharing is unavailable. Try again.")
+            failed("Screen sharing is unavailable. Try again.")
             finish()
         }
+    }
+    private fun failed(message: String) {
+        LiveCaptureSessionManager.transition(generation, ScreenSharePhase.ERROR, message)
+        LiveScreenShare.tell(this, message)
     }
     private fun cancel() {
         LiveCaptureSessionManager.transition(generation, ScreenSharePhase.OFF)
@@ -60,7 +64,7 @@ class LiveCaptureConsentActivity : Activity() {
                 startForegroundService(Intent(this, LiveCaptureService::class.java)
                     .putExtra("resultCode", resultCode).putExtra("consent", data)
                     .putExtra("generation", generation).putExtra("wholeDisplay", wholeDisplay))
-            }.onFailure { LiveCaptureSessionManager.transition(generation, ScreenSharePhase.ERROR, "Could not start screen sharing.") }
+            }.onFailure { failed("Could not start screen sharing.") }
             LiveScreenShare.revealAfterConsent(this, true)
         } else {
             LiveCaptureSessionManager.transition(generation, ScreenSharePhase.OFF)

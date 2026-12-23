@@ -38,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,7 +72,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.cyclone.mobile.capture.LiveCaptureConsentActivity
 import com.cyclone.mobile.ui.overlay.glass.tiltGlass
-import com.cyclone.mobile.capture.LiveCaptureService
 import com.cyclone.mobile.capture.LiveCaptureSessionManager
 import com.cyclone.mobile.capture.ScreenSharePhase
 import com.cyclone.mobile.runtime.background.WorkspaceTasks
@@ -409,8 +407,7 @@ private fun ComposerPanel(
     val needsYou = detailTask?.taskVisualState() == CycloneTaskVisualState.ACTION_NEEDED
     var explicitComposer by remember(task?.taskId, snapshot.sessionId, activeWork) { mutableStateOf(false) }
     val compactWorking = activeWork && !needsYou && !explicitComposer && snapshot.composerText.isBlank()
-    val upperVisible = !minimized && (detailTask != null || queued.isNotEmpty() ||
-        sharing.phase != ScreenSharePhase.OFF || attached)
+    val upperVisible = !minimized && (detailTask != null || queued.isNotEmpty() || attached)
     fun openComposer() {
         explicitComposer = true
         onAction(OverlayUserAction.ASK_CYCLONE)
@@ -652,8 +649,9 @@ private fun ComposerPanel(
                     OverlayAppleComposerBar(
                         text = snapshot.composerText,
                         // The owner's material holds while a run works or is paused too (it used to drop to Classic
-                        // the moment a task started); only an owner question, a card or a screen share keep the original.
-                        premiumIdle = controlBoundary && !needsYou && sharing.phase==ScreenSharePhase.OFF,
+                        // the moment a task started); only an owner question or a card keep the original. Sharing the
+                        // screen changes nothing here: Android's own icon and notification say that it is on.
+                        premiumIdle = controlBoundary && !needsYou,
                         onTextChanged = onComposerChanged,
                         focusRequester = focusRequester,
                         onFocusChanged = { focused -> if (focused) askOptions = null },
@@ -703,22 +701,6 @@ private fun ComposerPanel(
             }
         }
         if (queued.isNotEmpty()) CyclonePendingRequests { onAction(OverlayUserAction.MINIMIZE) }
-
-        if (sharing.phase != ScreenSharePhase.OFF) {
-            OverlayAppleStatusPill(
-                text = when (sharing.phase) {
-                    ScreenSharePhase.LIVE -> "Sharing screen"
-                    ScreenSharePhase.REQUESTING_PERMISSION -> "Waiting for permission"
-                    ScreenSharePhase.STARTING -> sharing.message ?: "Starting screen share"
-                    ScreenSharePhase.STOPPING -> "Stopping screen share"
-                    ScreenSharePhase.ERROR -> sharing.message ?: "Screen sharing failed"
-                    ScreenSharePhase.REVOKED -> "Screen sharing ended"
-                    ScreenSharePhase.OFF -> "Screen sharing off"
-                },
-                actionLabel = if (sharing.active) "Stop" else null,
-                onAction = if (sharing.active) ({ LiveCaptureService.stop(context) }) else null,
-            )
-        }
 
         if (attached) {
             OverlayAppleStatusPill(
@@ -792,44 +774,6 @@ private fun GatePanel(
 internal enum class ComposerAccessory {
     NONE, ATTACHMENTS, MODEL;
     fun toggle(next: ComposerAccessory): ComposerAccessory = if (this == next) NONE else next
-}
-
-/** Quiet inline status kept for callers/tests outside the Apple-style composer path. */
-@Composable
-internal fun ScreenSharePill(state: com.cyclone.mobile.capture.ScreenShareState, onStop: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(if (state.active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant),
-        )
-        Text(
-            when (state.phase) {
-                ScreenSharePhase.LIVE -> "Sharing screen"
-                ScreenSharePhase.REQUESTING_PERMISSION -> "Waiting for permission"
-                ScreenSharePhase.STARTING -> state.message ?: "Starting screen share"
-                ScreenSharePhase.STOPPING -> "Stopping screen share"
-                ScreenSharePhase.ERROR -> state.message ?: "Screen sharing failed"
-                ScreenSharePhase.REVOKED -> "Screen sharing ended"
-                ScreenSharePhase.OFF -> "Screen sharing off"
-            },
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (state.active) {
-            TextButton(
-                onClick = onStop,
-                enabled = state.phase != ScreenSharePhase.STOPPING,
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) { Text("Stop") }
-        }
-    }
 }
 
 /** Plan 70: what the bar shows: the Ask bar, the island (a folded run), or an Instant run's whisper. */

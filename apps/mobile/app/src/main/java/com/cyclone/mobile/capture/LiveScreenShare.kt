@@ -31,6 +31,14 @@ object LiveScreenShare {
         context.startActivity(intent)
     }
 
+    /** Sharing puts nothing of Cyclone's own on the screen; only when it fails the owner reads one short line. */
+    fun tell(context: Context, message: String) {
+        val app = context.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun revealAfterConsent(activity: Activity, granted: Boolean) {
         if (!granted || !activity.intent.getBooleanExtra(EXTRA_REVEAL_OVERLAY, false)) return
         if (!OverlayChromeRuntime.isAttached()) return

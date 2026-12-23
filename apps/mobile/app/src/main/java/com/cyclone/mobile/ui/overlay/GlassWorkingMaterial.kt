@@ -65,14 +65,14 @@ internal fun glassIdleCanAct(context:Context):Boolean{
     val locked=context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked ?:true
     return !locked&&!OverlayGesturePassthrough.injectedRecently() && !OverlayExternalInteraction.active.value &&
         !TraceFieldCaptureGate.exclusion.value.held && SecretsCardRuntime.state.value?.visible!=true &&
-        LiveCaptureSessionManager.state.value.phase==ScreenSharePhase.OFF && OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING
+        OverlayChromeRuntime.gateWait()!=OverlayChromeRuntime.GateWait.PENDING
 }
 @Composable internal fun glassIdleSurfaceClear():Boolean{
     val s by SecretsCardRuntime.state.collectAsState();val pick by OverlayExternalInteraction.active.collectAsState()
-    val cap by TraceFieldCaptureGate.exclusion.collectAsState();val share by LiveCaptureSessionManager.state.collectAsState()
+    val cap by TraceFieldCaptureGate.exclusion.collectAsState()
     val life by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     return LocalWindowInfo.current.isWindowFocused && life.isAtLeast(Lifecycle.State.RESUMED)&& !pick&&
-        !cap.held&&s?.visible!=true&&share.phase==ScreenSharePhase.OFF&&WindowInsets.ime.getBottom(LocalDensity.current)==0
+        !cap.held&&s?.visible!=true&&WindowInsets.ime.getBottom(LocalDensity.current)==0
 }
 @Composable internal fun GlassIdleMini(onExpand:()->Unit,onVoice:()->Unit){
     val decor=LocalWaterDecor.current;val access=waterAccess();val cy by CyLook.enabled.collectAsState()

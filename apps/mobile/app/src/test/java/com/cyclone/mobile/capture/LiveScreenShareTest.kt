@@ -27,6 +27,23 @@ class LiveScreenShareTest {
         assertFalse(share.contains("MediaProjectionManager"))
     }
 
+    @Test fun sharingPutsNothingOnTheScreenAndLeavesTheLookAlone() {
+        val overlay = source("ui/overlay/OverlayChrome.kt")
+        val controller = source("ai/OverlayChromeController.kt")
+        for (text in listOf(overlay, controller)) {
+            assertFalse(text.contains("Sharing screen"))
+            assertFalse(text.contains("ScreenSharePill"))
+        }
+        assertFalse("no window of its own", controller.contains("LiveCaptureSessionManager"))
+        assertTrue("the Ask bar keeps its look", overlay.contains("premiumIdle = controlBoundary && !needsYou,"))
+        assertFalse(source("ui/overlay/GlassWorkingMaterial.kt").contains("ScreenSharePhase"))
+        // The owner can still see that it is on, and stop it.
+        val service = source("capture/LiveCaptureService.kt")
+        assertTrue(service.contains("startForeground(901") && service.contains("setAction(STOP)"))
+        assertTrue("Stop is not hidden in a pile", service.contains(".setGroup(CHANNEL).setVisibility(Notification.VISIBILITY_PUBLIC)"))
+        assertTrue(source("gateway/GatewaySettingsActivity.kt").contains("Stop screen sharing"))
+    }
+
     private fun source(relative: String): String {
         val candidates = listOf(
             File("src/main/java/com/cyclone/mobile/$relative"),

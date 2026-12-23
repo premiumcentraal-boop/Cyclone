@@ -62,6 +62,7 @@ class LiveCaptureService : Service() {
     }
     private fun fail(message: String) {
         LiveCaptureSessionManager.transition(generation, ScreenSharePhase.ERROR, message)
+        LiveScreenShare.tell(this, message)
         invalidateSource(sessionId)
         stopSelf()
     }
@@ -120,9 +121,13 @@ class LiveCaptureService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, LiveCaptureService::class.java).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(901, Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Cyclone live view is on")
-            .setContentText("Your screen is available to your active Cyclone task.")
+            .setSmallIcon(com.cyclone.mobile.R.drawable.ic_cyclone_status)
+            .setContentTitle("Cyclone is sharing your screen")
+            .setContentText(if (sessionId == SESSION) "Your Cyclone task and a PC you allowed can see it." else "Your Cyclone task can see it.")
+            // Nothing of Cyclone's lies over the screen while sharing, so Stop has to be here. In one pile with Cyclone's
+            // other messages Android hides the text and the button during a share.
+            .setGroup(CHANNEL).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true).addAction(Notification.Action.Builder(null, "Stop", stop).build()).build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             projection = getSystemService(MediaProjectionManager::class.java)

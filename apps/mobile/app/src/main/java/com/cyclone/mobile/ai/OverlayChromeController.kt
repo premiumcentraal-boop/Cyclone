@@ -29,13 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import com.cyclone.mobile.ui.overlay.OverlayExternalInteraction
 import com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough
 import androidx.compose.runtime.collectAsState
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.cyclone.mobile.capture.LiveCaptureSessionManager
-import com.cyclone.mobile.capture.LiveCaptureService
-import com.cyclone.mobile.ui.overlay.ScreenSharePill
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -209,7 +202,7 @@ class OverlayChromeController(
     private fun lockScreenBlocked() = OverlayLockScreenPolicy.blocked(screenOff, keyguard.isKeyguardLocked, power.isInteractive)
     private fun hideLockedWindows(): Boolean {
         if (!lockScreenBlocked()) return false
-        val attached = listOfNotNull(root, haloRoot, shareRoot, sheetRoot, touchLayer)
+        val attached = listOfNotNull(root, haloRoot, sheetRoot, touchLayer)
         if (attached.any { it.visibility == View.VISIBLE }) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false }
         attached.forEach { it.visibility = View.GONE }
         // Locked: no picture of the app below is kept or taken.
@@ -309,7 +302,6 @@ class OverlayChromeController(
     private val smallBlurMovePx = service.resources.displayMetrics.density * com.cyclone.mobile.ui.overlay.glass.BlurHost.SMALL_CHANGE_DP
     private var root: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
-    private var shareRoot: ComposeView? = null
     private var haloRoot: ComposeView? = null
     private var haloParams: WindowManager.LayoutParams? = null
     /** Alpha.134: the empty window over the card that takes the owner's touch (the card itself never does). */
@@ -349,8 +341,7 @@ class OverlayChromeController(
             latest = snapshot
             watchLockScreen()
             if (hideLockedWindows()) return@onMain
-            if(root==null && idleSuppressed(snapshot) &&
-                com.cyclone.mobile.capture.LiveCaptureSessionManager.state.value.phase==com.cyclone.mobile.capture.ScreenSharePhase.OFF)return@onMain
+            if(root==null && idleSuppressed(snapshot))return@onMain
             aiSettings = getAiSettings()
             if (root != null) {
                 applyLayout(snapshot)
@@ -489,34 +480,6 @@ class OverlayChromeController(
                     override fun onViewDetachedFromWindow(v: View) = Unit
                 })
             } catch (_: Exception) { dismiss(); return@onMain }
-            val shareView = ComposeView(service).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-                setViewTreeLifecycleOwner(lifecycle)
-                setViewTreeViewModelStoreOwner(lifecycle)
-                setViewTreeSavedStateRegistryOwner(lifecycle)
-                setContent {
-                    val sharing by LiveCaptureSessionManager.state.collectAsState()
-                    val externalActive by OverlayExternalInteraction.active.collectAsState()
-                    if (!externalActive && isCompact(latest) && sharing.active &&
-                        sharing.phase != com.cyclone.mobile.capture.ScreenSharePhase.REQUESTING_PERMISSION
-                    ) {
-                        // No page background: it made this window as tall as the screen.
-                        com.cyclone.mobile.ui.v32.CycloneV32Theme(drawBackground = false) {
-                            com.cyclone.mobile.ui.v32.CycloneSurface(Modifier.padding(8.dp).widthIn(max = 280.dp)) {
-                                ScreenSharePill(sharing) { LiveCaptureService.stop(service) }
-                            }
-                        }
-                    }
-                }
-            }
-            val shareLayout = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                // Not FLAG_SECURE: it holds no secret, and Android would black it out in the picture being shared.
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT,
-            ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
-            shareRoot = shareView
-            try { addWindow(shareView, shareLayout) } catch (_: Exception) { dismiss() }
         }
     }
 
@@ -579,12 +542,11 @@ class OverlayChromeController(
             blurWindows.clear()
             com.cyclone.mobile.ui.overlay.glass.GlassBlur.stop(service)
             com.cyclone.mobile.ui.overlay.PhoneLoad.stop(service)
-            listOfNotNull(root, haloRoot, shareRoot, sheetCompose).forEach { it.disposeComposition() }
+            listOfNotNull(root, haloRoot, sheetCompose).forEach { it.disposeComposition() }
             sheetCompose = null
             com.cyclone.mobile.ui.overlay.OverlayToolsSheetState.close()
             sheetRoot = null
             sheetParams = null
-            shareRoot = null
             root = null
             params = null
             haloRoot = null
@@ -668,10 +630,6 @@ class OverlayChromeController(
         // screen). The windows go GONE only while a stroke lands on Cyclone's own glass.
         val yieldHost = OverlayGesturePassthrough.active()
         val hideHost = OverlayGesturePassthrough.hidden()
-        shareRoot?.let { share ->
-            share.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            share.visibility = if (hideHost || OverlayExternalInteraction.active.value) View.GONE else View.VISIBLE
-        }
         sheetRoot?.visibility = if (hideHost) View.GONE else View.VISIBLE
         val view = root ?: return
         val layout = params ?: return
@@ -800,7 +758,7 @@ class OverlayChromeController(
     private fun refreshRegions() {
         val margin = dp(8)
         // The halo never takes a touch, so a stroke near it needs nothing from Cyclone (its hotspot is the root).
-        onScreen = listOfNotNull(root, shareRoot, sheetRoot).filter { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.width > 0 }
+        onScreen = listOfNotNull(root, sheetRoot).filter { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.width > 0 }
             .map { v ->
                 val at = IntArray(2).also(v::getLocationOnScreen)
                 intArrayOf(at[0] - margin, at[1] - margin, at[0] + v.width + margin, at[1] + v.height + margin)
@@ -1085,7 +1043,7 @@ class OverlayChromeController(
             try {
                 windowsTouched = false
                 if (root != null) applyLayout(latest)
-                val attached = sequenceOf(root, haloRoot, shareRoot).firstOrNull { it?.isAttachedToWindow == true }
+                val attached = sequenceOf(root, haloRoot).firstOrNull { it?.isAttachedToWindow == true }
                 if (attached != null && entering && windowsTouched) {
                     Choreographer.getInstance().postFrameCallback {
                         Choreographer.getInstance().postFrameCallback { latch.countDown() }
