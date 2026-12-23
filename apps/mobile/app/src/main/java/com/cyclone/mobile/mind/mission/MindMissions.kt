@@ -1101,7 +1101,7 @@ object MindMissions {
         val conductor = com.cyclone.mobile.mind.one.Conductor(run.id, run.mission.goal, profile, crew, brain, line, wheel, compactor, breaker,
             ledger, listener, situation = { situation }, start = start, resumed = resume?.conversation, recipe = recipe, opening = opening,
             backup = backupBrain, workingMs = workingMs, spentMs = resume?.workingMs ?: 0L, firstOfficer = officer,
-            runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() })
+            runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() }, wheelFirst = true)
         worked = conductor::workedMs
         val result = conductor.run()
         com.cyclone.mobile.mind.one.OneMindLive.clear(run.taskId)

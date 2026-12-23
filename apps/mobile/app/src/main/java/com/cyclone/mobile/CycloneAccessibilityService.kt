@@ -505,6 +505,7 @@ class CycloneAccessibilityService : AccessibilityService() {
                 targetBounds = activation.bounds,
             )
         }
+        com.cyclone.mobile.record.StepClock.say("press", "the control was not found again just before the press")
         return false
     }
 
@@ -975,10 +976,11 @@ class CycloneAccessibilityService : AccessibilityService() {
      * Coordinate tap for what accessibility does not expose, with the same GATE check a labelled click gets:
      * whatever sits under the point is classified before anything is dispatched.
      */
-    fun tapPoint(x: Float, y: Float, humanize: HumanizePreference = HumanizePreference.AUTO, commandId: String? = null): Boolean {
+    fun tapPoint(x: Float, y: Float, humanize: HumanizePreference = HumanizePreference.AUTO, commandId: String? = null, holdMs: Long = 0L): Boolean {
         if (!agentCanAct()) return false
         guardPoint("phone.tap_point", x, y)
-        return tap(x, y, humanize, commandId)
+        // A hold goes through the same check: what a held press opens is chosen after it, by a tap with a check of its own.
+        return if (holdMs > 0) longPress(x, y, holdMs, humanize, commandId) else tap(x, y, humanize, commandId)
     }
 
     /**

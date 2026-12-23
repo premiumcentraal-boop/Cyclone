@@ -16,6 +16,29 @@ interface Wheel {
     /** The tools the wheel offers; wake requests carry them once the wheel has been used, so the history stays valid. */
     fun specs(): List<MindToolSpec>
     fun drive(conversation: MindConversation, why: String): WheelEnd
+    /** Driver 9.3: the same drive, in touch with the run around it. A wheel that needs none of that ignores [run]. */
+    fun drive(conversation: MindConversation, why: String, run: WheelRun): WheelEnd = drive(conversation, why)
+}
+
+/**
+ * Driver 9.3: what the run gives the wheel and hears back. Whoever drives, the owner's words, the time limit, the cost and
+ * the journal are the same.
+ */
+interface WheelRun {
+    /** What the owner said since the last turn. */
+    fun messages(): List<String> = emptyList()
+    /** Changes of the task since the last turn; each is a new goal version, already kept in the run. */
+    fun steers(): List<String> = emptyList()
+    /** Working time left; null when the owner set no limit. */
+    fun leftMs(): Long? = null
+    /** Time that went to waiting for the owner. */
+    fun waited(ms: Long) {}
+    /** One model call of the wheel, for the cost and the run record. */
+    fun spent(model: MindModel, reply: MindModelReply?, ms: Long) {}
+    /** One tool the wheel used, in a line. */
+    fun moved(line: String, ok: Boolean) {}
+    /** A turn ended: the run is kept, so it can go on after an interruption. */
+    fun turnEnded() {}
 }
 
 sealed interface WheelEnd {
@@ -154,6 +177,11 @@ class Conductor(
     private val firstOfficer: ((Effort) -> MindModel)? = null,
     private val runFence: RunWorkFence? = null,
     private val afterResume: () -> Unit = {},
+    /**
+     * Driver 9.3: a Mind run starts at the wheel. The first turn is already a move, instead of a plan for a screen nobody has
+     * seen yet; long routine work still goes to the crew, and a crew that is stuck gives the wheel back.
+     */
+    private val wheelFirst: Boolean = false,
 ) {
     private var profile = profile
     var score: Score = (start ?: Score.start(runId, profile.difficulty, goalText, clock())).copy(difficulty = profile.difficulty)
@@ -167,6 +195,12 @@ class Conductor(
     private var seenSeq = 0L
     private var handedOver = false
     private var usedWheel = false
+    /** How often a stuck crew gave the wheel back; past [MAX_RESCUES] the run stops and says so. */
+    private var rescues = 0
+    /** Finishes that were doubted; the next one follows a fresh look at what was missing. */
+    private var doubtedFinishes = 0
+    /** The controls the mind was shown last, so a ref it answers with is tied to the words it saw there. */
+    private var shown: Map<String, String> = emptyMap()
     private var replans = 0
     private val stepsRun = HashSet<String>()
     private var surprises = 0
@@ -243,6 +277,7 @@ class Conductor(
     fun run(): ConductorOutcome = try {
         publish()
         when {
+            resuming && driving() && score.plan == null -> startAtWheel("resumed", "The run was interrupted and resumed: the phone may have changed since")
             resuming -> {
                 currentStep()?.let(::retry)
                 wake(WakeKind.REPLAN, "resumed", "The run was interrupted and resumed: the phone may have changed since", null, screen = true)
@@ -253,6 +288,7 @@ class Conductor(
                     m.copy(state = MilestoneState.TODO, steps = m.steps.map { it.copy(state = StepState.TODO) })
                 })).event("recipe", "Started from a recipe: this request ran this way before and was checked", clock())
             }
+            driving() -> startAtWheel("start", "A new task")
             else -> plan(WakeKind.PLAN, "start", "A new task")
         }
         loop()
@@ -378,7 +414,7 @@ class Conductor(
             is StepOutcome.Halt -> {
                 retry(o.step)
                 when (val call = o.call) {
-                    is Breaker.Call.Stop -> end(RunEnd.FAILED, "Stopped: ${call.reason}.")
+                    is Breaker.Call.Stop -> if (!rescue(call.reason)) end(RunEnd.FAILED, "Stopped: ${call.reason}.")
                     is Breaker.Call.CheckIn -> checkIn(call.reason)
                     else -> wake(WakeKind.REPLAN, "stuck", "The crew is going round in circles", o.step, screen = true)
                 }
@@ -445,6 +481,8 @@ class Conductor(
 
     /** The owner sees one approval per consequential move from the code gates; here a run only checks it's not stuck. */
     private fun checkIn(reason: String) {
+        // Driver 9.3: Back and reopening the app threw away the page the run was on. The mind can look instead.
+        if (rescue(reason)) return
         // Alpha 144: first the recovery ladder (close what is in the way, Back, reopen the app), once per milestone. The
         // owner is asked only when that changed nothing.
         val milestone = currentStep()?.let { milestoneOf(it.id)?.id } ?: ""
@@ -469,6 +507,17 @@ class Conductor(
             if (handedOver) { breaker.checkedIn(); return }
         }
         end(RunEnd.GAVE_UP, "Couldn't finish: stuck on $reason. Continue to try again.")
+    }
+
+    /** The mind takes the wheel from a crew that is stuck. False when it can't: no wheel, or it did so too often. */
+    private fun rescue(reason: String): Boolean {
+        if (!driving() || rescues >= MAX_RESCUES) return false
+        rescues++
+        hitches = 0
+        breaker.checkedIn()
+        breaker.stepDone()
+        driveWheel("the crew is stuck on $reason")
+        return true
     }
 
     // ---- milestones ---------------------------------------------------------------------------------------------------
@@ -540,9 +589,11 @@ class Conductor(
         val notes = mutableListOf<String>()
         when (val call = breaker.wake(trigger)) {
             is Breaker.Call.CheckIn -> { checkIn(call.reason); return } // recovery or handover invalidated this wake
-            Breaker.Call.ChangeApproach -> notes += OneMindPrompt.CHANGE_APPROACH
+            Breaker.Call.ChangeApproach -> if (rescue("the 4th question in this part")) return else notes += OneMindPrompt.CHANGE_APPROACH
             else -> Unit
         }
+        // One quick answer got nothing going: looking and acting beats describing it to the crew once more.
+        if (kind == WakeKind.REPLAN && trigger in HITCHES && hitches >= 1 && rescue(reason)) return
         apply(think(kind, trigger, reason, screen, notes), step)
     }
 
@@ -587,6 +638,7 @@ class Conductor(
     private fun brief(kind: WakeKind, trigger: String, reason: String, screen: Boolean, notes: List<String>): Briefing.Brief {
         wakes++
         val evidence = if (screen || kind == WakeKind.PLAN) Briefing.Evidence(runCatching { crew.look(true) }.getOrNull()) else null
+        evidence?.screen?.let { s -> shown = s.controls.associate { it.ref to it.label } }
         val brief = Briefing.build(wakes, kind, trigger, reason, score, seenSeq, evidence, pendingNotes + notes)
         pendingNotes = emptyList()
         seenSeq = brief.lastSeq
@@ -696,7 +748,8 @@ class Conductor(
     }
 
     /** Applies a mind's decision. [step] is the step the wake was about, if any. */
-    private fun apply(reply: WakeReply, step: Step?) {
+    private fun apply(said: WakeReply, step: Step?) {
+        val reply = said.plan?.let { p -> said.copy(plan = pinned(p)) } ?: said
         if (++depth > MAX_DEPTH) { depth--; end(RunEnd.FAILED, "The mind kept answering without a usable decision.") }
         try {
             applyNotes(reply)
@@ -736,6 +789,13 @@ class Conductor(
             }
         } finally { depth-- }
     }
+
+    /** A ref counts only together with the words it stood for when the mind saw it; any other is dropped, and the target decides. */
+    private fun pinned(plan: Plan): Plan = plan.copy(milestones = plan.milestones.map { m -> m.copy(steps = m.steps.map { s ->
+        val ref = s.args[StepEngine.REF]
+        if (ref == null || s.args[StepEngine.REF_WORDS] != null) s
+        else shown[ref]?.takeIf { it.isNotBlank() }?.let { s.copy(args = s.args + (StepEngine.REF_WORDS to it)) } ?: s.copy(args = s.args - StepEngine.REF)
+    }) })
 
     /** Orders, facts and chosen reviews ride on any decision. */
     private fun applyNotes(reply: WakeReply) {
@@ -826,7 +886,11 @@ class Conductor(
                 Triple(code, yes, again)
             }
             if (!current(g)) { answer = null; continue }
-            if (doneConfirmed(code, predicate?.let(::strong) == true, yes, again)) {
+            com.cyclone.mobile.record.StepClock.event("finish") {
+                org.json.JSONObject().put("name", "check").put("code", code.name).put("yes", yes ?: org.json.JSONObject.NULL)
+                    .put("doubted", doubtedFinishes).put("log", crew.happened().size)
+            }
+            if (doneConfirmed(code, predicate?.let(::strong) == true, yes, again, lookedAgain = driving() && doubtedFinishes > 0)) {
                 if (runFence?.confirm(g) == false) { answer = null; continue }
                 score = score.event("done", "Done, and checked", clock())
                 end(RunEnd.DONE, answer ?: report())
@@ -837,9 +901,14 @@ class Conductor(
                 else -> "Nothing could confirm that the goal holds"
             }
             score = score.event("done_doubt", why, clock())
+            doubtedFinishes++
             if (!breaker.doneDoubt()) {
                 if (runFence?.confirm(g) == false) { answer = null; continue }
                 end(RunEnd.UNCONFIRMED, "Couldn't confirm: please check. ${answer ?: report()}")
+            }
+            if (driving()) {
+                driveWheel("$why. If something is missing, do that; if it was done, show it once and finish. Don't do anything twice")
+                return
             }
             wake(WakeKind.REPLAN, "done_doubt", "$why. Fix it, or explain and finish again.", null, screen = true)
             return
@@ -855,7 +924,29 @@ class Conductor(
 
     // ---- the wheel, the handover, steers ----------------------------------------------------------------------------
 
-    private fun driveWheel(why: String) {
+    /** True when this run's mind acts itself and uses the crew as its hands for routine work. */
+    private fun driving(): Boolean = wheelFirst && wheel != null && profile.difficulty == Difficulty.MIND
+
+    private fun startAtWheel(trigger: String, reason: String, notes: List<String> = emptyList()) {
+        // The wheel looks for itself, so this briefing carries the task and not a screen that is read again right away.
+        val brief = brief(WakeKind.WHEEL, trigger, reason, screen = false, notes = notes)
+        conversation.add(MindMessage.User(brief.text, brief.imageDataUrl, MindMessage.User.Origin.HARNESS))
+        driveWheel(reason, briefed = true)
+    }
+
+    private val wheelRun = object : WheelRun {
+        override fun messages(): List<String> = owner.messages().filter { it.isNotBlank() }
+            .onEach { score = score.event("owner", "The owner says: ${it.take(200)}", clock()) }
+
+        override fun steers(): List<String> = owner.steers().filter { it.isNotBlank() }.onEach(::newGoal)
+        override fun leftMs(): Long? = workingMs?.let { (it - (workedMs() - spentMs)).coerceAtLeast(0L) }
+        override fun waited(ms: Long) { waitedMs += ms.coerceAtLeast(0L) }
+        override fun spent(model: MindModel, reply: MindModelReply?, ms: Long) = record(WakeKind.WHEEL, model, reply, ms, reply != null)
+        override fun moved(line: String, ok: Boolean) { score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock()) }
+        override fun turnEnded() { publish(); checkpoint() }
+    }
+
+    private fun driveWheel(why: String, briefed: Boolean = false) {
         if (crew.revealUnresolved()) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
         val w = wheel ?: run {
             apply(think(WakeKind.REPLAN, "no_wheel", "The wheel isn't available in this run: write a plan for the crew instead."), currentStep())
@@ -864,12 +955,21 @@ class Conductor(
         awaitGlance()
         awaitFeed()
         usedWheel = true
-        wakes++
-        conversation.add(MindMessage.User("${OneMindPrompt.WHEEL_START}\nWhy: $why", origin = MindMessage.User.Origin.HARNESS))
+        if (!briefed) {
+            wakes++
+            // What the crew did since the mind last looked is news to it.
+            val news = score.events.filter { it.seq > seenSeq && it.kind != "ledger" }.takeLast(Briefing.MAX_EVENTS).joinToString("") { "\n- [${it.kind}] ${it.line}" }
+            conversation.add(MindMessage.User("${OneMindPrompt.WHEEL_START}\nWhy: $why" + if (news.isBlank()) "" else "\nSince you last looked:$news",
+                origin = MindMessage.User.Origin.HARNESS))
+        }
         score = score.event("wheel", "OneMind took the wheel: $why", clock())
         listener.onWake(WakeKind.WHEEL, "wheel", why)
         publish()
-        when (val e = runCatching { w.drive(conversation, why) }.getOrElse { WheelEnd.Failed("The wheel failed: ${it.message}") }) {
+        val end = runCatching { w.drive(conversation, why, wheelRun) }.getOrElse { WheelEnd.Failed("The wheel failed: ${it.message}") }
+        // The mind was there for all of it: its own moves are no news in the next briefing.
+        seenSeq = score.events.lastOrNull()?.seq ?: seenSeq
+        shown = emptyMap()
+        when (val e = end) {
             is WheelEnd.HandedBack -> {
                 score = score.event("wheel", "OneMind handed back to the crew", clock())
                 val reply = WakeReply.read(e.lines, goalText, "w$wakes.")
@@ -900,7 +1000,8 @@ class Conductor(
         seenSeq = 0
         currentMilestone = null
         listener.onNotice("Handed over to OneMind: $why")
-        plan(WakeKind.PLAN, "handover", "The Flash mind handed this task over: $why", listOf(summary))
+        if (driving()) startAtWheel("handover", "The Flash mind handed this task over: $why", listOf(summary))
+        else plan(WakeKind.PLAN, "handover", "The Flash mind handed this task over: $why", listOf(summary))
     }
 
     private fun steers() {
@@ -909,11 +1010,18 @@ class Conductor(
 
     /** Plan 38 / §5.5: a steer is a new goal version, and the plan must follow it. */
     private fun steer(text: String) {
-        score = score.steer(text, clock()).event("steer", "The owner changed the task: ${text.take(160)}", clock())
+        newGoal(text)
         currentStep()?.let(::retry)
         apply(think(WakeKind.REPLAN, "steer", "The owner changed the task (version ${score.goal.version}): $text").let { r ->
             if (r.kind == WakeReply.Kind.CONTINUE && r.plan != null) r.copy(kind = WakeReply.Kind.REPLAN) else r
         }, currentStep())
+    }
+
+    /** The new goal has its own proof: what proved the old one says nothing about it. */
+    private fun newGoal(text: String) {
+        score = score.steer(text, clock()).event("steer", "The owner changed the task: ${text.take(160)}", clock())
+        contractDone = null
+        score.plan?.let { score = score.copy(plan = it.copy(done = null)) }
     }
 
     // ---- glances ----------------------------------------------------------------------------------------------------
@@ -1115,7 +1223,11 @@ class Conductor(
 
     private fun systemPrompt(): String {
         val now = runCatching { situation() }.getOrDefault("")
-        return if (profile.difficulty == Difficulty.FLASH) OneMindPrompt.flash(now) else OneMindPrompt.mind(now)
+        return when {
+            profile.difficulty == Difficulty.FLASH -> OneMindPrompt.flash(now)
+            driving() -> OneMindPrompt.driver(now)
+            else -> OneMindPrompt.mind(now)
+        }
     }
 
     private fun publish() = runCatching { listener.onScore(score) }
@@ -1138,6 +1250,8 @@ class Conductor(
         private val HITCHES = setOf("missed", "previous_missed", "surprise", "drift", "divergence", "blocked", "popup", "unreadable")
         private val NEEDS_A_PLAN = setOf(WakeReply.Kind.CONTINUE, WakeReply.Kind.ADJUST, WakeReply.Kind.REPLAN, WakeReply.Kind.DETOUR, WakeReply.Kind.SKIP, WakeReply.Kind.RECALL)
         const val MAX_DETOURS = 3
+        /** How often a stuck crew may give the wheel back in one run. */
+        const val MAX_RESCUES = 6
         const val MAX_DEPTH = 8
         const val KEEP_RECENT = 6
         /** Plan 75: how often, and how long at most, a rate limit is waited out once no backup is left. */
@@ -1155,12 +1269,16 @@ class Conductor(
          * - a strong predicate that holds is done unless the DONE question says no;
          * - a weak one that holds ("the app is open") needs an answered yes;
          * - no predicate, or one code can't judge, needs a sure yes.
+         *
+         * Driver 9.3: [lookedAgain] is a finish after a first one was doubted and the mind went back to look. A sure yes then
+         * counts over a predicate the mind once guessed (a message is gone by the time it is checked), and a clear yes will do
+         * where code can't judge. Without a yes nothing changes: a second try alone proves nothing.
          */
-        fun doneConfirmed(code: Verdict, strong: Boolean, yes: Double?, again: Verdict? = null): Boolean = when (code) {
-            Verdict.MISSED -> false
+        fun doneConfirmed(code: Verdict, strong: Boolean, yes: Double?, again: Verdict? = null, lookedAgain: Boolean = false): Boolean = when (code) {
+            Verdict.MISSED -> lookedAgain && yes != null && yes >= FusedBoard.SURE
             // Plan 75 alpha 148: a strong proof with no model's answer needs to hold again on a fresh read (see finish).
             Verdict.HELD -> if (strong) (yes?.let { it >= FusedBoard.YES } ?: (again == Verdict.HELD)) else yes != null && yes >= FusedBoard.YES
-            Verdict.UNKNOWN -> yes != null && yes >= FusedBoard.SURE
+            Verdict.UNKNOWN -> yes != null && yes >= if (lookedAgain) FusedBoard.CONFIRM else FusedBoard.SURE
         }
 
         /**

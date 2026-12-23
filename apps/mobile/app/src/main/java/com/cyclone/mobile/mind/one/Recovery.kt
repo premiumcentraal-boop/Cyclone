@@ -26,6 +26,8 @@ import org.json.JSONObject
 class Recovery(
     private val look: () -> StepScreen?,
     private val hands: (name: String, args: JSONObject) -> MindToolResult,
+    /** False when Back would close the page the task itself just opened: that loses the work instead of freeing it. */
+    private val mayGoBack: () -> Boolean = { true },
 ) {
     /** What it did ("closed \"Not now\""), or null when nothing on the ladder changed the screen. */
     fun attempt(): String? {
@@ -39,7 +41,7 @@ class Recovery(
         val app = start.packageName.takeUnless { Surfaces.launcher(it) }
         // Back can throw away what someone typed: with text in a field, only reopening is tried.
         val typed = start.controls.any { it.editable && !it.value.isNullOrBlank() }
-        if (!typed && call("back", JSONObject()).ok) {
+        if (!typed && mayGoBack() && call("back", JSONObject()).ok) {
             val after = look()
             if (after != null && moved(start, after) && (app == null || after.packageName == app)) return "pressed Back"
         }

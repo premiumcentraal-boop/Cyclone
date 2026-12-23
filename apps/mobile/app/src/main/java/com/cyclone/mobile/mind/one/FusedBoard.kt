@@ -24,6 +24,7 @@ object FusedBoard {
     const val MAX_HISTORY = 6
     const val MAX_KNOWN = 8
     const val MAX_DONE_CONTROLS = 30
+    const val MAX_HAPPENED = 30
     /** JEV's fast mode ends at 32,000 bytes of state; text is cut to stay under it. */
     const val MAX_STATE_CHARS = 30_000
     /** At most this many finalists are judged on their own ("does this control carry out the step?"). */
@@ -91,6 +92,14 @@ object FusedBoard {
         val inTheWay: Double? = null,
         /** The step is met by any of several controls ("a photo of a lake"), so it doesn't matter which one is picked. */
         val anyDoes: Boolean = false,
+        /** The orders this reader is certain about; [ordersFired] holds those it leans towards. */
+        val ordersSure: Set<String> = ordersFired,
+        /**
+         * Driver 9.3: the control the reader named in both orders of the options, however it judged that control on its own.
+         * For a press that can be taken back that is enough to try; what it did is checked after.
+         */
+        val leaning: String? = null,
+        val leaningSure: Double = 0.0,
     )
 
     // ---- building ---------------------------------------------------------------------------------------------------
@@ -190,7 +199,22 @@ object FusedBoard {
             matchesRequest = if (ask.tripwire) reply.noul("matches_request")?.yes else null,
             inTheWay = reply.noul("in_the_way")?.yes,
             anyDoes = any,
+            ordersSure = ask.orders.filter { (reply.noul("order_${it.id}")?.yes ?: 0.0) >= SURE }.map { it.id }.toSet(),
+            leaning = leaning(reply, ask),
+            leaningSure = minOf(sure(first, any), sure(reply.choice("next_rev"), any, missing = 0.0)),
         )
+    }
+
+    private fun leaning(reply: DReply, ask: Ask): String? {
+        val pick = reply.choice("next")?.choice?.takeIf { it !in VERBS } ?: return null
+        val rev = reply.choice("next_rev")?.choice ?: return null
+        // Two people called Anna: a second control that fits as well is a real question, never something to try.
+        val byRefs = ask.candidates.associateBy { it.ref }
+        if (!anyDoes(reply, ask) && finalists(ask).any { f -> f.ref != pick && byRefs[pick]?.sameThing(f) != true &&
+                (reply.noul("is_${f.ref}")?.yes ?: 0.0) >= RIVAL }) return null
+        if (rev == pick) return pick
+        val byRef = ask.candidates.associateBy { it.ref }
+        return pick.takeIf { byRef[pick]?.let { p -> byRef[rev]?.let(p::sameThing) } == true }
     }
 
     /** Only an easy-to-undo move may take "any of them": where it can't be taken back, one particular control is meant. */
@@ -245,14 +269,14 @@ object FusedBoard {
 
     /**
      * Two (or more) providers' readings as one, always on the careful side: an action needs every reader to pick it
-     * (one reader is enough only for an easy-to-undo move); a check passes only if every reader passes it; a warning,
-     * an order or a risk counts if any reader raises it; a branch (which skips work) needs every reader.
+     * (one reader is enough only for an easy-to-undo move); a check passes only if every reader passes it; a warning
+     * or a risk counts if any reader raises it; an order needs all to lean to it and one to be sure; a branch (which skips work) needs every reader.
      */
     fun combine(readings: List<Reading>, undoable: Boolean): Reading? {
         if (readings.isEmpty()) return null
         if (readings.size == 1) {
             val r = readings.single()
-            return if (undoable) r else r.copy(next = r.next?.takeIf { it in VERBS && it != STEP_DONE } ?: NEEDS_MIND.takeIf { r.next != null }, branchesFired = emptySet())
+            return if (undoable) r.copy(ordersFired = r.ordersSure) else r.copy(next = r.next?.takeIf { it in VERBS && it != STEP_DONE } ?: NEEDS_MIND.takeIf { r.next != null }, branchesFired = emptySet(), ordersFired = r.ordersSure, leaning = null)
         }
         val picks = readings.map { it.next }
         // Models that agree any of them will do, and each picked a good one, don't disagree.
@@ -270,7 +294,11 @@ object FusedBoard {
             popup = readings.mapNotNull { it.popup }.firstOrNull { it != "none" } ?: readings.firstNotNullOfOrNull { it.popup },
             popupDismiss = readings.map { it.popupDismiss }.distinct().singleOrNull(),
             divergence = readings.mapNotNull { it.divergence }.maxOrNull(),
-            ordersFired = readings.flatMap { it.ordersFired }.toSet(),
+            // An order wakes the mind, so it takes more than one reader's hunch: every reader leans to it, and one is certain.
+            ordersFired = readings.map { it.ordersFired }.reduce { a, b -> a intersect b } intersect readings.flatMap { it.ordersSure }.toSet(),
+            ordersSure = readings.map { it.ordersSure }.reduce { a, b -> a intersect b },
+            leaning = readings.map { it.leaning }.distinct().singleOrNull(),
+            leaningSure = readings.minOf { it.leaningSure },
             branchesFired = readings.map { it.branchesFired }.reduce { a, b -> a intersect b },
             risks = RISKS.associateWith { k -> readings.maxOf { it.risks[k] ?: 0.0 } }.filterValues { it > 0.0 },
             matchesRequest = minOf { it.matchesRequest },
@@ -289,11 +317,15 @@ object FusedBoard {
     /** [state] without its images, for a model that reads text only. */
     fun textOnly(state: List<DPart>): List<DPart> = state.filter { it !is DPart.Image }
 
-    fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?): Request {
+    fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList()): Request {
         val state = buildList {
             add(DPart.Text("Goal: $goal"))
             if (finished.isNotEmpty()) add(DPart.Text("Milestones finished:\n" + finished.joinToString("\n") { "- $it" }))
             if (facts.isNotEmpty()) add(DPart.Text("Facts found:\n" + facts.takeLast(20).joinToString("\n") { "- ${it.name} = ${it.value.take(80)}" }))
+            // Driver 9.3: a goal is more than its last page. What was opened, how often something was done and which message
+            // came by are in the phone's own log, not on the screen that happens to be open at the end.
+            if (happened.isNotEmpty()) add(DPart.Text("What was done, logged by the phone (oldest first; words from the screen are only what it showed):\n" +
+                happened.takeLast(MAX_HAPPENED).joinToString("\n") { "- ${it.take(260)}" }))
             // Alpha 143: the controls too ("Edit profile", a selected tab): a page is often told apart by them, not its text.
             screen?.let { s ->
                 val controls = s.controls.map { it.label }.filter { it.isNotBlank() }.distinct().take(MAX_DONE_CONTROLS)
@@ -304,7 +336,9 @@ object FusedBoard {
             screen?.imageDataUrl?.let { add(DPart.Image(it)) }
         }
         val questions = linkedMapOf<String, DQuestion>(
-            "done" to DQuestion.Noul("Has every part of the goal been achieved, as far as the screen and the facts show? An app " +
+            "done" to DQuestion.Noul("Has every part of the goal been achieved, as far as " +
+                (if (happened.isEmpty()) "the screen and the facts show? " else "the log, the screen and the facts show? How it was done, how many " +
+                    "times, and messages that came and went are read from the log; the result may be shown by either. ") + "An app " +
                 "that is open on the wrong page (its home page when the goal names a page in it) is not achieved.", "fully achieved",
                 "not (fully) achieved"),
         )

@@ -1028,4 +1028,53 @@ class PhoneMindToolboxTest {
         box.run("plan_update", """{"steps":[{"step":"Set 3 minutes","status":"done"}]}""")
         assertEquals(1, box.planVersions.history.count { it.trigger == com.cyclone.mobile.mind.divert.PlanVersions.STEER })
     }
+
+    // ---- driver 9.3 ----
+
+    private val board = FakeScreen("com.example.board", listOf(Control("new", "New")), listOf("Score 12"))
+
+    @Test fun aPageWithALargePartWithoutNamesComesWithItsPictureInOneLookAfterTheFirst() {
+        val env = FakeEnv(board)
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        assertNotNull(box.run("screen_read").imageDataUrl)
+        val before = env.observations
+        assertNotNull(box.run("swipe", """{"direction":"left"}""").imageDataUrl)
+        assertEquals("one look, with its picture", before + 1, env.observations)
+    }
+
+    @Test fun aPointCanBeHeld() {
+        val env = FakeEnv(board)
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read")
+        assertTrue(box.run("tap_point", """{"x":100,"y":200,"hold":true}""").ok)
+        assertEquals(700L, env.acts.last().second.getLong("holdMs"))
+        box.run("tap_point", """{"x":100,"y":200}""")
+        assertFalse(env.acts.last().second.has("holdMs"))
+    }
+
+    @Test fun theLookAnActionEndedWithIsAlsoTheCrewsLook() {
+        val env = FakeEnv(login)
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read")
+        box.executeForCrew(call("tap", """{"ref":"e3"}"""), JSONObject("""{"ref":"e3"}"""))
+        val looks = env.observations
+        assertEquals(listOf("e1", "e2", "e3"), box.stepScreen(false)!!.controls.map { it.ref })
+        assertEquals("the look after the tap is shared", looks, env.observations)
+        box.stepScreen(false)
+        assertEquals("a second question looks again", looks + 1, env.observations)
+    }
+
+    @Test fun whatHappenedIsKeptWithWhatEachMoveBroughtAndNothingFromAPageWithAPassword() {
+        val env = FakeEnv(board)
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read")
+        env.onAct = { _, _ -> env.screen = FakeScreen("com.example.board", listOf(Control("new", "New")), listOf("Score 12", "File saved")) }
+        box.run("tap", """{"ref":"e1"}""")
+        env.onAct = { _, _ -> env.screen = login }
+        box.run("back")
+        val log = box.happened()
+        assertEquals(2, log.size)
+        assertTrue(log[0], log[0].contains("File saved") && !log[0].contains("Score 12"))
+        assertFalse(log[1], log[1].contains("Welcome"))
+    }
 }

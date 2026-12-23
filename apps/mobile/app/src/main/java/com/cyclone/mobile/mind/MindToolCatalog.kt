@@ -118,9 +118,10 @@ internal object MindToolCatalog {
             objectSchema("ref" to REF, "shape" to string("A shape to draw.", listOf("circle", "check", "underline", "zigzag", "scribble", "signature-style")),
                 "strokes" to JSONObject().put("type", "array").put("description", "Instead of shape: lines, each a list of [x, y] from 0 to 1 inside the box."),
                 required = listOf("ref"))),
-        MindToolSpec("tap_point", "Tap a point of the last screenshot, for things that have no ref (unlabelled icons, images, games, maps). Use refs whenever one exists.",
+        MindToolSpec("tap_point", "Tap a point of the last screenshot, for things that have no ref (unlabelled icons, images, games, maps). Use refs whenever one exists. " +
+            "With hold it presses and holds there, which opens a menu on many pictures and items.",
             objectSchema("x" to integer("Pixels from the left of the screenshot."), "y" to integer("Pixels from the top of the screenshot."),
-                required = listOf("x", "y"))),
+                "hold" to boolean("Press and hold instead of a tap."), required = listOf("x", "y"))),
         MindToolSpec("type_text", "Replace the text in a text field. Not for passwords, codes or card numbers (use vault_fill). " +
             "Set press_enter to submit, e.g. to search. If a ref is refused, tap the box (tap or tap_point), then type_text with focused=true and no ref.",
             objectSchema("ref" to REF, "text" to string("The full text the field should contain."),

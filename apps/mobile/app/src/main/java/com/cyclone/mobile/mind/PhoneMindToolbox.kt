@@ -203,12 +203,63 @@ class PhoneMindToolbox(
     }
 
     override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult = StepClock.step(call.name) {
+        val shown = screen?.let(MindScreen::textLines).orEmpty()
         executeStep(call, arguments).also { done ->
+            keepMove(call.name, done, shown)
             StepClock.say("ok", done.ok)
             StepClock.say("changed", done.changedScreen)
             if (done.ownerWaitMs > 0) StepClock.say("ownerMs", done.ownerWaitMs)
             if (!done.ok) StepClock.say("why", done.brief.take(200))
         }
+    }
+
+    // ---- driver 9.3: what happened, as the phone saw it ----------------------------------------------------------------
+
+    private val moves = ArrayDeque<String>()
+
+    /**
+     * The moves of this run and what each one brought on screen, oldest first. A message that shows for three seconds is as
+     * good a proof as a page that stays, but only if somebody wrote it down.
+     */
+    fun happened(): List<String> = synchronized(moves) { moves.toList() }
+
+    private fun keepMove(tool: String, done: MindToolResult, before: List<String>) {
+        if (tool !in KEPT_MOVES) return
+        val page = screen
+        val private = page == null || refs.all().any { it.password }
+        val appeared = if (private || !done.ok) emptyList() else MindScreen.textLines(page!!).filter { it !in before }.take(NEW_LINES).map { it.take(70) }
+        val what = done.brief.substringBefore(" — ").take(140) + (if (done.ok) "" else " (not done)") +
+            page?.let { " [${appLabel(it.packageName) ?: it.packageName}]" }.orEmpty()
+        synchronized(moves) {
+            moves.addLast(what + if (appeared.isEmpty()) "" else "; new on screen: " + appeared.joinToString(" / "))
+            while (moves.size > MAX_MOVES) moves.removeFirst()
+        }
+    }
+
+    /** True while the crew carries out a step: it asks for its own look and picture, so the tools don't take one for it. */
+    @Volatile private var crewAtWork = false
+
+    /** One step for the crew: the same tools, checks and approvals, without a picture nobody reads. */
+    fun executeForCrew(call: MindToolCall, arguments: JSONObject): MindToolResult {
+        crewAtWork = true
+        try { return execute(call, arguments) } finally { crewAtWork = false }
+    }
+
+    /** True from the look an action ended with until the crew has used it. */
+    private var toolLooked = false
+
+    /** The last page had a large part without names, so the next look brings its picture at once. */
+    private var pictureTells = false
+
+    private fun unnamed(page: AgentPageCard): Boolean {
+        val height = page.pageEvidence.optInt("captureHeight")
+        val controls = env.allControls().ifEmpty { page.controls }
+        // No picture is kept of a page with a password, so there is no use in taking one.
+        if (controls.any { it.evidence.optBoolean("password") }) return false
+        val spans = controls.filter { it.label.isNotBlank() }
+            .mapNotNull { it.evidence.optJSONObject("bounds")?.let { b -> b.optInt("top") to b.optInt("bottom") } }
+        val lines = page.pageText.optJSONArray("lines")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optInt("y") } }.orEmpty()
+        return UnnamedArea.tells(height, spans, lines)
     }
 
     private fun executeStep(call: MindToolCall, arguments: JSONObject): MindToolResult {
@@ -456,10 +507,17 @@ class PhoneMindToolbox(
     }
 
     private fun observeAndRender(header: String?, image: Boolean = false): MindToolResult {
-        var observed = StepClock.time("look") { if (image) env.observeWithImage(goal) else env.observe(goal) }
+        val pictured = image || pictureTells && !crewAtWork
+        var observed = StepClock.time("look") { if (pictured) env.observeWithImage(goal) else env.observe(goal) }
+        // A read that came with a picture and failed is no reason to know nothing: the text alone will do.
+        if (observed.page == null && pictured && !image) observed = StepClock.time("look") { env.observe(goal) }
         // Screens that accessibility cannot describe (games, canvases, some web views) come with a picture right away.
         val weak = observed.page?.let { !it.treeUseful || env.allControls().ifEmpty { it.controls }.isEmpty() } == true
-        if (!image && weak) StepClock.time("look") { env.observeWithImage(goal) }.takeIf { it.page != null }?.let { observed = it }
+        if (!pictured && weak && !crewAtWork) StepClock.time("look") { env.observeWithImage(goal) }.takeIf { it.page != null }?.let { observed = it }
+        observed.page?.let { seen ->
+            pictureTells = !weak && !crewAtWork && unnamed(seen)
+            if (pictureTells && !pictured) StepClock.time("look") { env.observeWithImage(goal) }.takeIf { it.page != null }?.let { observed = it }
+        }
         val page = observed.page ?: return MindToolResult(
             listOfNotNull(header, "The screen could not be read: ${observed.failure?.message ?: "unknown reason"}.").joinToString("\n"),
             // Alpha 93: the brief names the failure, not the header ("Screenshot … attached." logged as failed misled).
@@ -494,14 +552,18 @@ class PhoneMindToolbox(
      */
     fun stepScreen(image: Boolean = false): com.cyclone.mobile.mind.one.StepScreen? {
         if (!allowed()) return null
-        val observed = StepClock.time("look") { if (image) env.observeWithImage(goal) else env.observe(goal) }
-        val page = observed.page ?: return null
-        val bound = bind(page)
+        // The tool that just acted has looked already: that is this look, not a reason for another one.
+        val shared = screen?.takeIf { !image && toolLooked && fresh && System.currentTimeMillis() - observedAtMs in 0 until SHARED_LOOK_MS }
+        val observed = if (shared != null) null else StepClock.time("look") { if (image) env.observeWithImage(goal) else env.observe(goal) }
+        toolLooked = false
+        if (shared != null) StepClock.time("shared") {}
+        val page = shared ?: observed?.page ?: return null
+        val bound = if (shared != null) refs.all() else bind(page)
         val label = appLabel(page.packageName)
         val sensitive = bound.any { it.password } || runCatching { com.cyclone.mobile.mind.pilot.Pilot.keepOff(page.packageName, label) }.getOrDefault(false)
-        val png = observed.image?.optString("pngBase64")?.takeIf { it.isNotBlank() }
+        val png = observed?.image?.optString("pngBase64")?.takeIf { it.isNotBlank() }
         val shot = if (sensitive || png == null) null else runCatching { prepareShot(page, bound, png, observed.image!!) }.getOrNull()
-        if (image && shot == null) StepClock.say("noPicture", if (sensitive) "private screen" else whyNoPicture(observed.image))
+        if (image && shot == null) StepClock.say("noPicture", if (sensitive) "private screen" else whyNoPicture(observed?.image))
         return com.cyclone.mobile.mind.one.StepScreen(
             packageName = page.packageName,
             appLabel = label ?: page.packageName,
@@ -870,8 +932,12 @@ class PhoneMindToolbox(
             return MindToolResult.error("The point must be inside the ${size.first}×${size.second} screenshot.")
         }
         val params = JSONObject().put("x", (x * scale.first).toInt()).put("y", (y * scale.second).toInt())
+        val hold = arguments.optBoolean("hold")
+        if (hold) params.put("holdMs", POINT_HOLD_MS)
         val layoutBefore = screen?.legacyPage?.let { it.packageName to it.structuralKey }
-        val result = act("phone.tap_point", params, "Tapped the point ($x, $y) of the screenshot")
+        val result = act("phone.tap_point", params, (if (hold) "Held" else "Tapped") + " the point ($x, $y) of the screenshot")
+        // The page came back with a new picture: the next point is one of that.
+        if (result.imageDataUrl != null) return result
         // Points belong to the screenshot they were read from. Alpha 92: while the page's layout is the same (a keypad,
         // a list that didn't move), the screenshot stays valid for the next tap_point instead of costing a new look.
         val layoutAfter = screen?.legacyPage?.let { it.packageName to it.structuralKey }
@@ -1366,6 +1432,7 @@ class PhoneMindToolbox(
         val ok = okOverride ?: (envelope?.androidExecutionOk == true)
         invalidate()
         val result = observeAndRender(header)
+        toolLooked = result.ok
         // Plan 21 (Hands): a tap that opened the keyboard changes nothing the fingerprint sees, but it is progress.
         val focus = if (ok && tool in TAP_TOOLS) focusedField() else null
         val text = focus?.let { result.text.replaceFirst(header, "$header $it") } ?: result.text
@@ -2294,6 +2361,15 @@ class PhoneMindToolbox(
 
     companion object {
         private const val MAX_FINISH_REJECTIONS = 2
+        private const val POINT_HOLD_MS = 700L
+        /** How long the look a tool ended with still counts as the look that follows it. */
+        private const val SHARED_LOOK_MS = 250L
+        private const val MAX_MOVES = 40
+        private const val NEW_LINES = 4
+        /** What a run did, as far as it matters for whether it is done. */
+        private val KEPT_MOVES = setOf("tap", "tap_sequence", "tap_point", "long_press", "double_tap", "drag", "draw", "zoom", "swipe", "scroll",
+            "type_text", "press_enter", "back", "home", "open_app", "open_link", "open_settings", "open_notification", "go_to", "wait",
+            "set_timer", "set_alarm", "calendar_add", "reply_notification", "port_send", "vault_fill", "owner_fill")
         private const val DEVICE_POLL_MS = 1_000L
         private const val MAX_MARKS = 60
         private const val MAX_VALUE_FIELDS = 8

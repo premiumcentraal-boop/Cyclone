@@ -87,12 +87,19 @@ object AndroidMinds {
               freshAfterResume: () -> String? = { null }): Wheel = object : Wheel {
         override fun specs(): List<MindToolSpec> = toolbox.specs() + PLAN_WRITE
 
-        override fun drive(conversation: MindConversation, why: String): WheelEnd {
+        override fun drive(conversation: MindConversation, why: String): WheelEnd = drive(conversation, why, object : WheelRun {})
+
+        override fun drive(conversation: MindConversation, why: String, run: WheelRun): WheelEnd {
+            val circles = Circles()
+            // The first turn starts from the screen as it is, not from a call to go and look at it.
+            runCatching(freshAfterResume).getOrNull()?.let {
+                conversation.add(com.cyclone.mobile.mind.MindMessage.User("The screen now:\n$it", origin = com.cyclone.mobile.mind.MindMessage.User.Origin.HARNESS))
+            }
             var lines: String? = null
             val hands = object : MindToolbox by toolbox {
                 override fun specs(): List<MindToolSpec> = toolbox.specs() + PLAN_WRITE
                 override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult {
-                    if (call.name != PLAN_WRITE.name) return toolbox.execute(call, arguments)
+                    if (call.name != PLAN_WRITE.name) return circles.watch(call, arguments, toolbox.execute(call, arguments))
                     val text = arguments.optString("lines")
                     if (PlanLines.read(text, "The rest").plan() == null) return MindToolResult.error("No step lines in that plan; write at least one step line.")
                     lines = text
@@ -100,9 +107,20 @@ object AndroidMinds {
                 }
             }
             val chars = (compactAt.tokens ?: OFF_TOKENS) * Compactor.CHARS_PER_TOKEN
-            val budget = MindBudget(maxContextChars = chars, workspaceChars = chars)
-            val outcome = MindLoop(primary, backup, hands, budget, listener, cancelled = cancelled, paused = paused,
+            val budget = MindBudget(maxContextChars = chars, workspaceChars = chars).let { b -> run.leftMs()?.let { b.copy(workingMs = it) } ?: b }
+            val told = object : MindListener by listener {
+                override fun onToolResult(turn: Int, call: MindToolCall, result: MindToolResult) {
+                    listener.onToolResult(turn, call, result)
+                    run.moved(result.brief, result.ok)
+                }
+                // The run keeps its own journal: this loop knows only its own turns and time.
+                override fun checkpoint(checkpoint: com.cyclone.mobile.mind.MindCheckpoint) = run.turnEnded()
+            }
+            val from = System.currentTimeMillis()
+            val outcome = MindLoop(Counted(primary, run), backup?.let { Counted(it, run) }, hands, budget, told, cancelled = cancelled,
+                ownerMessages = run::messages, ownerSteers = run::steers, paused = paused,
                 handBack = { lines != null }, runFence = runFence, freshAfterResume = freshAfterResume, closeFenceOnFinish = false).run(conversation)
+            run.waited(System.currentTimeMillis() - from - outcome.workingMs)
             return when (outcome.status) {
                 MindStatus.HANDED_BACK -> WheelEnd.HandedBack(lines.orEmpty())
                 MindStatus.COMPLETED -> WheelEnd.Finished(outcome.summary, outcome.evidence)
@@ -114,6 +132,15 @@ object AndroidMinds {
         }
     }
 
+    /** Every call of the wheel counts for the run's cost and time, also one that failed. */
+    private class Counted(private val model: MindModel, private val run: WheelRun) : MindModel by model {
+        override fun complete(request: com.cyclone.mobile.mind.MindModelRequest): com.cyclone.mobile.mind.MindModelReply {
+            val from = System.currentTimeMillis()
+            var reply: com.cyclone.mobile.mind.MindModelReply? = null
+            try { return model.complete(request).also { reply = it } } finally { run.spent(model, reply, System.currentTimeMillis() - from) }
+        }
+    }
+
     /** "Off" compacts only near the model's own limit. */
     const val OFF_TOKENS = 400_000
 
@@ -121,6 +148,7 @@ object AndroidMinds {
     fun crew(toolbox: PhoneMindToolbox, key: String, ledger: Ledger, zdr: Boolean, breaker: Breaker, memory: MoveMemory?,
              runFence: RunWorkFence? = null, driverActive: () -> Boolean): Crew =
         EngineCrew(AndroidCrew.eyes(toolbox), AndroidCrew.board(key, ledger, zdr, runFence = runFence),
-            AndroidCrew.doneBoard(key, ledger, zdr, runFence = runFence), toolbox, breaker,
-            memory = memory, now = android.os.SystemClock::uptimeMillis, driverActive = driverActive)
+            AndroidCrew.doneBoard(key, ledger, zdr, runFence = runFence), object : MindToolbox by toolbox {
+                override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult = toolbox.executeForCrew(call, arguments)
+            }, breaker, memory = memory, now = android.os.SystemClock::uptimeMillis, driverActive = driverActive, log = toolbox::happened)
 }

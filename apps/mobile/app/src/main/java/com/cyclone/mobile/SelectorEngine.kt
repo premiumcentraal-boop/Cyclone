@@ -89,6 +89,8 @@ object SelectorEngine {
                 SelectorMatch(node, score, reasons)
             }
         }.sortedWith(compareByDescending<SelectorMatch> { it.score }
+            // Ten "Save" buttons match "Save" equally well: the one that was chosen is the one nearest to where it was seen.
+            .thenBy { m -> selector.seenAt?.let { (x, y) -> abs(m.node.bounds.centerX - x) + abs(m.node.bounds.centerY - y) } ?: 0f }
             .thenBy { it.node.depth }
             .thenBy { it.node.bounds.top }
             .thenBy { it.node.bounds.left })

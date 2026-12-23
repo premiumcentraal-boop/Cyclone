@@ -15,7 +15,7 @@ internal class Driver84(
 ) {
     companion object {
         /** The driver as a whole (looking, waiting, pressing, thinking), written into every run record. 9.2 keeps 8.4's checks in this file. */
-        const val VERSION = "9.2"
+        const val VERSION = "9.3"
         private const val MAX_OBSERVATIONS = 3
         private const val LEASE_MS = 1_000L
         private const val READBACK_LIMIT_MS = 6_500L

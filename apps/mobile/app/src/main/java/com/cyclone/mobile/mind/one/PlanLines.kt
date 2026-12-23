@@ -54,6 +54,8 @@ object PlanLines {
         val action = j.optString("step").trim().lowercase()
         if (!ACTION.matches(action)) return null
         val args = j.optJSONObject("args")?.let { a -> a.keys().asSequence().associateWith { a.optString(it) } }.orEmpty()
+        // "ref" names a control of the screen the mind was shown. It may stand beside the target or among the args.
+        val ref = j.optString("ref").ifBlank { args[StepEngine.REF].orEmpty() }.trim().lowercase().takeIf { REF.matches(it) }
         val slots = j.optJSONObject("slots")?.let { a -> a.keys().asSequence().associateWith { a.optString(it) } }.orEmpty()
         val branches = j.optJSONArray("if")?.let { a ->
             (0 until a.length()).mapNotNull { i ->
@@ -76,7 +78,7 @@ object PlanLines {
             id = j.optString("id").takeIf { STEP_ID.matches(it) } ?: nextStepId(),
             action = action,
             target = j.optString("target").takeIf { it.isNotBlank() }?.take(160),
-            args = args,
+            args = (args - StepEngine.REF - StepEngine.REF_WORDS) + listOfNotNull(ref?.let { StepEngine.REF to it }),
             expect = j.optJSONObject("expect")?.let(ExpectCodec::decode),
             risk = risk,
             slots = slots,
@@ -204,6 +206,7 @@ object PlanLines {
     private val LISTS = listOf("steps", "milestones", "plan", "lines", "orders", "facts")
 
     private val ACTION = Regex("^[a-z][a-z0-9_]{1,40}$")
+    private val REF = Regex("^e\\d{1,4}$")
     private val STEP_ID = Regex("^[a-z0-9_.-]{1,24}$")
     private val FACT_NAME = Regex("^[a-z][a-z0-9_]{0,40}$")
     const val MAX_STEPS_PER_MILESTONE = 30

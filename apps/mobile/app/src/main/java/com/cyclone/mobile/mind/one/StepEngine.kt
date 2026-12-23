@@ -113,6 +113,16 @@ class StepEngine(
             }
         }
 
+        // Driver 9.3: the mind looked at this screen and named the control itself. Asking smaller models whether it was right
+        // costs a call and answers nothing; risk, barrier and approval all still follow in actOnRef.
+        named(step, screen)?.let { control ->
+            if (step.action !in TRIPWIRE_ACTIONS || step.action == "type_text") {
+                pendingVerify = null
+                return if (riskOf(step, control.label) == Risk.UNDOABLE) actOnRef(step, control, screen, score, rung = 0)
+                else StepOutcome.AtBarrier(step, control.ref, control.label)
+            }
+        }
+
         // Rung 0: a target that matches exactly one control (typing always goes past the tripwire questions).
         codeTarget(step, screen)?.let { control ->
             val risk = riskOf(step, control.label)
@@ -156,13 +166,26 @@ class StepEngine(
 
     // ---- deciding ---------------------------------------------------------------------------------------------------
 
-    private fun decide(step: Step, r: FusedBoard.Reading, screen: StepScreen, score: Score, rung: Int, tripwire: Boolean, popups: Int): StepOutcome {
+    private fun decide(step: Step, said: FusedBoard.Reading, screen: StepScreen, score: Score, rung: Int, tripwire: Boolean, popups: Int): StepOutcome {
+        // Driver 9.3: every reader named the same control whichever way the options were laid out, and only the question about
+        // that control alone was in doubt. A press that can be taken back is tried then: what it does tells more than a doubt.
+        val r = if (step.risk == Risk.UNDOABLE && !tripwire && said.doubt != null && said.leaning != null && said.leaningSure >= FusedBoard.ACT_SURE &&
+            screen.controls.any { it.ref == said.leaning && riskOf(step, it.label) == Risk.UNDOABLE })
+            said.copy(next = said.leaning, nextSure = said.leaningSure, doubt = null).also { record("advice", "Went on although ${said.doubt}") } else said
+        // A page may look different from what the plan pictured. That is no reason to stop when every reader names the same
+        // control for this step, surely and without a doubt, and its press can be taken back: what it does is checked after.
+        val knowsTheWay = step.risk == Risk.UNDOABLE && !tripwire && r.doubt == null && r.nextSure >= FusedBoard.ACT_SURE &&
+            screen.controls.any { it.ref == r.next }
         // What the last step should have done comes first: a false postcondition is a surprise for the mind.
         pendingVerify?.let { (prev, expect) ->
             val held = r.verified
             if (held != null) {
                 pendingVerify = null
-                if (held < FusedBoard.YES) return StepOutcome.PreviousMissed(prev, expect)
+                if (held < FusedBoard.YES) {
+                    // The next control is there and clear, so the step before it did bring the run here.
+                    if (!knowsTheWay || held < 1 - FusedBoard.SURE) return StepOutcome.PreviousMissed(prev, expect)
+                    record("advice", "Went on although ${ExpectCheck.describe(expect).take(120)} was doubted: the next control is there")
+                }
             }
         }
         // Something over part of the page is only in the way when it covers what this step needs.
@@ -187,16 +210,12 @@ class StepEngine(
         }
         r.ordersFired.firstOrNull()?.let { return StepOutcome.OrderFired(step, it) }
         r.branchesFired.minOrNull()?.let { i -> step.branches.getOrNull(i)?.let { b -> return StepOutcome.Branched(step, b.then, b.condition) } }
-        // A page may look different from what the plan pictured. That is no reason to stop when every reader names the same
-        // control for this step, surely and without a doubt, and its press can be taken back: what it does is checked after.
-        val knowsTheWay = step.risk == Risk.UNDOABLE && !tripwire && r.doubt == null && r.nextSure >= FusedBoard.ACT_SURE &&
-            screen.controls.any { it.ref == r.next }
         if ((r.surprise ?: 0.0) >= FusedBoard.SURE) {
             if (!knowsTheWay) return StepOutcome.NeedsMind(step, "surprise", "The screen is not what the plan expected")
             record("surprise", "Unexpected screen, but the step's control is clear: going on")
         }
-        if ((r.fitsPlan ?: 1.0) < 1 - FusedBoard.SURE) return StepOutcome.NeedsMind(step, "drift", "The screen doesn't fit the step")
-        if ((r.divergence ?: 0) >= 2) return StepOutcome.NeedsMind(step, "divergence", "The run looks ${FusedBoard.DIVERGENCE[r.divergence!!].replace('_', ' ')}")
+        if ((r.fitsPlan ?: 1.0) < 1 - FusedBoard.SURE && !knowsTheWay) return StepOutcome.NeedsMind(step, "drift", "The screen doesn't fit the step")
+        if ((r.divergence ?: 0) >= 2 && !knowsTheWay) return StepOutcome.NeedsMind(step, "divergence", "The run looks ${FusedBoard.DIVERGENCE[r.divergence!!].replace('_', ' ')}")
 
         return when (val next = r.next) {
             null, FusedBoard.NEEDS_MIND -> StepOutcome.NeedsMind(step, "unsure", "The decision models weren't sure which control carries out the step" +
@@ -242,7 +261,8 @@ class StepEngine(
     private fun goesOnBeside(step: Step, r: FusedBoard.Reading, screen: StepScreen, kind: String): Boolean {
         val sure = r.next != null && r.doubt == null && r.nextSure >= FusedBoard.ACT_SURE && screen.controls.any { it.ref == r.next }
         if (!sure) return false
-        val clear = r.inTheWay?.let { it <= 1 - FusedBoard.SURE } == true
+        // For a press that can be taken back "probably not covered" will do: the press itself is refused on a covered control.
+        val clear = r.inTheWay?.let { it <= if (step.risk == Risk.UNDOABLE) 1 - FusedBoard.CONFIRM else 1 - FusedBoard.SURE } == true
         if (!clear && raisedKey(step, screen, kind) !in raised) return false
         record("popup", "Went on beside a ${kind.replace('_', ' ')}")
         return true
@@ -250,6 +270,8 @@ class StepEngine(
 
     /** Moves made since the plan opened this app, page or link; null when the plan opened nothing. */
     private var sinceOpened: Int? = null
+    /** Back from a page the task just opened closes the page itself, and with it everything reached so far. */
+    fun backWouldClose(): Boolean = sinceOpened == 0
     private fun countMove(name: String, moved: Boolean) {
         when {
             name in OPENERS -> sinceOpened = 0
@@ -532,6 +554,13 @@ class StepEngine(
         else -> null
     }
 
+    /** The control the mind named by its ref, while it is still the one the mind saw: the same ref with the same words. */
+    private fun named(step: Step, screen: StepScreen): StepControl? {
+        val ref = step.args[REF] ?: return null
+        val words = step.args[REF_WORDS] ?: return null
+        return screen.controls.firstOrNull { it.ref == ref && it.label == words }
+    }
+
     /** The one control whose label is the step's target, or contains it when no other control does. */
     private fun codeTarget(step: Step, screen: StepScreen): StepControl? {
         val target = step.target?.let(InstantGrammar::normalize)?.takeIf { it.isNotBlank() } ?: return null
@@ -576,6 +605,9 @@ class StepEngine(
         /** Nothing moved at all: the phone already waited for a first change before this. */
         const val UNMOVED_MS = 600L
         val OPENERS = setOf("open_app", "open_link", "open_settings")
+        /** In a step's args: the control a mind named while looking at this very screen, and the words it carried. */
+        const val REF = "ref"
+        const val REF_WORDS = "ref_words"
         /** Actions that always carry the risk questions, whatever the plan says. */
         val TRIPWIRE_ACTIONS = setOf("type_text", "press_enter")
         /** Moves the app memory learns from: taps on a control, never typing. */

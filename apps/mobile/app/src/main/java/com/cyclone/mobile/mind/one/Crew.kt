@@ -22,6 +22,8 @@ interface Crew {
     fun check(expect: Expect, score: Score): Verdict
     /** The DONE question: the careful yes across providers, or null when nobody answered. */
     fun done(score: Score, screen: StepScreen?): Double?
+    /** Driver 9.3: what the phone itself logged of this run: each move and what it brought on screen, oldest first. */
+    fun happened(): List<String> = emptyList()
     /** Takes back [moves] easy-to-undo moves (Back). */
     fun undo(moves: Int)
     /** What the crew recorded since the last call (kind, line); "fact:<name>" kinds carry a fact's value. */
@@ -47,7 +49,10 @@ class EngineCrew(
     now: () -> Long = { System.nanoTime() / 1_000_000 },
     driverActive: () -> Boolean = { !Thread.currentThread().isInterrupted },
     settlePause: () -> Unit = { Thread.sleep(65) },
+    private val log: () -> List<String> = { emptyList() },
 ) : Crew {
+    override fun happened(): List<String> = runCatching(log).getOrDefault(emptyList())
+
     private val recorded = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
     private val engine = StepEngine(eyes, board, hands, breaker, settings, record = { kind, line -> recorded += kind to line },
         memory = memory, now = now, driverActive = driverActive, settlePause = settlePause)
@@ -69,7 +74,7 @@ class EngineCrew(
         val finished = score.plan?.milestones?.filter { it.state == MilestoneState.DONE }?.map { it.title }.orEmpty()
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
-        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen)
+        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened())
         return FusedBoard.doneRead(runCatching { doneBoard.ask(request) }.getOrDefault(emptyList()))
     }
 
@@ -89,7 +94,8 @@ class EngineCrew(
 
     override fun recover(): String? {
         if (revealUnresolved()) return null
-        val done = Recovery({ look(false) }, { name, args -> hands.execute(MindToolCall("recover-${++undoCalls}", name, args.toString()), args) }).attempt()
+        val done = Recovery({ look(false) }, { name, args -> hands.execute(MindToolCall("recover-${++undoCalls}", name, args.toString()), args) },
+            mayGoBack = { !engine.backWouldClose() }).attempt()
         recorded += "recover" to (done?.let { "Got unstuck: $it" } ?: "Tried to get unstuck (close, Back, reopen): nothing changed")
         return done
     }

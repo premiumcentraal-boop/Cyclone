@@ -54,7 +54,8 @@ object ScoreCard {
     /** One line for the card: the step (or the last wake), the wakes and the cost. */
     fun line(score: Score, ledger: Ledger): String {
         val last = score.events.lastOrNull()
-        val now = if (last?.kind == "wake") "Thinking: ${last.line.substringAfter(": ").take(90)}" else stepLine(score) ?: "Working"
+        val moved = score.events.lastOrNull { it.kind == "move" }?.takeIf { score.plan?.current() == null }?.line
+        val now = moved?.take(90) ?: if (last?.kind == "wake") "Thinking: ${last.line.substringAfter(": ").take(90)}" else stepLine(score) ?: "Working"
         val wakes = wakes(score).size
         return "$now · ${if (wakes == 1) "1 wake" else "$wakes wakes"} · ${cost(ledger.totalCost())}"
     }

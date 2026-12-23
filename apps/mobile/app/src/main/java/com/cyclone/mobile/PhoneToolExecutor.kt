@@ -1042,7 +1042,8 @@ object PhoneToolExecutor {
             }
             "phone.tap_point" -> actionWithConfirmation(service, request, before) {
                 if (!p.has("x") || !p.has("y")) throw PhoneToolException(PhoneToolError(PhoneToolErrorCode.INVALID_REQUEST, "x and y are required"))
-                service?.tapPoint(p.optDouble("x").toFloat(), p.optDouble("y").toFloat(), humanize, request.commandId) == true
+                service?.tapPoint(p.optDouble("x").toFloat(), p.optDouble("y").toFloat(), humanize, request.commandId,
+                    holdMs = p.optLong("holdMs").coerceIn(0L, 2_000L)) == true
             }
             "phone.submit_text" -> actionWithConfirmation(service, request, before) {
                 // The keyboard's action key (Enter / Search / Go) on the grounded editable field.

@@ -160,10 +160,12 @@ class OneMindCrewTest {
         // One reader alone may act only on an easy-to-undo move.
         assertEquals("e2", FusedBoard.combine(listOf(FusedBoard.read(reply("e2"), a)), undoable = true)!!.next)
         assertEquals(FusedBoard.NEEDS_MIND, FusedBoard.combine(listOf(FusedBoard.read(reply("e2"), a)), undoable = false)!!.next)
-        // Orders and risks count if any reader raises them; a branch needs every reader.
+        // Risks count if any reader raises them; a branch needs every reader, and an order needs all to lean to it and one to be sure.
         val mixed = FusedBoard.combine(listOf(FusedBoard.read(reply("e2", order = 0.9, sends = 0.6, branch = 0.95), a),
             FusedBoard.read(reply("e2", branch = 0.2), a)), undoable = true)!!
-        assertEquals(setOf("o1"), mixed.ordersFired)
+        assertTrue("one reader alone wakes nobody", mixed.ordersFired.isEmpty())
+        val order = FusedBoard.combine(listOf(FusedBoard.read(reply("e2", order = 0.9), a), FusedBoard.read(reply("e2", order = 0.55), a)), undoable = true)!!
+        assertEquals(setOf("o1"), order.ordersFired)
         assertEquals(0.6, mixed.risks["sends_or_posts"]!!, 1e-9)
         assertTrue(mixed.branchesFired.isEmpty())
     }
@@ -283,6 +285,58 @@ class OneMindCrewTest {
         assertTrue(StepEngine(Screens(insta, insta).eyes, { _, _ -> emptyList() }, still).run(tap, score(tap)) is StepOutcome.Missed)
         val profile = insta.copy(pageKey = "profile", fingerprint = "p1", texts = listOf("Edit profile"))
         assertTrue(StepEngine(Screens(insta, profile).eyes, { _, _ -> emptyList() }, still).run(tap, score(tap)) is StepOutcome.Done)
+    }
+
+    // ---- driver 9.3: advice, not a veto ----
+
+    private val people = StepScreen("com.whatsapp", "WhatsApp", "list", "f1", listOf(StepControl("e1", "Anna de Vries"), StepControl("e2", "Anna Smit")))
+
+    private fun DReply.plus(vararg more: Pair<String, DAnswer>) = DReply(answers + more)
+
+    @Test fun `a control the mind named is used without asking anybody, and never past a barrier`() {
+        var asked = 0
+        val named = Step("s", "tap", target = "the second Anna", args = mapOf(StepEngine.REF to "e2", StepEngine.REF_WORDS to "Anna Smit"))
+        val hands = FakeHands()
+        assertTrue(StepEngine(Screens(people, chat).eyes, { _, _ -> asked++; emptyList() }, hands).run(named, score(named)) is StepOutcome.Done)
+        assertEquals("e2", hands.calls.single().second.getString("ref"))
+        assertEquals(0, asked)
+        val send = Step("s", "tap", target = "that", args = mapOf(StepEngine.REF to "e2", StepEngine.REF_WORDS to "Send"))
+        val none = FakeHands()
+        assertTrue(StepEngine(Screens(chat).eyes, { _, _ -> emptyList() }, none).run(send, score(send)) is StepOutcome.AtBarrier)
+        assertTrue(none.calls.isEmpty())
+        // Another control carries the number now: the name decides, not the number.
+        val moved = named.copy(args = mapOf(StepEngine.REF to "e2", StepEngine.REF_WORDS to "Archive"))
+        StepEngine(Screens(people).eyes, { _, _ -> asked++; emptyList() }, FakeHands()).run(moved, score(moved))
+        assertTrue(asked > 0)
+    }
+
+    @Test fun `a doubt about a control that both orders named doesn't stop a press that can be taken back, a rival does`() {
+        val step = Step("s", "tap", target = "Anna")
+        fun run(rival: Double): Pair<StepOutcome, FakeHands> {
+            val hands = FakeHands()
+            val out = StepEngine(Screens(people, people, chat, chat).eyes, { _, a -> listOf(FusedBoard.read(reply("e1").plus(
+                "next_rev" to DAnswer.Choice("e1", 0.95, emptyMap()), "is_e1" to DAnswer.Noul(0.03), "is_e2" to DAnswer.Noul(rival)), a)) }, hands)
+                .run(step, score(step))
+            return out to hands
+        }
+        val (on, pressed) = run(rival = 0.05)
+        assertTrue("$on", on is StepOutcome.Done)
+        assertEquals("e1", pressed.calls.single().second.getString("ref"))
+        val (stop, nothing) = run(rival = 0.95)
+        assertTrue("$stop", stop is StepOutcome.NeedsMind)
+        assertTrue(nothing.calls.isEmpty())
+    }
+
+    @Test fun `a doubted earlier step is let go when the next control is clear, and not when it surely failed`() {
+        fun run(held: Double): StepOutcome {
+            val first = Step("s1", "open_app", args = mapOf("app" to "WhatsApp"), expect = Expect.Described("the chat list is shown"))
+            val next = Step("s2", "tap", target = "Anna")
+            val engine = StepEngine(Screens(list, people, people, people, chat).eyes, { _, a -> listOf(FusedBoard.read(reply("e1", verify = held), a)) }, FakeHands())
+            engine.run(first, score(first, next))
+            return engine.run(next, score(first, next))
+        }
+        assertTrue(run(0.35) is StepOutcome.Done)
+        assertTrue(run(0.05) is StepOutcome.PreviousMissed)
     }
 
     @Test fun `popups close by themselves, branches skip, risky surprises stop`() {

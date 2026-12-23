@@ -120,4 +120,38 @@ class SelectorEngineTest {
         )
         assertEquals("button", result.first().node.id)
     }
+
+    // ---- driver 9.3: a hidden word is never looked for ----
+
+    private fun box(words: String, text: String = "<redacted>") = org.json.JSONObject()
+        .put("label", words).put("role", "edit_text")
+        .put("bounds", org.json.JSONObject().put("left", 0).put("top", 300).put("right", 1000).put("bottom", 400))
+        .put("selector", org.json.JSONObject().put("resourceId", "com.test:id/search").put("text", text).put("role", "edit_text"))
+
+    @Test
+    fun aTextBoxWithSomethingInItIsFoundByItsIdAndPlace() {
+        val selector = ObservationSelectorLookup.fromEvidence(box("Search"), "id")
+        assertEquals(null, selector.text)
+        val nodes = listOf(
+            node("other", "0/0", null, text = "Search", role = "edit_text", editable = true, resourceId = "com.test:id/other", bounds = UiBounds(0, 0, 1000, 100)),
+            node("box", "0/1", null, text = "what the owner typed", role = "edit_text", editable = true, resourceId = "com.test:id/search", bounds = UiBounds(0, 300, 1000, 400)),
+        )
+        assertEquals("box", SelectorEngine.resolve(snapshot(nodes), selector).first().node.id)
+    }
+
+    @Test
+    fun aPlaceholderInAnySelectorMeansNotTold() {
+        val selector = ElementSelector.fromJson(org.json.JSONObject().put("resourceId", "com.test:id/search").put("text", "<redacted>").put("contentDescription", "<redacted>"))
+        assertEquals(null, selector.text)
+        assertEquals("com.test:id/search", selector.resourceId)
+    }
+
+    @Test
+    fun betweenEqualMatchesTheOneThatWasSeenIsMeant() {
+        val evidence = org.json.JSONObject().put("label", "Save").put("role", "button")
+            .put("bounds", org.json.JSONObject().put("left", 0).put("top", 900).put("right", 200).put("bottom", 1000))
+            .put("selector", org.json.JSONObject().put("text", "Save").put("role", "button"))
+        val nodes = (0..3).map { node("save$it", "0/$it", null, text = "Save", role = "button", clickable = true, bounds = UiBounds(0, it * 450, 200, it * 450 + 100)) }
+        assertEquals("save2", SelectorEngine.resolve(snapshot(nodes), ObservationSelectorLookup.fromEvidence(evidence, "id")).first().node.id)
+    }
 }

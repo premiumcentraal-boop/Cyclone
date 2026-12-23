@@ -151,6 +151,8 @@ data class ElementSelector(
     val elementId: String? = null,
     val ref: String? = null,
     val path: String? = null,
+    /** Where the chosen control was seen. It never rules a control out; between controls that match equally well, the nearest is meant. */
+    val seenAt: Pair<Int, Int>? = null,
 ) {
     fun isEmpty(): Boolean = resourceId == null && text == null && textContains == null &&
         contentDescription == null && contentDescriptionContains == null && className == null &&
@@ -162,7 +164,7 @@ data class ElementSelector(
     companion object {
         fun fromJson(json: JSONObject?): ElementSelector {
             if (json == null) return ElementSelector()
-            fun s(key: String): String? = json.optString(key).takeIf { it.isNotBlank() }
+            fun s(key: String): String? = json.optString(key).takeIf { it.isNotBlank() && it != ObservationSelectorLookup.HIDDEN }
             val scoped = s("elementId") ?: s("ref")
             val mapped = scoped?.let { ObservationSelectorLookup.map(it) }
             if (mapped != null && !mapped.isEmpty()) return mapped

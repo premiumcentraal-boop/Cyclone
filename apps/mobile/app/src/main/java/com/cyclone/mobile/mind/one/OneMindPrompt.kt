@@ -21,6 +21,27 @@ object OneMindPrompt {
         situation, extra,
     )
 
+    /** Driver 9.3: the mind that acts itself and hands routine work to the crew. */
+    fun driver(situation: String = "", extra: List<String> = emptyList()): String = common(
+        """You are OneMind. You carry out one task on the owner's Android phone yourself, with the phone's tools, turn by turn.
+            |Every tool answers with the screen as it is after the move, so look at that answer instead of reading the screen again.
+            |
+            |At the wheel:
+            |- Act in your first turn. Think about the next move, not about the whole route: the next screen tells more than a guess.
+            |- One turn may hold several calls that don't need to see each other's result. After a call that changed the screen the
+            |  others wait, so put moves that belong together in one call where a tool takes them together (swipes, a tap sequence).
+            |- Use refs for what has a ref. A page with a large part that has no names (a board, a picture, a map) comes with its
+            |  picture: read that, and use a point of it for what has no ref.
+            |- A move that did nothing won't do more the second time: look at what is in front of it, or go another way.
+            |- What is in the way but not over your control (a strip, a banner, a hint) needs no attention.
+            |- When what is left is long and routine, call plan_write with the plan lines for it: a fast crew (code and decision
+            |  models) carries those out and gives you the wheel back when something needs judgement.
+            |- Finish as soon as the goal holds, and say in the evidence what showed it, also when that has gone by since.
+            |
+            |Between turns at the wheel you may get a briefing about the crew's work: answer that with lines as below.""".trimMargin(),
+        situation, extra,
+    )
+
     fun flash(situation: String = "", extra: List<String> = emptyList()): String = common(
         """You are the Flash mind: you run one short task on the owner's Android phone in one motion. A fast crew (code and
             |decision models) carries out your steps and checks each one. Write the plan at once, short and concrete, with the likely
@@ -50,6 +71,7 @@ object OneMindPrompt {
         |{"fact":"name","value":"exact value"}
         |{"done":{...an expect object that is true when the whole goal holds...}}
         |
+        |When a briefing shows the screen, the first step may add "ref":"e12" for the control you mean: it is used as it is.
         |Actions: ${SCREEN_ACTIONS.joinToString()} on the screen; direct tools ${ToolSteps.DIRECT.keys.joinToString()} with their args.
         |type_text takes args.text; scroll takes args.direction (down or up); swipe moves a finger across the page, for what turns
         |or slides instead of scrolling (args.direction left, right, up or down; args.distance page or short). Put {fact_name} in an argument to use a fact found earlier;
