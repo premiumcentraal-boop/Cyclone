@@ -121,7 +121,10 @@ def test_safe_model_and_browser_surfaces_cannot_issue_full_delete():
 def test_restore_precedes_normal_activity_initialization():
     body = (APP / 'java/com/cyclone/mobile/MainActivity.kt').read_text(encoding='utf-8')
     assert body.index('if (SafeStartupGate.blocked)') < body.index('setContent {')
-    assert body.index('check(!SafeStartupGate.blocked)') < body.index('AutomationRuntime.initialize')
+    # The same start serves the owner opening Cyclone and a paired PC's first action after a restart of the process.
+    start = (APP / 'java/com/cyclone/mobile/infrastructure/v31/CycloneProductStart.kt').read_text(encoding='utf-8')
+    assert 'initializeCyclone() = com.cyclone.mobile.infrastructure.v31.CycloneProductStart.run(applicationContext)' in body
+    assert start.index('check(!SafeStartupGate.blocked)') < start.index('AutomationRuntime.initialize')
     assert 'if (rescueRedirect) return' in body
     stores = (APP / 'java/com/cyclone/mobile/runtime/safe/SafeStores.kt').read_text(encoding='utf-8')
     assert 'createDeviceProtectedStorageContext().dataDir' in stores

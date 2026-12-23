@@ -8,6 +8,16 @@ object MutationGrounding {
             expectedSession == actualSession && expectedDisplay == actualDisplay &&
             !observedFingerprint.isNullOrBlank() && observedFingerprint == liveFingerprint
 
+    /**
+     * A scroll may go on when only something on the page moved on, such as a running clock: it presses nothing, and its area is
+     * looked up again on the live screen. The observation must still be the current one, of the same app and surface.
+     */
+    fun scrollMatches(requestedId: String, currentId: String?, observedPackage: String?, livePackage: String?,
+        expectedSession: String, expectedDisplay: Int, actualSession: String?, actualDisplay: Int?): Boolean =
+        requestedId.isNotBlank() && requestedId == currentId &&
+            expectedSession == actualSession && expectedDisplay == actualDisplay &&
+            !observedPackage.isNullOrBlank() && observedPackage == livePackage
+
     fun verifiedTransition(executed: Boolean, changed: Boolean?, expectationVerified: Boolean = false): Boolean =
         executed && (expectationVerified || changed == true)
 

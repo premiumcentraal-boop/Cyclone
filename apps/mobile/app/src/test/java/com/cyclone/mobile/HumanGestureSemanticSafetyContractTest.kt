@@ -50,11 +50,14 @@ class HumanGestureSemanticSafetyContractTest {
     fun `semantic scroll stays ahead of safely grounded synthesized fallback`() {
         val scroll = slice(executor, "private fun foregroundScroll(", "private fun workspaceGestureEvidence")
         // Plan 52: a thumb scroll may come first, but only through NaturalScroll's checks and as the one channel.
-        assertOrdered(scroll, "naturalScrollPlan(", "s.scroll(selector, forward)")
+        assertOrdered(scroll, "naturalScrollPlan(", "s.scroll(ElementSelector(")
         assertTrue("return@actionWithConfirmation s.swipe(" in scroll)
-        val fallback = scroll.substring(scroll.indexOf("s.scroll(selector, forward)"))
-        assertOrdered(fallback, "s.scroll(selector, forward)", "s.swipe(")
-        assertOrdered(fallback, "firstOrNull { it.scrollable }", "s.swipe(")
+        val fallback = scroll.substring(scroll.indexOf("s.scroll(ElementSelector("))
+        assertOrdered(fallback, "s.scroll(ElementSelector(", "s.swipe(")
+        // One grounded area, chosen before acting, for every channel; an agent's elementId counts like a click's.
+        assertOrdered(scroll, "ScrollTarget.choose(snapshot, scrollSelector(p), forward)", "if (node == null)")
+        assertOrdered(scroll, "if (node == null)", "naturalScrollPlan(")
+        assertTrue("params.optJSONObject(\"selector\") ?: params" in slice(executor, "private fun scrollSelector(", "private fun workspaceGestureEvidence"))
         assertOrdered(fallback, "node.bounds.height < 96", "s.swipe(")
         val natural = slice(executor, "private fun naturalScrollPlan(", "private fun swipeIntentError(")
         assertTrue("Hands.style.natural" in natural)

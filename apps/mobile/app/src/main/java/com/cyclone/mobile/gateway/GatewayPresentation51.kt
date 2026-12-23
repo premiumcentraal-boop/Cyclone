@@ -44,7 +44,7 @@ internal object GatewayPresentation51 {
             GatewayViewPhase.QR_REVIEW -> GatewayPage51(phase, "Allow QR pairing?", "Only allow if you just requested fallback pairing on your own PC. This is not a six-digit match.", "Legacy QR", true)
             GatewayViewPhase.ALLOWED -> GatewayPage51(phase, "Permission given", "Return to Workbench. The PC must still finish connecting.", "Waiting for PC")
             GatewayViewPhase.PAIRED -> GatewayPage51(phase, "Paired, not connected", "Reconnect USB and open this phone in Workbench. An existing pairing does not need another code.", "Offline")
-            GatewayViewPhase.CONNECTED -> GatewayPage51(phase, "PC connected", "This phone has an active session with a paired PC.", "Connected")
+            GatewayViewPhase.CONNECTED -> GatewayPage51(phase, "PC connected", "Your PC can reach this phone until you disconnect. It stays paired.", "Connected")
             GatewayViewPhase.REJECTED -> GatewayPage51(phase, "Pairing denied", "This request was not allowed. To try again, start a new request in Workbench.", "Denied")
             GatewayViewPhase.UNAVAILABLE -> GatewayPage51(phase, "No active request", "This request is invalid or no longer active. Start a fresh request in Workbench.", "Not available")
             GatewayViewPhase.EXPIRED -> GatewayPage51(phase, "Request expired", "This request is no longer available. Ask for a new one in Workbench.", "Expired")

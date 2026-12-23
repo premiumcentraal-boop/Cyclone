@@ -19,6 +19,7 @@ GLASS_COMPOSER = ROOT / "apps/mobile/app/src/main/java/com/cyclone/mobile/ui/v32
 BRAIN_V39 = ROOT / "apps/mobile/app/src/main/java/com/cyclone/mobile/ui/v32/CycloneV39BrainPage.kt"
 MANIFEST = ROOT / "apps/mobile/app/src/main/AndroidManifest.xml"
 MAIN = ROOT / "apps/mobile/app/src/main/java/com/cyclone/mobile/MainActivity.kt"
+START = ROOT / "apps/mobile/app/src/main/java/com/cyclone/mobile/infrastructure/v31/CycloneProductStart.kt"
 CAMERA_VIEWER = ROOT / "apps/mobile/app/src/main/java/com/cyclone/mobile/stream/CameraStreamViewerActivity.kt"
 
 REQUIRED_APP = (
@@ -158,6 +159,9 @@ REQUIRED_MANIFEST = (
 REQUIRED_MAIN = (
     "CycloneMobileV32App()",
     "withContext(Dispatchers.IO) { initializeCyclone() }",
+    "CycloneProductStart.run(applicationContext)",
+)
+REQUIRED_START = (
     "check(!SafeStartupGate.blocked)",
     "AutomationRuntime.initialize(app)",
     "AppLearnerRuntime.initialize(app)",
@@ -216,6 +220,7 @@ def check() -> list[str]:
         (BRAIN_V39, REQUIRED_BRAIN_V39),
         (MANIFEST, REQUIRED_MANIFEST),
         (MAIN, REQUIRED_MAIN),
+        (START, REQUIRED_START),
         (CAMERA_VIEWER, REQUIRED_CAMERA_VIEWER),
     ):
         try:

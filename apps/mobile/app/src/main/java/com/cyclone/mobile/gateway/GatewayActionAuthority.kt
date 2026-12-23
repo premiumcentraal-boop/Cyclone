@@ -99,7 +99,11 @@ object GatewayActionAuthorityRegistry {
     internal fun authorize(
         context: Context,
         request: GatewayActionAuthorityRequest,
-    ): GatewayActionAuthorityDecision = authority.authorize(context, request)
+    ): GatewayActionAuthorityDecision {
+        // After a restart of the process nobody has opened Cyclone yet, while the PC's link is already back.
+        if (!isProductionAuthorityBound()) com.cyclone.mobile.infrastructure.v31.CycloneProductStart.ensure(context)
+        return authority.authorize(context, request)
+    }
 
     fun bindingName(): String = bindingName
 

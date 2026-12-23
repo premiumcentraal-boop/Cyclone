@@ -153,6 +153,8 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
     }
     val action: Pair<String, () -> Unit>? = when (page.phase) {
         GatewayViewPhase.OFF -> "Turn on gateway" to { changeGateway(true) }
+        // Ending only the session would not last: a paired PC comes back within seconds. Off is off, by cable and Wi-Fi.
+        GatewayViewPhase.CONNECTED -> "Disconnect" to { changeGateway(false) }
         GatewayViewPhase.REPAIR -> "Open Accessibility" to { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         GatewayViewPhase.BRIDGE -> "Check again" to { GatewayRuntime.startPairingBootstrap(activity); refresh() }
         else -> null
@@ -180,7 +182,6 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
                         TextButton(onClick = { revoke = pc.trustId to pc.pcLabel }) { Text("Remove") }
                     }
                 }
-                if (facts.transport) TextButton(onClick = { GatewayRuntime.disconnect(); refresh() }) { Text("Disconnect session") }
                 if (paired.isNotEmpty()) TextButton(onClick = { revokeAll = true }) { Text("Remove all paired PCs") }
                 val share by com.cyclone.mobile.capture.LiveCaptureSessionManager.state.collectAsState()
                 val sharing = share.scope == com.cyclone.mobile.capture.CaptureScope.WHOLE_DISPLAY && share.phase in

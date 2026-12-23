@@ -401,9 +401,9 @@ object PhoneToolExecutor {
                     workspaceTouchFailure(request, scope, snapshot, started, landed)?.let { return it }
                 }
                 "phone.scroll" -> {
-                    val node = chosen?.takeIf { it.scrollable } ?: snapshot.nodes.firstOrNull { it.scrollable }
-                        ?: error("UNSUPPORTED: no scrollable control")
                     val backwards = p.optString("direction") == "backward"
+                    val node = com.cyclone.mobile.gesture.ScrollTarget.choose(snapshot, scrollSelector(p), !backwards)?.node
+                        ?: error("UNSUPPORTED: no scrollable control")
                     // Plan 52: Natural hands pick the thumb's start, travel and speed; Precise keeps the fixed stroke.
                     val natural = com.cyclone.mobile.gesture.NaturalScroll.plan(
                         snapshot, node, !backwards, com.cyclone.mobile.gesture.Hands.style, humanize, viewport,
@@ -623,10 +623,11 @@ object PhoneToolExecutor {
         // the Accessibility tree before every command, even phone.observe itself.
         val precisionCandidate = mutating && request.tool == "phone.swipe" &&
             com.cyclone.mobile.gesture.driver91.Driver91Foreground.selected(request.params)
+        val live = if (!mutating || precisionCandidate) null else service?.observe(markFresh = false)
         val before = when {
             !mutating -> null
             precisionCandidate -> com.cyclone.mobile.gesture.driver91.Driver91Foreground.expectedFingerprint()
-            else -> service?.observe(markFresh = false)?.fingerprint
+            else -> live?.fingerprint
         }
 
         if (mutating && !foregroundInputAllowed()) {
@@ -643,7 +644,10 @@ object PhoneToolExecutor {
             val observation = GatewayObservationStore.current()
             if (!com.cyclone.mobile.fastpath.MutationGrounding.matches(requestedObservation, observation?.id,
                     observation?.payload?.optString("accessibilityFingerprint"), before,
-                    "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId)) {
+                    "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId) &&
+                !(request.tool == "phone.scroll" && com.cyclone.mobile.fastpath.MutationGrounding.scrollMatches(requestedObservation,
+                    observation?.id, observation?.payload?.optString("package"), live?.packageName,
+                    "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId))) {
                 return finish(request, started, before, before, error = PhoneToolError(PhoneToolErrorCode.STALE_ELEMENT,
                     "STALE_OBSERVATION: the screen or observation changed. Observe again before choosing another target."))
             }
@@ -1004,15 +1008,13 @@ object PhoneToolExecutor {
 
     private fun naturalScrollPlan(
         service: CycloneAccessibilityService,
-        selector: ElementSelector?,
+        snapshot: UiSnapshot,
+        node: UiNodeSnapshot,
         forward: Boolean,
         humanize: HumanizePreference,
         commandId: String?,
     ): com.cyclone.mobile.gesture.PlannedSwipe? {
         if (!com.cyclone.mobile.gesture.Hands.style.natural || humanize == HumanizePreference.OFF) return null
-        val snapshot = service.observe(markFresh = false)
-        val selected = selector?.let { SelectorEngine.resolve(snapshot, it, 1).firstOrNull()?.node }
-        val node = selected?.takeIf { it.scrollable } ?: snapshot.nodes.firstOrNull { it.scrollable && it.visibleToUser } ?: return null
         val seed = com.cyclone.mobile.gesture.HumanGestureSeed.derive(commandId, "natural_scroll", System.nanoTime())
         return com.cyclone.mobile.gesture.NaturalScroll.plan(
             snapshot, node, forward, com.cyclone.mobile.gesture.Hands.style, humanize, foregroundViewport(service),
@@ -1058,29 +1060,37 @@ object PhoneToolExecutor {
         var naturalScrolled = false
         var fallbackAttempted = false
         var fallbackUnavailableReason: String? = null
+        var area: com.cyclone.mobile.gesture.ScrollTarget.Area? = null
+        var atEnd = false
         val outcome = actionWithConfirmation(service, request, before) {
             val s = service ?: return@actionWithConfirmation false
-            val selector = p.optJSONObject("selector")?.let(ElementSelector::fromJson)
             val forward = p.optString("direction", "forward") != "backward"
+            val snapshot = s.observe(markFresh = false)
+            area = com.cyclone.mobile.gesture.ScrollTarget.choose(snapshot, scrollSelector(p), forward)
+            val node = area?.node
+            if (node == null) {
+                fallbackUnavailableReason = "no grounded scrollable control for coordinate fallback"
+                return@actionWithConfirmation false
+            }
+            if (com.cyclone.mobile.gesture.ScrollTarget.atEnd(node, forward)) {
+                // A finger there would do something else: on the home screen it opens the notifications.
+                fallbackUnavailableReason = "nothing further that way"
+                atEnd = true
+                return@actionWithConfirmation false
+            }
             // Plan 52: with Natural hands, a large upright list is scrolled by the thumb. The channel is chosen here,
             // before acting; a thumb scroll that changes nothing is not followed by a semantic one.
-            naturalScrollPlan(s, selector, forward, humanize, request.commandId)?.let { planned ->
+            naturalScrollPlan(s, snapshot, node, forward, humanize, request.commandId)?.let { planned ->
                 naturalScrolled = true
                 return@actionWithConfirmation s.swipe(
                     planned.start.x, planned.start.y, planned.end.x, planned.end.y,
                     planned.durationMs, humanize, request.commandId, planned.ending, RuntimeGestureKind.SCROLL,
                 )
             }
-            if (s.scroll(selector, forward)) {
+            // The same area on every channel, found back by its place on the page.
+            if (s.scroll(ElementSelector(elementId = node.id, path = node.path), forward)) {
                 semanticSucceeded = true
                 return@actionWithConfirmation true
-            }
-            val snapshot = s.observe(markFresh = false)
-            val selected = selector?.let { SelectorEngine.resolve(snapshot, it, 1).firstOrNull()?.node }
-            val node = selected?.takeIf { it.scrollable } ?: snapshot.nodes.firstOrNull { it.scrollable }
-            if (node == null) {
-                fallbackUnavailableReason = "no grounded scrollable control for coordinate fallback"
-                return@actionWithConfirmation false
             }
             if (node.bounds.width < 8 || node.bounds.height < 96) {
                 fallbackUnavailableReason = "scrollable bounds are too small for a safe bounded fallback"
@@ -1118,8 +1128,16 @@ object PhoneToolExecutor {
             correctedOrRejected = fallbackUnavailableReason != null || (fallbackAttempted && outcome.error != null),
             reason = fallbackUnavailableReason ?: trace?.reason,
         )
-        return attachGestureEvidence(outcome, evidence)
+        area?.let { evidence.put("scrollArea", JSONObject().put("chosenBy", it.chosenBy).put("path", it.node.path).put("resourceId", it.node.resourceId)) }
+        // Said plainly, so an agent stops scrolling instead of trying again.
+        val told = if (atEnd && outcome.error != null) outcome.copy(error = PhoneToolError(outcome.error.code,
+            "Nothing further that way: this list is at its end. The screen was not touched.")) else outcome
+        return attachGestureEvidence(told, evidence)
     }
+
+    /** An agent names the area with an elementId beside the direction, exactly like a click; a skill nests a selector. */
+    private fun scrollSelector(params: JSONObject): ElementSelector? =
+        ElementSelector.fromJson(params.optJSONObject("selector") ?: params).takeUnless { it.isEmpty() }
 
     private fun workspaceGestureEvidence(
         request: PhoneToolRequest,

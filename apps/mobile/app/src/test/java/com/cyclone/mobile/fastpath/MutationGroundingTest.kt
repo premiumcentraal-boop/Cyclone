@@ -9,6 +9,14 @@ class MutationGroundingTest {
         assertFalse(MutationGrounding.matches("o", "o", "f", "f", "s", 7, "other", 7))
         assertFalse(MutationGrounding.matches("o", "o", "f", "f", "s", 7, "s", 0))
     }
+    @Test fun aScrollSurvivesARunningClockButNotAnotherAppOrAnOldObservation() {
+        assertTrue(MutationGrounding.scrollMatches("o", "o", "app", "app", "s", 0, "s", 0))
+        assertFalse(MutationGrounding.scrollMatches("old", "o", "app", "app", "s", 0, "s", 0))
+        assertFalse(MutationGrounding.scrollMatches("o", "o", "app", "bank", "s", 0, "s", 0))
+        assertFalse(MutationGrounding.scrollMatches("o", "o", null, null, "s", 0, "s", 0))
+        assertFalse(MutationGrounding.scrollMatches("o", "o", "app", "app", "s", 0, "other", 0))
+        assertFalse(MutationGrounding.scrollMatches("o", "o", "app", "app", "s", 0, "s", 7))
+    }
     @Test fun backDispatchOnStableScreenIsNotNavigationSuccess() {
         assertFalse(MutationGrounding.verifiedTransition(true, false))
         assertFalse(MutationGrounding.verifiedTransition(true, null))

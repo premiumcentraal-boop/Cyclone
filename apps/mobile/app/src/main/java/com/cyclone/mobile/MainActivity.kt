@@ -40,19 +40,9 @@ import android.view.ViewTreeObserver
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.mobilerun.portal.diagnostics.CycloneProcessDiagnostics
-import com.cyclone.mobile.ai.AgentTraceRuntime
-import com.cyclone.mobile.ai.OpenRouterModelPresets
 import com.cyclone.mobile.ai.TaskResultNotifierV292
-import com.cyclone.mobile.applearner.AppLearnerRuntime
-import com.cyclone.mobile.applearner.PageAwarenessRuntime
-import com.cyclone.mobile.automation.AutomationRuntime
-import com.cyclone.mobile.brain.AdaptiveBrainRuntime
-import com.cyclone.mobile.brain.BrainChatRuntime
-import com.cyclone.mobile.brain.CycloneBrainRuntime
 import com.cyclone.mobile.fastpath.InstalledAppInventory
-import com.cyclone.mobile.guided.RoutineTeachingRuntime
 import com.cyclone.mobile.gateway.GatewayDesktopPairingManager
-import com.cyclone.mobile.skills.SkillRuntime
 import com.cyclone.mobile.infrastructure.v31.CycloneV31ProductIntegration
 import com.cyclone.mobile.infrastructure.v31.CycloneV31Runtime
 import com.cyclone.mobile.runtime.safe.SafeSchedule
@@ -208,25 +198,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Required store/policy wiring; the shell remains gated until these are ready. */
-    private fun initializeCyclone() {
-        check(!SafeStartupGate.blocked) { "Safe recovery must finish before the regular runtime opens" }
-        val app = applicationContext
-        AutomationRuntime.initialize(app)
-        AppLearnerRuntime.initialize(app)
-        SkillRuntime.initialize(app)
-        PageAwarenessRuntime.initialize(app)
-        AgentTraceRuntime.initialize(app)
-        CycloneBrainRuntime.initialize(app)
-        AdaptiveBrainRuntime.initialize(app)
-        BrainChatRuntime.initialize(app)
-        RoutineTeachingRuntime.initialize(app)
-        migrateModelDefault()
-        migrateCanonicalLearning()
-
-        val v31 = CycloneV31Runtime.initialize(app)
-        CycloneV31ProductIntegration.install(app, v31)
-        CycloneV31ProductIntegration.finalizeStartupWhenReady(v31)
-    }
+    private fun initializeCyclone() = com.cyclone.mobile.infrastructure.v31.CycloneProductStart.run(applicationContext)
 
     private fun handlePairingIntent(value: Intent?) {
         val uri = value?.data ?: return
@@ -326,24 +298,6 @@ class MainActivity : ComponentActivity() {
         } else {
             Toast.makeText(this, "Voice requests stay off until microphone access is allowed.", Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun migrateModelDefault() {
-        val prefs = getSharedPreferences("cyclone_ai", MODE_PRIVATE)
-        if (prefs.getBoolean("model_default_migrated", false)) return
-        val selected = prefs.getString("openrouter_model", null)
-        if (selected.isNullOrBlank()) prefs.edit().putString("openrouter_model", OpenRouterModelPresets.DEFAULT.id).apply()
-        prefs.edit().putBoolean("model_default_migrated", true).apply()
-    }
-
-    /** Keep one canonical post-mission consolidator and disable the old optional duplicate worker. */
-    private fun migrateCanonicalLearning() {
-        val prefs = getSharedPreferences("cyclone_ai", MODE_PRIVATE)
-        if (prefs.getBoolean("v292_learning_migrated", false)) return
-        prefs.edit()
-            .putBoolean("cloud_brain_refinement", false)
-            .putBoolean("v292_learning_migrated", true)
-            .apply()
     }
 
     companion object {
