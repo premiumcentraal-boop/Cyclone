@@ -202,4 +202,37 @@ class SemanticCaptureBoundaryTest {
         assertEquals("image/png", com.cyclone.mobile.capture.ShotFile.mime(byteArrayOf(0x89.toByte(), 0x50, 0x4E)))
         assertEquals("image/png", com.cyclone.mobile.capture.ShotFile.mime(null))
     }
+
+    @Test fun aPageThatIsStillSlidingInIsWaitedForAndIsNotAnotherPage() {
+        fun window(id: Int, l: Int, r: Int, active: Boolean = true, t: Int = 0, b: Int = 2400, type: Int = 1) =
+            com.cyclone.mobile.UiWindowSnapshot(id, "", type, 0, active, active, com.cyclone.mobile.UiBounds(l, t, r, b))
+        assertEquals("346@9,0", SemanticCaptureBoundary.stillArriving(listOf(window(346, 9, 1089)), 1080, 2400))
+        assertNull(SemanticCaptureBoundary.stillArriving(listOf(window(346, 0, 1080)), 1080, 2400))
+        assertNull("the page that leaves", SemanticCaptureBoundary.stillArriving(listOf(window(346, 0, 1080), window(345, -300, 780, active = false)), 1080, 2400))
+        assertNull("a bar or a keyboard", SemanticCaptureBoundary.stillArriving(listOf(window(9, 0, 1080, t = 1500, b = 2500, type = 2)), 1080, 2400))
+        assertNull("a small bubble at the edge", SemanticCaptureBoundary.stillArriving(listOf(window(9, 1000, 1160, t = 900, b = 1060)), 1080, 2400))
+
+        assertEquals("between two pages", SemanticCaptureBoundary.NOBODY, SemanticCaptureBoundary.stillArriving(listOf(window(345, 0, 1080, active = false)), 1080, 2400))
+
+        val sliding = SemanticCaptureBoundary.windowSignature(listOf(window(346, 9, 1089)))
+        val there = SemanticCaptureBoundary.windowSignature(listOf(window(346, 0, 1080)))
+        assertNotEquals(sliding, there)
+        assertTrue(SemanticCaptureBoundary.sameWindows(sliding, there))
+        assertFalse(SemanticCaptureBoundary.sameWindows(there, SemanticCaptureBoundary.windowSignature(listOf(window(347, 0, 1080)))))
+        fun withKeyboard(top: Int) = SemanticCaptureBoundary.windowSignature(listOf(window(346, 0, 1080), window(9, 0, 1080, active = false, t = top, type = 2)))
+        assertTrue(SemanticCaptureBoundary.sameWindows(withKeyboard(1500), withKeyboard(1500)))
+        assertFalse("a keyboard that came up further", SemanticCaptureBoundary.sameWindows(withKeyboard(2000), withKeyboard(1500)))
+        assertFalse("a dialog", SemanticCaptureBoundary.sameWindows(there,
+            SemanticCaptureBoundary.windowSignature(listOf(window(346, 0, 1080, active = false), window(350, 100, 980, t = 800, b = 1600)))))
+    }
+
+    @Test fun theGripsOfSelectedWordsAreNotAnotherPage() {
+        fun window(id: Int, l: Int, t: Int, r: Int, b: Int, active: Boolean = false) =
+            com.cyclone.mobile.UiWindowSnapshot(id, "", 1, if (active) 0 else 1, active, active, com.cyclone.mobile.UiBounds(l, t, r, b))
+        val page = window(41, 0, 0, 1080, 2400, active = true)
+        val alone = SemanticCaptureBoundary.windowSignature(listOf(page))
+        assertEquals(alone, SemanticCaptureBoundary.windowSignature(listOf(page, window(50, 26, 2174, 142, 2232), window(51, 178, 2174, 294, 2232))))
+        assertNotEquals("a menu is", alone, SemanticCaptureBoundary.windowSignature(listOf(page, window(52, 100, 300, 700, 900))))
+        assertNotEquals("a small window in use is", alone, SemanticCaptureBoundary.windowSignature(listOf(page, window(53, 26, 2174, 142, 2232, active = true))))
+    }
 }

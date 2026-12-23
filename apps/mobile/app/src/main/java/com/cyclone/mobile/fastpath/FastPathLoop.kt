@@ -50,6 +50,21 @@ data class FastPathSettleResult(
  * increased by gesture duration.
  */
 object FastPathLoop {
+    /** What a finger moved goes on for a moment (a card slides on, a piece finds its place): never looked at before this. */
+    const val REST_AT_LEAST_MS = 180L
+    const val REST_AT_MOST_MS = 400L
+    private const val REST_QUIET_MS = 80L
+
+    /** Waits until the screen has said nothing for a moment, at least [REST_AT_LEAST_MS] and never longer than [REST_AT_MOST_MS]. */
+    fun comeToRest(quietForMs: () -> Long, nowMs: () -> Long = { System.currentTimeMillis() }, sleepMs: (Long) -> Unit = { Thread.sleep(it) }): Long {
+        val started = nowMs()
+        while (true) {
+            val elapsed = nowMs() - started
+            if (elapsed >= REST_AT_MOST_MS || elapsed >= REST_AT_LEAST_MS && quietForMs() >= REST_QUIET_MS) return elapsed
+            sleepMs(if (elapsed < REST_AT_LEAST_MS) REST_AT_LEAST_MS - elapsed else 20L)
+        }
+    }
+
     fun settle(
         beforeFingerprint: String?,
         sleepMs: (Long) -> Unit,

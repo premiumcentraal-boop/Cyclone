@@ -147,19 +147,18 @@ object AccessibilityRoles {
         return interactive && boundsWidth > 0 && boundsHeight > 0
     }
 
-    fun joinHostLabels(parts: List<String>): String {
-        val unique = parts.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (unique.isEmpty()) return ""
-        val best = unique.maxByOrNull(::hostLabelScore) ?: return ""
-        val rest = unique.filter { it != best }
-        return (listOf(best) + rest).joinToString(" ")
-    }
+    /**
+     * A row is called what a person calls it: its words as they stand on the screen, so the title before its
+     * explanation. Only a file name goes first, and a date or a size never leads. (The longest words used to lead,
+     * which named every settings row after its small print.)
+     */
+    fun joinHostLabels(parts: List<String>): String =
+        parts.map { it.trim() }.filter { it.isNotBlank() }.distinct().sortedByDescending(::hostLabelScore).joinToString(" ")
 
     internal fun hostLabelScore(label: String): Int {
         val t = label.trim()
-        var score = t.length.coerceAtMost(80)
+        var score = 0
         if (FILENAME.containsMatchIn(t)) score += 1000
-        if (t.contains('.')) score += 80
         if (DATE_OR_SIZE.containsMatchIn(t)) score -= 500
         return score
     }

@@ -206,6 +206,20 @@ class PhoneMindToolboxTest {
         assertTrue(box.run("tap", """{"ref":"e3"}""").text.contains("no longer on the screen"))
     }
 
+    @Test fun whatThePhoneItselfSaysAboutARefusalReachesTheModel() {
+        val env = FakeEnv(login)
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read")
+        env.nextFailures.addLast(AgentFailureClass.EXECUTION_FAILED)
+        env.nextMessage = "Nothing further that way: this list is at its end. The screen was not touched."
+        val end = box.run("scroll", """{"direction":"down"}""")
+        assertFalse(end.ok)
+        assertTrue(end.text, end.text.startsWith("Nothing further that way: this list is at its end. The screen was not touched.\n"))
+        env.nextFailures.addLast(AgentFailureClass.EXECUTION_FAILED)
+        env.nextMessage = "Android could not."
+        assertTrue(box.run("scroll", """{"direction":"down"}""").text.startsWith("Failed: Android could not.\n"))
+    }
+
     @Test fun typeTextWithFocusedNeedsNoRef() {
         val env = FakeEnv(login)
         val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
@@ -1076,5 +1090,32 @@ class PhoneMindToolboxTest {
         assertEquals(2, log.size)
         assertTrue(log[0], log[0].contains("File saved") && !log[0].contains("Score 12"))
         assertFalse(log[1], log[1].contains("Welcome"))
+    }
+
+    @Test fun aSwipeSaysWhetherTheBoardMovedAndLandsOnIt() {
+        val env = FakeEnv(board)
+        var light = 100
+        val marker = MindImageMarker { _, _, _, _ -> MindImage("data:image/jpeg;base64,XYZ", 576, 1280, PictureShades(4, 10, IntArray(40) { if (it == 21) light else 100 })) }
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal", marker = marker)
+        box.run("screen_read")
+        val still = box.run("swipe", """{"direction":"up"}""")
+        assertTrue(still.text, still.ok && still.text.contains("nothing moved there"))
+        assertFalse(still.text, still.text.contains("did not visibly change"))
+        val area = env.acts.last().second.getJSONObject("region")
+        assertTrue("the finger lands near the middle of the large area: $area", area.getInt("bottom") in 1200..1700)
+        env.onAct = { _, params -> if (params.getString("direction") != "right") light += 60 }
+        val moved = box.run("swipe", """{"direction":"left"}""")
+        assertTrue(moved.text, moved.text.contains("The picture in the large area changed."))
+        val several = box.run("swipe", """{"direction":"left","then":["right","down"]}""")
+        assertTrue(several.text, several.text.startsWith("Swiped left, right (nothing moved), down."))
+    }
+
+    @Test fun newWordsOnTheSamePageAreToldInsteadOfNothingChanged() {
+        val env = FakeEnv(login)
+        env.onAct = { _, _ -> env.screen = FakeScreen(login.packageName, login.controls, listOf("Score 1")) }
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal").also { it.run("screen_read") }
+        val result = box.run("tap", """{"ref":"e3"}""")
+        assertTrue(result.text, result.text.contains("New on the screen: Score 1."))
+        assertFalse(result.text, result.text.contains("did not visibly change"))
     }
 }

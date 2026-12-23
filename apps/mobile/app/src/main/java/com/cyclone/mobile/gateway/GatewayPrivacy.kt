@@ -44,6 +44,7 @@ internal object GatewayPrivacy {
         else out.put("text", cleanString(node.optString("text")).take(500))
         if (sensitive || browserAddress) out.put("contentDescription", REDACTED)
         else out.put("contentDescription", cleanString(node.optString("contentDescription")).take(500))
+        if (sensitive || browserAddress) out.remove("hint")
         return out
     }
 

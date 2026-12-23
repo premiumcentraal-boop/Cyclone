@@ -132,6 +132,23 @@ class AccessibilityRolesTest {
     }
 
     @Test
+    fun aRowIsNamedByItsTitleBeforeItsExplanation() {
+        val host = node("row", "0/1", null, listOf("title", "summary"), "", "generic", clickable = true)
+        val title = node("title", "0/1/0", "row", emptyList(), "Apps", "text")
+        val summary = node("summary", "0/1/1", "row", emptyList(), "Assistant, recent apps, default apps", "text")
+        val folded = AccessibilityRoles.foldTalkBackHosts(listOf(host, title, summary))
+        assertEquals("Apps Assistant, recent apps, default apps", folded.first { it.id == "row" }.text)
+        assertEquals("Invoice.pdf Yesterday", AccessibilityRoles.joinHostLabels(listOf("Yesterday", "Invoice.pdf")))
+        assertEquals("Anna 12 Dec", AccessibilityRoles.joinHostLabels(listOf("12 Dec", "Anna")))
+
+        // A name saved while the longest words still led finds the same row; other words never do.
+        val screen = UiSnapshot("com.test", "Act", 100, 100, 1, "fp", "agent", emptyList(), folded)
+        fun found(text: String) = SelectorEngine.resolve(screen, ElementSelector.fromJson(JSONObject().put("text", text)), 8).map { it.node.id }
+        assertEquals("row", found("Assistant, recent apps, default apps Apps").first())
+        assertTrue("row" !in found("Assistant, recent apps"))
+    }
+
+    @Test
     fun filesRowFilenameRefActivatesButtonSiblingNotGenericHost() {
         val parent = node(
             "row", "0/1", null, listOf("name", "open"), "", "generic",

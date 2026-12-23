@@ -180,8 +180,12 @@ internal object Driver91Foreground {
             (!MutationGrounding.sameUnder(seen, snap.nodes, lands.left(), lands.top(), lands.right(), lands.bottom()) ||
                 sideways && !MutationGrounding.sameWords(seen, snap.nodes, stroke.left(), stroke.top(), stroke.right(), stroke.bottom(), rowsOnly = false)))
             reject(PhoneToolErrorCode.STALE_ELEMENT, "What lies under the gesture changed. Read the screen before moving.")
+        // Another app's window over the page comes and goes (a keyboard closing, a short message): that is an old look, not a "no".
+        snap.windows.firstOrNull { it.id != host.id && it.layer >= host.layer && crosses(stroke, it.bounds) }?.let {
+            com.cyclone.mobile.record.StepClock.say("refused", "window ${it.id} type ${it.type} layer ${it.layer} ${it.bounds} over the gesture")
+            reject(PhoneToolErrorCode.STALE_ELEMENT, "Another window lies over the gesture; no movement sent. Read the screen before moving.")
+        }
         if (!inside(stroke, host.bounds) ||
-            snap.windows.any { it.id != host.id && it.layer >= host.layer && crosses(stroke, it.bounds) } ||
             OverlayGesturePassthrough.overlaps(floatArrayOf(stroke.left().toFloat(), stroke.top().toFloat(),
                 stroke.right().toFloat(), stroke.bottom().toFloat()))) {
             reject(PhoneToolErrorCode.POLICY_DENIED, "Another window or owner control covers the gesture; no movement sent.")

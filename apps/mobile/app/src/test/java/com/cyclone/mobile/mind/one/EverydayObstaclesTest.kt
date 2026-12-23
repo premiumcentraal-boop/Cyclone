@@ -228,5 +228,9 @@ class EverydayObstaclesTest {
         }
         val missed = StepEngine(Screens(shelf).eyes, { _, _ -> emptyList() }, still).run(swipe, score(swipe))
         assertTrue("$missed", missed is StepOutcome.Missed)
+        // Words that changed on the same screen: a next card, or only an advert. Not a miss, and not called proven.
+        val same = shelf.copy(identity = "one"); val next = same.copy(texts = listOf("Results", "2 of 9"), fingerprint = "g9")
+        val open = StepEngine(Screens(same, next).eyes, { _, _ -> emptyList() }, still).run(swipe, score(swipe))
+        assertEquals("$open", Verdict.UNKNOWN, (open as? StepOutcome.Done)?.verdict)
     }
 }

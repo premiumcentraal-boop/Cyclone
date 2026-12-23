@@ -25,7 +25,9 @@ object SelectorEngine {
                 if (node.resourceId == it) { score += 3.0; reasons += "resourceId" } else hardFailure = true
             }
             selector.text?.let {
-                if (matchesName(node, it)) { score += 2.5; reasons += "text_exact" } else hardFailure = true
+                if (matchesName(node, it)) { score += 2.5; reasons += "text_exact" }
+                else if (sameWordsInRow(node, it)) { score += 2.3; reasons += "text_same_words" }
+                else hardFailure = true
             }
             selector.textContains?.let {
                 if (normalize(node.text).contains(normalize(it))) { score += 1.8; reasons += "text_contains" } else hardFailure = true
@@ -127,6 +129,13 @@ object SelectorEngine {
         val q = normalize(expected)
         if (q.isBlank()) return false
         return listOf(node.text, node.contentDescription).any { normalize(it) == q }
+    }
+
+    /** A row named after its contents: the same words in another order are the same row (names saved before 5.3 telepathic.7). */
+    private fun sameWordsInRow(node: UiNodeSnapshot, expected: String): Boolean {
+        if (node.childIds.isEmpty()) return false
+        val wanted = normalize(expected).split(' ').filter { it.isNotBlank() }.sorted()
+        return wanted.size > 1 && wanted == normalize(node.text).split(' ').filter { it.isNotBlank() }.sorted()
     }
 
     private fun matchesRelative(node: UiNodeSnapshot, anchor: UiNodeSnapshot, direction: RelativeDirection): Boolean {

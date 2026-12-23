@@ -5,6 +5,7 @@ import com.cyclone.mobile.mind.MindBudget
 import com.cyclone.mobile.mind.MindConversation
 import com.cyclone.mobile.mind.MindListener
 import com.cyclone.mobile.mind.MindLoop
+import com.cyclone.mobile.mind.MindMessage
 import com.cyclone.mobile.mind.MindModel
 import com.cyclone.mobile.mind.MindModelRequest
 import com.cyclone.mobile.mind.MindStatus
@@ -84,7 +85,7 @@ object AndroidMinds {
 
     fun wheel(primary: MindModel, backup: MindModel?, toolbox: MindToolbox, compactAt: CompactAt, listener: MindListener,
               cancelled: () -> Boolean, paused: () -> Boolean, runFence: RunWorkFence? = null,
-              freshAfterResume: () -> String? = { null }): Wheel = object : Wheel {
+              freshAfterResume: () -> String? = { null }, firstLook: () -> MindToolResult? = { null }): Wheel = object : Wheel {
         override fun specs(): List<MindToolSpec> = toolbox.specs() + PLAN_WRITE
 
         override fun drive(conversation: MindConversation, why: String): WheelEnd = drive(conversation, why, object : WheelRun {})
@@ -92,8 +93,10 @@ object AndroidMinds {
         override fun drive(conversation: MindConversation, why: String, run: WheelRun): WheelEnd {
             val circles = Circles()
             // The first turn starts from the screen as it is, not from a call to go and look at it.
-            runCatching(freshAfterResume).getOrNull()?.let {
-                conversation.add(com.cyclone.mobile.mind.MindMessage.User("The screen now:\n$it", origin = com.cyclone.mobile.mind.MindMessage.User.Origin.HARNESS))
+            runCatching { com.cyclone.mobile.record.StepClock.step("first_look") { firstLook() } }.getOrNull()?.let {
+                conversation.add(MindMessage.User("The screen now:\n${it.text}", origin = MindMessage.User.Origin.HARNESS))
+                if (it.imageDataUrl != null && primary.vision)
+                    conversation.add(MindMessage.User("Screenshot of the screen now:", it.imageDataUrl, MindMessage.User.Origin.SCREEN))
             }
             var lines: String? = null
             val hands = object : MindToolbox by toolbox {

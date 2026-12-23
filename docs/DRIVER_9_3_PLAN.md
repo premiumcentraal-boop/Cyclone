@@ -24,6 +24,15 @@ Written 23 December 2026 from the five "before" runs on the Pixel (build 519) an
 | 9 | Extra turns to ask for a picture | Boards and viewers have no named parts | A screen that is largely unnamed comes with its picture |
 | 10 | Can't hold a photo in a viewer | Only taps could use a point | `tap_point` can hold |
 | 11 | Owner's messages waited while the model drove | The wheel didn't receive them | Messages, steers, the time limit, the cost count and the journal all work at the wheel |
+| 12 | Presses refused on a page with selected words, after a hold on a web page | Android's selection grips are small windows; each move of theirs counted as another page | Specks that aren't in use don't count as windows of the page |
+| 13 | An action refused right after a page opened | The page was read while it still slid in, 9 pixels beside its place, and then "a window had moved" | A look waits until the window in use has arrived (at most 0.4 s); a window that only moved is the same window |
+| 14 | After Back, the old page was handed over as where Back led | The old page was still filling itself, and any change counted as arrival | After Back a page with nearly the same things on it is still the old one, for at most 1 s |
+| 15 | A swipe beside the board | The chosen area was replaced by a fixed part of the screen | The swipe stays in the area that was chosen, near its middle |
+| 16 | A press refused because the page moved between look and finger | One refusal cost a whole model turn | One second try on a fresh look, for things that press or move and never for typing, Back, points or drags |
+| 17 | A fixed 0.3 s wait and one more reading after every move | Two layers each waited and looked | The layer that needs the answer waits, until the page rests |
+| 18 | "Did not visibly change" on a board that did, and the reverse | Only words were compared | The picture's large area is compared too, and the text says which it was |
+| 19 | Rows named after their small print ("Assistant, recent apps, default apps Apps") | The longest words led | Title first, as on the screen. Names saved in the old order still find their row |
+| 20 | "No verified result" where the phone knew better | Every reason was replaced by one general sentence | Cyclone's own fixed sentences ("this list is at its end", "the line runs over the keyboard") reach the model; anything that could hold words of the screen still doesn't |
 
 ## What does not change
 

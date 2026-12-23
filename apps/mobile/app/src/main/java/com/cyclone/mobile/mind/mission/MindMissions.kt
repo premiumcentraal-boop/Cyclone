@@ -1027,7 +1027,8 @@ object MindMissions {
         val compactor = com.cyclone.mobile.mind.one.Compactor(compactAt,
             com.cyclone.mobile.mind.one.AndroidMinds.luna(key, trace, run.cancellation, run::cancelled, ledger, runFence = run.fence))
         val wheel = com.cyclone.mobile.mind.one.AndroidMinds.wheel(primary, backup, toolbox, compactAt, mindListener,
-            run::cancelled, { run.paused }, run.fence, freshAfterResume = { if (run.front) toolbox.freshAfterResume() else null })
+            run::cancelled, { run.paused }, run.fence, freshAfterResume = { if (run.front) toolbox.freshAfterResume() else null },
+            firstLook = toolbox::firstLook)
         val line = com.cyclone.mobile.mind.one.AndroidMinds.owner(owner, run::cancelled,
             steers = { buildList { while (true) add(run.steers.poll() ?: break) } },
             messages = { drainOwnerMessages(run) }, paused = { run.paused })

@@ -176,6 +176,27 @@ class SettleBudgetsTest {
         assertTrue("${outcome.waitedMs}", outcome.waitedMs in SettleController.FIRST_MS..750)
     }
 
+    @Test fun afterBackAPageThatOnlyFilledItselfIsNotWhereBackLed() {
+        var now = 0L
+        fun back(at: (Long) -> Page) = SettleController.run("list", SettleBudget(), { now += 40; at(now) },
+            { SettleSample("app", it.fp, 5, it.loading, "", detail = it.detail) }, { it.detail != "list-1" }, requireStable = false,
+            nowMs = { now }, sleepMs = { now += it }, beforeDetail = "list-1", quietForMs = { 400 }, notLeftYet = { it.fp == "list" })
+        val left = back { if (it < 600) Page("list", "list-2") else Page("home", "home-1") }
+        assertEquals("home", left.value!!.fp)
+        assertTrue("${left.waitedMs}", left.waitedMs < SettleController.RESTLESS_MS)
+        // Back that stays on the page (it closed something in it) is still an answer, after at most a second.
+        now = 0L
+        val stayed = back { Page("list", "list-2") }
+        assertEquals("list", stayed.value!!.fp)
+        assertTrue("${stayed.waitedMs}", stayed.waitedMs in SettleController.RESTLESS_MS..1_250)
+
+        val adapter = com.cyclone.mobile.gateway.GatewayV33ActionAdapter
+        val page = (1..10).map { "button|Row $it" }
+        assertTrue(adapter.nearlyTheSame(page, page + "text|Late"))
+        assertFalse(adapter.nearlyTheSame(page, page.take(3) + "text|Another page"))
+        assertFalse("nothing read yet", adapter.nearlyTheSame(page, emptyList()))
+    }
+
     @Test fun aPageThatNeverStandsStillGetsOneSecond() {
         val outcome = watch({ 0 }) { Page("game", "frame-$it") }
         assertTrue("${outcome.waitedMs}", outcome.waitedMs in SettleController.RESTLESS_MS..1_250)

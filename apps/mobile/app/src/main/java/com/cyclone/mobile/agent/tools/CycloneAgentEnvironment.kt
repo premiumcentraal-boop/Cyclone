@@ -47,6 +47,8 @@ import java.util.UUID
 interface CycloneAgentEnvironmentApi {
     fun observe(goal: String = ""): AgentObservationResult
     fun observeWithImage(goal: String): AgentObservationResult = observe(goal)
+    /** Whoever acts will look at the page with its picture right after: the look after a move may bring it along. */
+    fun expectPicture(expected: Boolean) {}
     fun locate(goal: String): AgentSearchResult
     fun search(query: String, goal: String = query): AgentSearchResult
     fun inspect(elementId: String): AgentInspectResult
@@ -109,6 +111,15 @@ class CycloneAgentEnvironment internal constructor(
     /** Driver 9.2: the look an action ended on. The next reader gets this one, as long as the phone hasn't shown anything new. */
     private var afterAction: GatewayObservation? = null
 
+    /** Driver 9.3: the next look comes with a picture anyway, so the look after a plain move takes it, and the page is read once. */
+    @Volatile private var pictureNext = false
+    private var afterActionAt = 0L
+    override fun expectPicture(expected: Boolean) { pictureNext = expected }
+
+    private fun picturedAfter(): GatewayObservation? = afterAction?.takeIf { look ->
+        look.payload.optJSONObject("screenshot")?.optString("pngBase64").orEmpty().isNotBlank() && fixturePackage == null &&
+            runtime.current()?.id == look.id && System.currentTimeMillis() - afterActionAt in 0..PICTURED_MS }
+
     private fun stillShown(look: GatewayObservation): Boolean = look.uiGeneration >= 0 && look.uiGeneration == runtime.uiGeneration() &&
         System.currentTimeMillis() - look.capturedAt in 0..REUSE_MS && runtime.current()?.id == look.id && fixturePackage == null
 
@@ -125,7 +136,10 @@ class CycloneAgentEnvironment internal constructor(
 
     override fun observeWithImage(goal: String): AgentObservationResult = synchronized(this) {
         runCatching {
-            val observation = if (fixturePackage == null) runtime.captureWithImage() else captureScoped()
+            val known = picturedAfter()
+            afterAction = null
+            if (known != null) com.cyclone.mobile.record.StepClock.time("reused") {}
+            val observation = known ?: if (fixturePackage == null) runtime.captureWithImage() else captureScoped()
             val generation = scope.publish(observation.id, observation.generation.takeIf { it > 0 })
             AgentObservationResult(page = pageCard(observation, goal, generation, actionable = true),
                 image = observation.payload.optJSONObject("screenshot")?.let { com.cyclone.mobile.gateway.ScreenMatch.shallow(it) })
@@ -235,7 +249,28 @@ class CycloneAgentEnvironment internal constructor(
         )
     }
 
-    override fun act(tool: String, params: JSONObject, goal: String): AgentActionEnvelope = synchronized(this) {
+    override fun act(tool: String, params: JSONObject, goal: String): AgentActionEnvelope = act(tool, params, goal, again = false)
+
+    /**
+     * Driver 9.3: "this look is too old" is said before anything is sent. A page that goes on by itself says it often, and each
+     * time cost the mind a turn. So the phone looks again, finds the same control by what it is, and tries once more. Only for a
+     * control that is still there and for a plain swipe or scroll on the same screen: a point in an old picture, Back and typing
+     * could mean something else by now, and go back to the mind.
+     */
+    private fun onceMore(tool: String, params: JSONObject, goal: String, before: GatewayObservation, target: String?): AgentActionEnvelope? {
+        if (tool !in LOOKS_AGAIN || target == null && tool !in MOVES || fixturePackage != null) return null
+        val fresh = runCatching { com.cyclone.mobile.record.StepClock.time("again") { captureScoped() } }.getOrNull() ?: return null
+        if (fresh.page.packageName != before.page.packageName) return null
+        val again = JSONObject(params.toString())
+        if (target != null) {
+            val found = CurrentTargetRevalidation.resolve(before, fresh, target, need = TouchNeed.of(tool)).elementId ?: return null
+            again.put("elementId", found)
+        } else if (fresh.page.screenIdentity != before.page.screenIdentity) return null
+        scope.publish(fresh.id, fresh.generation.takeIf { it > 0 })
+        return act(tool, again, goal, again = true)
+    }
+
+    private fun act(tool: String, params: JSONObject, goal: String, again: Boolean): AgentActionEnvelope = synchronized(this) {
         val effectiveGoal = goal.ifBlank { tool.removePrefix("phone.").replace('_', ' ') }
         if (tool !in LOCAL_MUTATING_TOOLS || (fixturePackage != null &&
                 tool !in setOf("phone.click", "phone.type", "phone.scroll"))) {
@@ -460,7 +495,12 @@ class CycloneAgentEnvironment internal constructor(
                     val evidence = before.payload.optJSONObject("pageEvidence")
                     val width = evidence?.optInt("captureWidth", 0) ?: 0
                     val height = evidence?.optInt("captureHeight", 0) ?: 0
+                    // The part of the page the swipe is meant for (a board, a picture), when the caller knows it; else the page.
+                    val meant = params.optJSONObject("region")?.takeIf { r -> r.optInt("left", -1) >= 0 && r.optInt("top", -1) >= 0 &&
+                        r.optInt("right") in (r.optInt("left") + 1)..width && r.optInt("bottom") in (r.optInt("top") + 1)..height }
                     if (width <= 0 || height <= 0) normalizedParams.remove("region")
+                    else if (meant != null) normalizedParams.put("region", JSONObject(meant.toString())
+                        .let { area -> sidewaysAt?.let { sidewaysBand(area, it) } ?: area })
                     else normalizedParams.put("region", JSONObject().put("left", 0).put("right", width)
                         .put("top", (height * 0.15).toInt()).put("bottom", (height * 0.85).toInt())
                         .let { area -> sidewaysAt?.let { sidewaysBand(area, it) } ?: area })
@@ -481,15 +521,24 @@ class CycloneAgentEnvironment internal constructor(
             return@synchronized envelope
         }
 
+        if (!again && result.error?.code == PhoneToolErrorCode.STALE_ELEMENT)
+            onceMore(tool, params, goal, before, rawElementId)?.let { return@synchronized it }
+
         val executorAssertionFailed = result.error?.code == PhoneToolErrorCode.ASSERTION_FAILED
         val androidExecutionOk = result.ok || executorAssertionFailed
         val after = if (ActionOutcomePolicy.shouldCaptureAfter(result.error?.code)) {
-            runCatching { com.cyclone.mobile.record.StepClock.time("settle") { runtime.captureAfter(tool, normalizedParams, before) } }.getOrNull()
+            runCatching { com.cyclone.mobile.record.StepClock.time("settle") {
+                val withPicture = pictureNext && androidExecutionOk && fixturePackage == null && before.execution.sessionId == "default-foreground" &&
+                    !com.cyclone.mobile.gateway.GatewayV33ActionAdapter.waitsForItsPage(tool)
+                runtime.captureAfter(tool, if (!withPicture) normalizedParams else JSONObject(normalizedParams.toString())
+                    .put("includeScreenshot", true).put("includeScreenshotBase64", true).put("quickPicture", true), before)
+            } }.getOrNull()
                 ?.takeIf { fixtureAllowed(it.page.packageName) }
         } else {
             null
         }
         afterAction = after
+        afterActionAt = System.currentTimeMillis()
         val verification = runtime.verify(
             tool = tool,
             expectedPackage = normalizedParams.optString("package"),
@@ -853,7 +902,8 @@ class CycloneAgentEnvironment internal constructor(
     private fun failureFromPhoneResult(result: PhoneToolResult): AgentFailure {
         val error = result.error
         val code = error?.code
-        val message = com.cyclone.mobile.agent.contract.HarnessFailureCopy.describe(code?.name)
+        // Driver 9.3: "this list is at its end" and "the line runs over the keyboard" reached the model as "no verified result".
+        val message = error?.takeIf { it.plain }?.message ?: com.cyclone.mobile.agent.contract.HarnessFailureCopy.describe(code?.name)
         return when (code) {
             PhoneToolErrorCode.FRESH_OBSERVATION_REQUIRED,
             PhoneToolErrorCode.STALE_ELEMENT,
@@ -1127,6 +1177,11 @@ class CycloneAgentEnvironment internal constructor(
             "phone.draw",
             "phone.draw_path",
         )
+        /** So long the look that ended a move, with its picture, is the look the mind asks for right after it. */
+        private const val PICTURED_MS = 400L
+        private val MOVES = setOf("phone.swipe", "phone.scroll")
+        /** What may be tried once more on a fresh look after "this look is too old". Never typing, Back, a point or a drag. */
+        private val LOOKS_AGAIN = MOVES + setOf("phone.click", "phone.long_press", "phone.double_tap")
         private val ELEMENT_ID_REQUIRED_TOOLS = setOf(
             "phone.click",
             "phone.long_press",

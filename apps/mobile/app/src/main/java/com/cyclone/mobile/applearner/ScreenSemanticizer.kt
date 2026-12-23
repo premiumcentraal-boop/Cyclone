@@ -125,6 +125,8 @@ object ScreenSemanticizer {
         }
     }
 
+    private val HIDDEN = com.cyclone.mobile.ObservationSelectorLookup.HIDDEN
+
     private fun extractActions(packageName: String, screenId: String, nodes: List<JSONObject>): List<LearnedAction> {
         return nodes.asSequence()
             .filter { node ->
@@ -132,8 +134,10 @@ object ScreenSemanticizer {
                     node.optBoolean("scrollable") || (node.optJSONArray("actions")?.length() ?: 0) > 0
             }
             .mapNotNull { node ->
-                val label = node.optString("text").trim()
-                    .ifBlank { node.optString("contentDescription").trim() }
+                // A text box is called by what it asks for. What it holds is hidden, and "hidden" is nobody's name.
+                val label = node.optString("text").trim().takeUnless { it == HIDDEN }.orEmpty()
+                    .ifBlank { node.optString("contentDescription").trim().takeUnless { it == HIDDEN }.orEmpty() }
+                    .ifBlank { node.optString("hint").trim() }
                     .ifBlank { node.optString("resourceId").substringAfterLast('/').humanize() }
                     .ifBlank { node.optString("role").humanize() }
                 if (label.isBlank()) return@mapNotNull null

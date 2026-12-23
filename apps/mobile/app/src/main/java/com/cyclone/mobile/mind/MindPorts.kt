@@ -93,7 +93,9 @@ data class MindNotification(val key: String, val app: String, val title: String,
     /** Plan 26: the notification has a reply action (answer without opening the app). */
     val replyable: Boolean = false)
 
-data class MindImage(val dataUrl: String, val width: Int, val height: Int)
+data class MindImage(val dataUrl: String, val width: Int, val height: Int,
+    /** The picture before anything was drawn on it, very small: only to tell whether a part of it changed. */
+    val shades: PictureShades? = null)
 
 /**
  * Prepares a screenshot for the model: draws each ref's box and name on it (so "e7" in the text is the box labelled

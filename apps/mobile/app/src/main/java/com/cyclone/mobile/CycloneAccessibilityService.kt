@@ -1062,7 +1062,7 @@ class CycloneAccessibilityService : AccessibilityService() {
                 com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible == true -> "the owner's private card is open."
                 else -> null
             }
-            if (refused != null) throw PhoneToolException(PhoneToolError(PhoneToolErrorCode.CAPABILITY_UNAVAILABLE, "Not drawn: $refused"))
+            if (refused != null) throw PhoneToolException(PhoneToolError(PhoneToolErrorCode.CAPABILITY_UNAVAILABLE, "Not drawn: $refused", plain = true))
         }
         val snapshot = observe(markFresh = false)
         val metrics = resources.displayMetrics
@@ -1077,7 +1077,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             appLabel = appLabel(snapshot.packageName),
         )
         val prepared = when (plan) {
-            is HandGestureTools.Plan.Refused -> throw PhoneToolException(PhoneToolError(plan.code, plan.message))
+            is HandGestureTools.Plan.Refused -> throw PhoneToolException(PhoneToolError(plan.code, plan.message, plain = true))
             is HandGestureTools.Plan.Ready -> plan.prepared
         }
         val decision = ClickGateIntercept.decide(tool, prepared.gateLabels, OverlayChromeRuntime.snapshot().state)
@@ -1291,6 +1291,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             password = password,
             range = node.rangeInfo?.takeIf { it.type in 0..2 && it.max > it.min }?.let { "${it.current}/${it.max}" }, // type 3: no value, just busy
             order = node.drawingOrder,
+            hint = if (node.isEditable && !sensitive) node.hintText?.toString().orEmpty().take(120) else "",
         )
         val selfClass = node.className?.toString().orEmpty()
         children.forEach { (at, child, placed) -> collectNode(child, at, id, depth + 1, out, selfClass, placed) }
@@ -1405,6 +1406,31 @@ class CycloneAccessibilityService : AccessibilityService() {
             Thread.sleep(20)
         }
     }
+
+    /**
+     * Driver 9.3: a page that is still sliding in says nothing about it, so it counted as quiet: it was read a few pixels
+     * beside its place and the next action was refused because "a window moved". A look waits until the window in use has
+     * arrived. Bounded, and a window that always stands outside the screen is waited for once.
+     */
+    fun waitForWindowToArrive(maxWaitMs: Long = 400L) {
+        val began = android.os.SystemClock.uptimeMillis()
+        while (true) {
+            val metrics = resources.displayMetrics
+            val away = runCatching {
+                com.cyclone.mobile.agent.SemanticCaptureBoundary.stillArriving(windowsOnAllDisplays.get(0).orEmpty().map { window ->
+                    val at = Rect().also { window.getBoundsInScreen(it) }
+                    UiWindowSnapshot(window.id, "", window.type, window.layer, window.isActive, window.isFocused, UiBounds(at.left, at.top, at.right, at.bottom))
+                }, metrics.widthPixels, metrics.heightPixels)
+            }.getOrNull()
+            if (away == null || away == standsOutside) return
+            if (android.os.SystemClock.uptimeMillis() - began >= maxWaitMs) {
+                if (away != com.cyclone.mobile.agent.SemanticCaptureBoundary.NOBODY) standsOutside = away
+                return
+            }
+            Thread.sleep(16)
+        }
+    }
+    @Volatile private var standsOutside: String? = null
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).let { bytes ->

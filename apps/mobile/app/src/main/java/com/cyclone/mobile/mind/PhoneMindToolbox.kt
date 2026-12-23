@@ -174,6 +174,13 @@ class PhoneMindToolbox(
             "\nOwner portrait attached: ${portPhoto != null}. Read its schema first using port_wait plugin=${s.optString("name")} port=value.in match={ask:schema}."
     }.orEmpty()
 
+    /** The screen a run starts on, with its picture when the page needs one. */
+    fun firstLook(): MindToolResult? {
+        if (!allowed()) return null
+        invalidate()
+        return observeAndRender(null).takeIf { it.ok }
+    }
+
     /** The newest live read only; invalidate coordinates and references created before the owner paused. */
     fun freshAfterResume(): String? {
         if (!allowed()) return null
@@ -248,18 +255,27 @@ class PhoneMindToolbox(
     /** True from the look an action ended with until the crew has used it. */
     private var toolLooked = false
 
+    /** How the picture of the page on hand looks, very small; null when it came without one. */
+    private var shades: PictureShades? = null
+
+    /** Whether the last move changed the picture of the large area without names; null when that can't be told. */
+    private var areaMoved: Boolean? = null
+
     /** The last page had a large part without names, so the next look brings its picture at once. */
     private var pictureTells = false
 
-    private fun unnamed(page: AgentPageCard): Boolean {
+    private fun unnamed(page: AgentPageCard): Boolean = openStretch(page) != null
+
+    /** The large part of the page that nothing on it names (a board, a picture, a map); null when there is none. */
+    private fun openStretch(page: AgentPageCard): Pair<Int, Int>? {
         val height = page.pageEvidence.optInt("captureHeight")
         val controls = env.allControls().ifEmpty { page.controls }
         // No picture is kept of a page with a password, so there is no use in taking one.
-        if (controls.any { it.evidence.optBoolean("password") }) return false
+        if (controls.any { it.evidence.optBoolean("password") }) return null
         val spans = controls.filter { it.label.isNotBlank() }
             .mapNotNull { it.evidence.optJSONObject("bounds")?.let { b -> b.optInt("top") to b.optInt("bottom") } }
         val lines = page.pageText.optJSONArray("lines")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optInt("y") } }.orEmpty()
-        return UnnamedArea.tells(height, spans, lines)
+        return if (UnnamedArea.tells(height, spans, lines)) UnnamedArea.stretch(height, spans, lines) else null
     }
 
     private fun executeStep(call: MindToolCall, arguments: JSONObject): MindToolResult {
@@ -462,6 +478,7 @@ class PhoneMindToolbox(
     private fun bind(page: AgentPageCard): List<MindRef> {
         observedAtMs = System.currentTimeMillis()
         screen = page
+        shades = null
         runCatching { trail?.screen(page.legacyPage) }
         // The page card is a shortlist; the Mind reads every control of the observation when the environment has them.
         val controls = env.allControls().ifEmpty { page.controls }
@@ -900,6 +917,7 @@ class PhoneMindToolbox(
         val marked = runCatching { StepClock.time("mark") { marker?.mark(png, marks, screenWidth, screenHeight) } }.getOrNull()
         if (marked != null && marked.width > 0 && marked.height > 0) {
             shotSize = marked.width to marked.height
+            shades = marked.shades
             shotScale = (if (screenWidth > 0) screenWidth.toDouble() / marked.width else 1.0) to
                 (if (screenHeight > 0) screenHeight.toDouble() / marked.height else 1.0)
             return marked.dataUrl
@@ -1339,15 +1357,34 @@ class PhoneMindToolbox(
      */
     private fun act(tool: String, params: JSONObject, done: String, ref: MindRef? = null, changesScreen: Boolean = true): MindToolResult {
         val before = screen?.legacyPage
+        val linesBefore = screen?.let { it.packageName to MindScreen.textLines(it) }
+        val shadesBefore = shades.takeIf { fresh }
+        areaMoved = null
         val result = actOnce(tool, params, done, ref, changesScreen)
         runCatching { trail?.step(tool, before, ref?.label, ref?.role, screen?.legacyPage, result.ok) }
         // Alpha 92: a whole-screen comparison missed small changes (a digit in a calculator's display), so the model was
         // told "did not visibly change" eleven times a run and doubted every key. The page's own text says otherwise.
         val after = screen?.legacyPage
-        if (result.ok && before != null && after != null && before.packageName == after.packageName &&
-            before.contentKey != after.contentKey && result.text.contains(UNCHANGED)) {
-            return result.copy(text = result.text.replaceFirst(UNCHANGED, ". The text on the screen changed."))
+        // Driver 9.3: a board or a picture has no words that change. Its two pictures say whether the move did anything there.
+        if (result.ok && tool in SHOWS_IN_PICTURE && shadesBefore != null) screen?.let { page ->
+            val height = page.pageEvidence.optInt("captureHeight")
+            val area = openStretch(page)
+            if (area != null && height > 0)
+                areaMoved = shades?.sameBand(shadesBefore, area.first.toDouble() / height, area.second.toDouble() / height)?.not()
         }
+        // What the general sentence about the screen says now; the lines below know it more exactly.
+        val said = listOf(UNCHANGED, SAME_SCREEN).firstOrNull { result.text.contains(it) }
+        fun tell(exact: String) = result.copy(text = result.text.replaceFirst(done + said.orEmpty(), done + exact),
+            brief = result.brief.replaceFirst(done + said.orEmpty(), done))
+        // Driver 9.3: the words themselves. A page is known by its shape, and a score that went up leaves that as it was.
+        val appeared = screen?.takeIf { it.packageName == linesBefore?.first }?.let(MindScreen::textLines).orEmpty().filter { it !in linesBefore!!.second }
+        val news = if (appeared.isEmpty()) "" else " New on the screen: " + appeared.take(NEW_LINES).joinToString(" / ") { it.take(80) } + "."
+        if (areaMoved == false && result.text.contains(done)) return tell(". $STOOD_STILL$news").let { it.copy(brief = it.brief.take(150) + " (nothing moved in the large area)") }
+        if (!result.ok || said == null) return result
+        if (areaMoved == true) return tell(". The picture in the large area changed.$news")
+        if (news.isNotEmpty()) return tell(". Still the same screen.$news")
+        if (said == UNCHANGED && before != null && after != null && before.packageName == after.packageName && before.contentKey != after.contentKey)
+            return tell(". The text on the screen changed.")
         return result
     }
 
@@ -1368,6 +1405,7 @@ class PhoneMindToolbox(
         fresh = false
         // Read before the tap: what is in the message box now is what a send tap sends.
         val boxBefore = composerDraft()
+        env.expectPicture(pictureTells && !crewAtWork)
         var envelope = admitted<AgentActionEnvelope?>({ null }) { env.act(tool, params, goal) } ?: return notAdmitted()
         var waited = 0L
         // The policy check raises GATE_REQUIRED; Accessibility's own click interceptor reports a refused click as a
@@ -1450,8 +1488,9 @@ class PhoneMindToolbox(
     }
 
     private fun describe(tool: String, envelope: AgentActionEnvelope, done: String): String {
-        val message = envelope.safeMessage?.takeIf { it.isNotBlank() }
+        val message = envelope.safeMessage?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() }
         return when {
+            !envelope.androidExecutionOk && message != null && (message.startsWith("Not ") || message.startsWith("Nothing ")) -> "$message."
             envelope.errorClass == AgentFailureClass.AUTH_REQUIRED ->
                 "Not typed: this is a sensitive field. Use vault_fill so the owner fills it through the Secrets Card."
             envelope.errorClass == AgentFailureClass.STALE_OBSERVATION || envelope.errorClass == AgentFailureClass.TARGET_NOT_FOUND ->
@@ -1468,7 +1507,7 @@ class PhoneMindToolbox(
             tool == "phone.type" -> "$done."
             envelope.delta.screenProof != null -> "$done. The screen changed."
             // Alpha 144: a feed that moves by itself is not the action working; the model must not take it as proof.
-            envelope.pageChanged -> "$done, but only moving content changed: this is still the same screen."
+            envelope.pageChanged -> "$done$SAME_SCREEN"
             else -> "$done$UNCHANGED"
         }
     }
@@ -1543,7 +1582,7 @@ class PhoneMindToolbox(
             waited += result.ownerWaitMs
             changed = changed || result.changedScreen
             val left = moves.drop(index + 1)
-            val still = result.text.contains(UNCHANGED.trim())
+            val still = areaMoved == false || areaMoved == null && result.text.contains(UNCHANGED.trim())
             val now = screen?.packageName to screen?.activity
             val why = when {
                 !result.ok -> "this one didn't go through"
@@ -1551,9 +1590,9 @@ class PhoneMindToolbox(
                 cancelled() -> "the owner stopped"
                 began.first != null && now != began -> "another page opened"
                 still && left.first().equals(direction, true) -> "nothing moved, so there is nothing further that way"
-                else -> { done += direction; continue }
+                else -> { done += if (still) "$direction (nothing moved)" else direction; continue }
             }
-            if (result.ok) done += direction
+            if (result.ok) done += if (still) "$direction (nothing moved)" else direction
             val head = (if (done.isEmpty()) "" else "Swiped ${done.joinToString(", ")}. ") +
                 (if (why == null) "" else "Stopped: $why." + if (left.isEmpty()) "" else " Not done: ${left.joinToString(", ")}.")
             return result.copy(text = head.trim() + "\n" + result.text, brief = "swiped ${done.joinToString(", ").ifEmpty { "nothing" }}" +
@@ -1571,6 +1610,13 @@ class PhoneMindToolbox(
         var area = intArrayOf(0, (screenHeight * 0.15).toInt(), screenWidth, (screenHeight * 0.85).toInt())
         var where = "the screen"
         var grounded: MindRef? = null
+        // A swipe over the page is meant for what the page is about. When that is a board or a picture, the finger starts and
+        // ends on it, not on the bar or the advert beside it.
+        openStretch(page)?.let { (top, bottom) ->
+            val edge = (bottom - top) / 12
+            area = UnnamedArea.finger(direction, 0, maxOf(top + edge, (screenHeight * 0.08).toInt()), screenWidth, minOf(bottom - edge, (screenHeight * 0.92).toInt()))
+            where = "the large area"
+        }
         if (arguments.optString("ref").isNotBlank()) {
             val (ref, error) = target(arguments)
             if (ref == null) return error!!
@@ -2408,6 +2454,10 @@ class PhoneMindToolbox(
         private val TAP_TOOLS = setOf("phone.click", "phone.tap", "phone.tap_point")
         private val REVALIDATION = Regex("Target revalidation: ([A-Z_]+)")
         private val COVERED_BY = Regex("\"([^\"]{1,60})\" lies over it")
+        private const val STOOD_STILL = "The large area looks exactly as before: nothing moved there."
+        /** Moves whose effect on a board or a picture shows in its picture. */
+        private val SHOWS_IN_PICTURE = setOf("phone.swipe", "phone.tap_point", "phone.scroll", "phone.draw_path", "phone.drag", "phone.pinch")
+        private const val SAME_SCREEN = ", but only moving content changed: this is still the same screen."
         private const val UNCHANGED = ". The screen did not visibly change."
         private val NAVIGATION = setOf("phone.open_app", "phone.launch_intent", "phone.open_settings", "phone.set_timer", "phone.set_alarm", "phone.back", "phone.home")
         private val SENSITIVE = Regex("(?i)password|passcode|wachtwoord|\\bpin\\b|one[- ]time|otp|verification code|verificatiecode|cvv|cvc|card number|kaartnummer|security code")

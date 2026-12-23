@@ -10,6 +10,7 @@ import android.util.Base64
 import com.cyclone.mobile.mind.MindImage
 import com.cyclone.mobile.mind.MindImageMarker
 import com.cyclone.mobile.mind.MindMark
+import com.cyclone.mobile.mind.PictureShades
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.min
@@ -35,6 +36,7 @@ internal object AndroidMindImageMarker : MindImageMarker {
         val height = (source.height * scale).roundToInt().coerceAtLeast(1)
         val scaled = Bitmap.createScaledBitmap(source, width, height, true)
         val canvas = scaled.copy(Bitmap.Config.ARGB_8888, true)
+        val shades = runCatching { shades(scaled) }.getOrNull()
         if (scaled !== source) scaled.recycle()
         source.recycle()
         try {
@@ -64,9 +66,28 @@ internal object AndroidMindImageMarker : MindImageMarker {
             }
             val out = ByteArrayOutputStream()
             canvas.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            return MindImage("data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), width, height)
+            return MindImage("data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), width, height, shades)
         } finally {
             canvas.recycle()
         }
     }
+
+    /** Halved step by step, so every pixel counts in the patch it ends up in. */
+    private fun shades(picture: Bitmap): PictureShades {
+        var small = picture
+        while (small.width > 2 * SHADE_COLUMNS && small.height > 2) {
+            val next = Bitmap.createScaledBitmap(small, small.width / 2, small.height / 2, true)
+            if (small !== picture) small.recycle()
+            small = next
+        }
+        val pixels = IntArray(small.width * small.height)
+        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        val out = PictureShades(small.width, small.height, IntArray(pixels.size) { i ->
+            val c = pixels[i]
+            (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+        })
+        if (small !== picture) small.recycle()
+        return out
+    }
+    private const val SHADE_COLUMNS = 60
 }

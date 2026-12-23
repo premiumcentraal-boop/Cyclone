@@ -65,7 +65,7 @@ object PhoneToolExecutor {
      * wait/screenshot/read can no longer hold one global monitor and block unrelated observation.
      */
     fun execute(context: Context, request: PhoneToolRequest): PhoneToolResult =
-        perform(context, request).also { com.cyclone.mobile.record.RunRecords.acted(context, request, it) }
+        perform(context, request).also { com.cyclone.mobile.record.StepClock.time("noting") { com.cyclone.mobile.record.RunRecords.acted(context, request, it) } }
 
     private fun perform(context: Context, request: PhoneToolRequest): PhoneToolResult {
         val layer2 = com.cyclone.mobile.runtime.workspaces.Layer2Workspaces
@@ -666,6 +666,8 @@ object PhoneToolExecutor {
         val after = when {
             !mutating -> null
             outcome.afterFingerprint != null -> outcome.afterFingerprint
+            // Whoever asked looks at the page itself now.
+            outcome.error == null && request.params.optBoolean("callerSettles", false) && request.params.optJSONObject("expect") == null -> null
             else -> CycloneAccessibilityService.instance?.observe(markFresh = false)?.fingerprint
         }
         return finish(request, started, before, after, outcome.payload, outcome.error, outcome.attempts)
@@ -681,7 +683,7 @@ object PhoneToolExecutor {
         if (observation == null || live == null) return false
         val ground = com.cyclone.mobile.fastpath.MutationGrounding
         if (!ground.scrollMatches(requested, observation.id, observation.payload.optString("package"), live.packageName,
-                "default-foreground", 0, observation.execution.sessionId, observation.execution.displayId)) return false
+                "default-foreground", 0, observation.execution.sessionId, observation.execution.displayId)) return stale("another app or an older look")
         // A scroll presses nothing, and its area is looked up again on the live screen.
         if (request.tool == "phone.scroll") return true
         val seen = observation.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes")
@@ -692,20 +694,32 @@ object PhoneToolExecutor {
         }
         // A dialog, a keyboard or another window that came or went is a different screen for everything below.
         val windows = observation.payload.optJSONObject("pageEvidence")?.optString("windowSignature").orEmpty()
-        if (windows.isBlank() || windows != com.cyclone.mobile.agent.SemanticCaptureBoundary.windowSignature(live.windows)) return false
+        val now = com.cyclone.mobile.agent.SemanticCaptureBoundary.windowSignature(live.windows)
+        // A window that only moved is the same window. What is touched must still be in its place, which is checked below.
+        if (windows.isBlank() || windows != now && !com.cyclone.mobile.agent.SemanticCaptureBoundary.sameWindows(windows, now)) {
+            val was = windows.split('|').toSet(); val are = now.split('|').toSet()
+            return stale("a window came or went: ${(was - are).joinToString(" ").ifBlank { "none" }} -> ${(are - was).joinToString(" ").ifBlank { "none" }}")
+        }
         val p = request.params
         val target = p.optString("elementId").takeIf(String::isNotBlank)?.let { observation.elements[it]?.evidence }
         return when (request.tool) {
             "phone.click", "phone.long_press", "phone.double_tap", "phone.drag" -> ground.sameTarget(target, seen, live.nodes, words = true)
             "phone.type", "phone.replace_text" -> ground.sameTarget(target, seen, live.nodes, words = false)
-            "phone.tap" -> p.has("x") && p.has("y") && ground.sameAt(seen, live.nodes, p.optDouble("x").toInt(), p.optDouble("y").toInt())
+            // Back presses nothing on the page: with the same windows open it closes what it would have closed.
+            "phone.back" -> true
+            // The keyboard's own key: the box it belongs to must still be there, whatever has been typed.
+            "phone.submit_text" -> ground.sameTarget(target, seen, live.nodes, words = false)
+            "phone.tap", "phone.tap_point" -> p.has("x") && p.has("y") && ground.sameAt(seen, live.nodes, p.optDouble("x").toInt(), p.optDouble("y").toInt())
             // Two fingers on a map or photo press nothing. On one named thing, that thing must still be there.
             "phone.pinch" -> target == null || ground.sameTarget(target, seen, live.nodes, words = false)
             "phone.swipe" -> swipeArea(p)?.let { (l, t, r, b) -> ground.sameUnder(seen, live.nodes, l, t, r, b) &&
                 (!sideways(p) || ground.sameWords(seen, live.nodes, l, t, r, b, rowsOnly = false)) } == true
             else -> false
-        }
+        } || stale("what this action touches is not what was seen there")
     }
+
+    /** Says in the run record why an action was not admitted. */
+    private fun stale(why: String): Boolean { com.cyclone.mobile.record.StepClock.say("stale", why); return false }
 
     /** The part of the screen a swipe can touch: its two ends, or the area it was given. */
     private fun swipeArea(p: JSONObject): List<Int>? {
@@ -847,8 +861,9 @@ object PhoneToolExecutor {
                     // New in-process path. Even a rejected/uncertain gesture must never fall back to another stroke.
                     val outcome = actionWithConfirmation(service, request, before) {
                         val activeService = service ?: return@actionWithConfirmation false
-                        val prepared = com.cyclone.mobile.gesture.driver91.Driver91Foreground.prepare(activeService, p)
-                        HumanGestureDispatch.precisionSwipe(activeService, prepared, request.commandId)
+                        val prepared = com.cyclone.mobile.record.StepClock.time("aim") {
+                            com.cyclone.mobile.gesture.driver91.Driver91Foreground.prepare(activeService, p) }
+                        com.cyclone.mobile.record.StepClock.time("finger") { HumanGestureDispatch.precisionSwipe(activeService, prepared, request.commandId) }
                     }
                     val trace = HumanGestureDispatch.consumeTrace(request.commandId)
                     return attachGestureEvidence(outcome,
@@ -968,7 +983,7 @@ object PhoneToolExecutor {
                         com.cyclone.mobile.connector.ProfileBehaviorRuntime.beforeIntent(context, intent)
                         context.startActivity(intent)
                     } catch (_: android.content.ActivityNotFoundException) {
-                        return errorResult(PhoneToolErrorCode.ACTION_FAILED, "No camera app on this phone")
+                        return errorResult(PhoneToolErrorCode.ACTION_FAILED, "No camera app on this phone", plain = true)
                     }
                     return launchedOutcome(service, before, p, eventGeneration, JSONObject().put("camera", if (front) "front" else "back").put("started", true))
                 }
@@ -1011,9 +1026,9 @@ object PhoneToolExecutor {
                     com.cyclone.mobile.connector.ProfileBehaviorRuntime.beforeIntent(context, intent)
                     context.startActivity(intent)
                 } catch (_: android.content.ActivityNotFoundException) {
-                    return errorResult(PhoneToolErrorCode.APP_NOT_FOUND, "No clock app on this phone accepts this request")
+                    return errorResult(PhoneToolErrorCode.APP_NOT_FOUND, "No clock app on this phone accepts this request", plain = true)
                 } catch (_: SecurityException) {
-                    return errorResult(PhoneToolErrorCode.SECURITY_RESTRICTION, "The clock app refused the request")
+                    return errorResult(PhoneToolErrorCode.SECURITY_RESTRICTION, "The clock app refused the request", plain = true)
                 }
                 launchedOutcome(service, before, p, eventGeneration, JSONObject().put("started", true).put("tool", request.tool))
             }
@@ -1034,9 +1049,9 @@ object PhoneToolExecutor {
                     com.cyclone.mobile.connector.ProfileBehaviorRuntime.beforeIntent(context, intent)
                     context.startActivity(intent)
                 } catch (_: android.content.ActivityNotFoundException) {
-                    return errorResult(PhoneToolErrorCode.APP_NOT_FOUND, "This phone has no $key settings page")
+                    return errorResult(PhoneToolErrorCode.APP_NOT_FOUND, "This phone has no $key settings page", plain = true)
                 } catch (_: SecurityException) {
-                    return errorResult(PhoneToolErrorCode.SECURITY_RESTRICTION, "Android refused to open the $key settings page")
+                    return errorResult(PhoneToolErrorCode.SECURITY_RESTRICTION, "Android refused to open the $key settings page", plain = true)
                 }
                 launchedOutcome(service, before, p, eventGeneration, JSONObject().put("page", key).put("started", true))
             }
@@ -1210,7 +1225,7 @@ object PhoneToolExecutor {
         area?.let { evidence.put("scrollArea", JSONObject().put("chosenBy", it.chosenBy).put("path", it.node.path).put("resourceId", it.node.resourceId)) }
         // Said plainly, so an agent stops scrolling instead of trying again.
         val told = if (atEnd && outcome.error != null) outcome.copy(error = PhoneToolError(outcome.error.code,
-            "Nothing further that way: this list is at its end. The screen was not touched.")) else outcome
+            "Nothing further that way: this list is at its end. The screen was not touched.", plain = true)) else outcome
         return attachGestureEvidence(told, evidence)
     }
 
@@ -1372,7 +1387,7 @@ object PhoneToolExecutor {
             }
             val eventGeneration = DeviceState.uiGeneration()
             if (action()) {
-                val (afterSnapshot, settle) = settleAfterMutation(service, before, request.params, eventGeneration)
+                val (afterSnapshot, settle) = settleAfterMutation(service, before, request.params, eventGeneration, request.tool)
                 val expected = request.params.optJSONObject("expect")
                 if (expected != null && afterSnapshot == null) return Outcome(error = PhoneToolError(PhoneToolErrorCode.ASSERTION_FAILED, "Fresh after-state unavailable"), attempts = attempts)
                 if (expected != null && afterSnapshot != null) {
@@ -1455,6 +1470,8 @@ object PhoneToolExecutor {
         before: String?,
         params: JSONObject,
         eventGeneration: Long,
+        /** The move that was made. Null for a launch: that one is judged here on the app that came. */
+        tool: String? = null,
     ): Pair<UiSnapshot?, FastPathSettleResult> {
         if (params.has("waitForChangeMs") && !params.optBoolean("fastPath", false)) {
             val waitForChangeMs = params.optLong("waitForChangeMs", 900L).coerceIn(0L, 5_000L)
@@ -1472,12 +1489,19 @@ object PhoneToolExecutor {
                 afterFingerprint = afterSnapshot?.fingerprint,
             )
         }
+        // Driver 9.3: the agent looks at its page itself right after this, and waits there for what a press brings. The fixed wait
+        // and the extra reading here told nobody anything and were a third of the time of every move.
+        if (tool != null && params.optBoolean("callerSettles", false) && params.optJSONObject("expect") == null) {
+            val waited = if (com.cyclone.mobile.gateway.GatewayV33ActionAdapter.waitsForItsPage(tool)) 0L
+                else com.cyclone.mobile.record.StepClock.time("own_wait") { FastPathLoop.comeToRest({ System.currentTimeMillis() - DeviceState.lastUiEventAtMs }) }
+            return null to FastPathSettleResult(changed = null, verified = false, observations = 0, elapsedMs = waited, warning = null, afterFingerprint = null)
+        }
         var lastSnapshot: UiSnapshot? = null
         val settle = FastPathLoop.settle(
             beforeFingerprint = before,
-            sleepMs = { ms -> DeviceState.awaitUiEventAfter(eventGeneration, ms) },
+            sleepMs = { ms -> com.cyclone.mobile.record.StepClock.time("own_wait") { DeviceState.awaitUiEventAfter(eventGeneration, ms) } },
             observeFingerprint = {
-                lastSnapshot = service.observe(markFresh = false)
+                lastSnapshot = com.cyclone.mobile.record.StepClock.time("own_look") { service.observe(markFresh = false) }
                 lastSnapshot?.fingerprint
             },
             // Driver 9.2: the agent waits for its page itself right after this, so waiting here too was the same wait twice.
@@ -1609,8 +1633,8 @@ object PhoneToolExecutor {
             else -> PhoneToolErrorCode.ACTION_FAILED
         }, "${result.code}: ${result.message}")
 
-    private fun errorResult(code: PhoneToolErrorCode, message: String, attempts: Int = 1): Outcome =
-        Outcome(error = PhoneToolError(code, message), attempts = attempts)
+    private fun errorResult(code: PhoneToolErrorCode, message: String, attempts: Int = 1, plain: Boolean = false): Outcome =
+        Outcome(error = PhoneToolError(code, message, plain), attempts = attempts)
 
     @Synchronized
     private fun isDuplicateAction(request: PhoneToolRequest): Boolean {

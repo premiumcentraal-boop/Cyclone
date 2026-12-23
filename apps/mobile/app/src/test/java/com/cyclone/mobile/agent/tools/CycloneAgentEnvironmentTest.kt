@@ -663,6 +663,52 @@ class CycloneAgentEnvironmentTest {
         assertEquals("used once only", "three", env.observe("go").page!!.observationId)
     }
 
+    @Test fun aLookThatWasTooOldIsTakenAgainOnceForTheSameControl() {
+        fun run(times: Int, vararg looks: GatewayObservation) = FakeRuntime(live("one", 5), live("after", 9)).also { r ->
+            looks.forEach(r.captureQueue::addLast); r.shown = 5; r.tooOld = times
+            val env = CycloneAgentEnvironment(r, revalidateTargets = true)
+            val first = env.observe("go").page!!
+            r.result = env.act("phone.click", JSONObject().put("elementId", first.controls.first().elementId), "go")
+        }
+        val moved = run(1, live("two", 6))
+        assertEquals(2, moved.executionCalls)
+        assertEquals("two", moved.lastParams!!.getString("observationId"))
+        assertTrue(moved.result!!.androidExecutionOk)
+        val restless = run(5, live("two", 6), live("three", 7), live("four", 8))
+        assertEquals("one second try, never a third", 2, restless.executionCalls)
+        assertFalse(restless.result!!.androidExecutionOk)
+        val gone = run(1, live("two", 6, label = "Something else"))
+        assertEquals("another control is never pressed instead", 1, gone.executionCalls)
+        assertEquals(AgentFailureClass.STALE_OBSERVATION, gone.result!!.errorClass)
+    }
+
+    @Test fun backAndAPointInAnOldPictureAreNotTriedAgain() {
+        for ((tool, params) in listOf("phone.back" to JSONObject(), "phone.tap_point" to JSONObject().put("x", 5).put("y", 5))) {
+            val runtime = FakeRuntime(live("one", 5), live("after", 9)).apply { captureQueue.addLast(live("two", 6)); shown = 5; tooOld = 1 }
+            val env = CycloneAgentEnvironment(runtime, revalidateTargets = true)
+            env.observe("go")
+            env.act(tool, params, "go")
+            assertEquals(tool, 1, runtime.executionCalls)
+        }
+    }
+
+    @Test fun theLookAfterAMoveBringsThePictureTheMindAsksForNext() {
+        fun run(tool: String, expected: Boolean): Pair<FakeRuntime, String?> {
+            val after = live("two", 6)
+            val runtime = FakeRuntime(live("one", 5), after).apply { shown = 5; captureQueue.addLast(live("again", 9)) }
+            val env = CycloneAgentEnvironment(runtime, revalidateTargets = true)
+            env.observe("go")
+            env.expectPicture(expected)
+            runtime.onAfter = { if (it.optBoolean("includeScreenshot")) after.payload.put("screenshot", JSONObject().put("available", true).put("pngBase64", "QUJD")) }
+            env.act(tool, JSONObject().put("direction", "left"), "go")
+            runtime.shown = 99
+            return runtime to env.observeWithImage("go").page!!.observationId
+        }
+        assertEquals("one reading, although the page went on", "two", run("phone.swipe", true).second)
+        assertEquals("nobody asked for a picture", "again", run("phone.swipe", false).second)
+        assertFalse("a press is waited for with plain looks", run("phone.back", true).first.afterParams!!.optBoolean("includeScreenshot"))
+    }
+
     @Test fun aScreenThatMovedIsAlwaysReadAgain() {
         val runtime = FakeRuntime(live("one", 5), live("two", 6)).apply { captureQueue.addLast(live("fresh", 9)); captureQueue.addLast(live("later", 9)) }
         val env = CycloneAgentEnvironment(runtime, revalidateTargets = true)
@@ -683,9 +729,14 @@ class CycloneAgentEnvironmentTest {
         val captureQueue = ArrayDeque<GatewayObservation>().apply { addLast(initial) }
         var executionCalls = 0
         var lastParams: JSONObject? = null
+        var result: AgentActionEnvelope? = null
+        var afterParams: JSONObject? = null
+        var onAfter: (JSONObject) -> Unit = {}
         var learningCalls = 0
         var executionOk = true
         var executionError: com.cyclone.mobile.PhoneToolError? = null
+        /** So many times the phone first says that the look is too old. */
+        var tooOld = 0
         var afterCaptureCalls = 0
 
         override fun capture(): GatewayObservation {
@@ -709,10 +760,14 @@ class CycloneAgentEnvironmentTest {
         override fun execute(requestId: String, tool: String, params: JSONObject): PhoneToolResult {
             lastParams = JSONObject(params.toString())
             executionCalls += 1
+            if (tooOld-- > 0) return PhoneToolResult(requestId, tool, false, 1, 2,
+                error = com.cyclone.mobile.PhoneToolError(com.cyclone.mobile.PhoneToolErrorCode.STALE_ELEMENT, "moved on"))
             return PhoneToolResult(requestId, tool, executionOk, 1, 2, error = executionError)
         }
         override fun captureAfter(tool: String, params: JSONObject, before: GatewayObservation): GatewayObservation? {
             afterCaptureCalls += 1
+            afterParams = params
+            onAfter(params)
             currentObservation = afterObservation
             return afterObservation
         }

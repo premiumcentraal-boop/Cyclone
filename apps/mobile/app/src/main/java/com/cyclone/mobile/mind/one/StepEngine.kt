@@ -375,7 +375,7 @@ class StepEngine(
         // tap changed the screen. "The tool said ok" is not proof.
         val expect = step.expect ?: implied(name, args)
         if (result.ok && reveal == null && !retryStep && expect != null && !(expect == Expect.Changed && result.screenProof != null))
-            after = awaitLate(name, expect, before, after, score)
+            after = awaitLate(name, step.expect == null, expect, before, after, score)
         if (result.ok) countMove(name, moved = after != null && after.fingerprint != before.fingerprint)
         // A controlled transition does not publish a fact before observation supports it.
         if (result.ok) step.args["as"]?.takeIf { FACT_NAME.matches(it) }?.let { record("fact:$it", result.text.take(Score.MAX_FACT)) }
@@ -399,7 +399,7 @@ class StepEngine(
             after == null -> Verdict.UNKNOWN
             // Alpha 144: "a tap is the kind of tool that changes screens" is not proof; what the phone showed is.
             expect == Expect.Changed && step.expect == null && result.screenProof != null -> Verdict.HELD
-            expect != null -> ExpectCheck.check(expect, after, before, score.facts, settings)
+            expect != null -> judge(name, step.expect == null, expect, after, before, score.facts)
             result.changedScreen -> Verdict.HELD
             else -> Verdict.UNKNOWN
         }
@@ -429,8 +429,8 @@ class StepEngine(
      * half-loaded page and counts against the tap in the app's memory), look again until it is there, the screen has come
      * to rest without it, or [LATE_MS] is over. This only reads: nothing is pressed again and no model is asked.
      */
-    private fun awaitLate(name: String, expect: Expect, before: StepScreen, first: StepScreen?, score: Score): StepScreen? {
-        fun late(s: StepScreen?) = s == null || (!s.sensitive && ExpectCheck.check(expect, s, before, score.facts, settings) == Verdict.MISSED)
+    private fun awaitLate(name: String, implied: Boolean, expect: Expect, before: StepScreen, first: StepScreen?, score: Score): StepScreen? {
+        fun late(s: StepScreen?) = s == null || (!s.sensitive && judge(name, implied, expect, s, before, score.facts) == Verdict.MISSED)
         if (!late(first) || !onScreen(expect, score.facts)) return first
         val from = now()
         var latest = first
@@ -455,6 +455,17 @@ class StepEngine(
             }
         }
         return latest
+    }
+
+    /**
+     * Driver 9.3: a swipe stays on its own screen: the next photo, a moved board, the next card. When nobody wrote what it
+     * should bring and other words appeared, that is not a miss, and not proof either (an advert moves by itself): it stays
+     * open and the next question to the reader settles it. A page on which no word moved is a miss as before.
+     */
+    private fun judge(name: String, implied: Boolean, expect: Expect, now: StepScreen, before: StepScreen, facts: List<Fact>): Verdict {
+        val verdict = ExpectCheck.check(expect, now, before, facts, settings)
+        return if (verdict == Verdict.MISSED && implied && name == "swipe" && expect == Expect.Changed &&
+            now.allText().toSet() != before.allText().toSet()) Verdict.UNKNOWN else verdict
     }
 
     /** Whether looking again can settle [e]: a fact that was never found doesn't appear by waiting. */

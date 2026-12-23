@@ -56,6 +56,8 @@ data class UiNodeSnapshot(
     val range: String? = null,
     /** Android's order of painting among the items of one parent, higher is on top; 0 when it is not known. */
     val order: Int = 0,
+    /** What an empty text box asks for ("Find something"): the app's own words, never what somebody typed. */
+    val hint: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -83,7 +85,7 @@ data class UiNodeSnapshot(
         .put("visibleToUser", visibleToUser)
         .put("actions", JSONArray(actions))
         .put("password", password)
-        .apply { if (range != null) put("range", range); if (order > 0) put("order", order) }
+        .apply { if (range != null) put("range", range); if (order > 0) put("order", order); if (hint.isNotBlank()) put("hint", hint) }
 }
 
 data class UiWindowSnapshot(
@@ -267,7 +269,8 @@ enum class PhoneToolErrorCode {
     TARGET_SCOPE_MISMATCH,
 }
 
-data class PhoneToolError(val code: PhoneToolErrorCode, val message: String) {
+/** [plain]: [message] is a fixed sentence of Cyclone's own, with nothing from the screen in it, so a model may read it as it is. */
+data class PhoneToolError(val code: PhoneToolErrorCode, val message: String, val plain: Boolean = false) {
     fun toJson(): JSONObject = JSONObject().put("code", code.name).put("message", message)
 }
 

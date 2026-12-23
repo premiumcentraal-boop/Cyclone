@@ -72,6 +72,9 @@ internal object GatewayV33ActionAdapter {
 
     internal fun requiresMutationObservation(tool: String): Boolean = tool in mutatingTools
 
+    /** After these the agent keeps looking until the page has come; after any other move it looks once. */
+    internal fun waitsForItsPage(tool: String): Boolean = tool in pageTransitionTools
+
     internal fun pageTransitionSettleMs(tool: String): Long =
         if (tool in pageTransitionTools) 1_800L else 0L
 
@@ -322,6 +325,8 @@ internal object GatewayV33ActionAdapter {
             },
             // A launch passes through splash and first layout; a tap is judged on its first changed frame.
             requireStable = launch,
+            // A page that was still filling itself changed under Back, and the old page was handed over as where Back led.
+            notLeftYet = if (tool != "phone.back" || before == null) null else ({ after -> samePageStill(before, after) }),
         )
         com.cyclone.mobile.agent.settle.SettleRecorder.record(identity.sessionId, outcome)
         com.cyclone.mobile.record.StepClock.say("settled", "${outcome.state.wire}: ${outcome.reason}")
@@ -337,6 +342,19 @@ internal object GatewayV33ActionAdapter {
     internal fun settleFingerprint(observation: GatewayObservation): String =
         observation.page.screenIdentity.takeIf { it.isNotBlank() }?.let { "${observation.page.packageName}|$it" }
             ?: observation.payload.optString("accessibilityFingerprint").ifBlank { observation.page.pageKey }
+
+    /** The same app and windows with nearly the same things on it: this is the page that was there, not another one. */
+    internal fun samePageStill(before: GatewayObservation, after: GatewayObservation): Boolean {
+        fun windows(o: GatewayObservation) = o.payload.optJSONObject("pageEvidence")?.optString("windowSignature").orEmpty()
+        return before.page.packageName == after.page.packageName &&
+            com.cyclone.mobile.agent.SemanticCaptureBoundary.sameWindows(windows(before), windows(after)) &&
+            nearlyTheSame(before.elements.values.map { "${it.role}|${it.label}" }, after.elements.values.map { "${it.role}|${it.label}" })
+    }
+
+    internal fun nearlyTheSame(one: List<String>, other: List<String>): Boolean {
+        val a = one.toSet(); val b = other.toSet()
+        return a.isNotEmpty() && b.isNotEmpty() && a.intersect(b).size * 5 >= a.union(b).size * 4
+    }
 
     /** The bars on screen that show a value, by node. A spinner has no value and is not one of them. */
     internal fun bars(nodes: JSONArray?): Map<String, String> = buildMap {

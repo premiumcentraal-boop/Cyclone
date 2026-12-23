@@ -127,6 +127,8 @@ object SettleController {
         /** Driver 9.2: the page's detail before the action, and how long ago the screen last said something. Without them: as before. */
         beforeDetail: String? = null,
         quietForMs: (() -> Long)? = null,
+        /** Driver 9.3: this is still the page the action leaves (Back), however much of it changed. Looked at again for [RESTLESS_MS]. */
+        notLeftYet: ((T) -> Boolean)? = null,
     ): SettleOutcome<T> {
         val started = nowMs()
         var captures = 0
@@ -152,6 +154,8 @@ object SettleController {
                 lastSample = current
             }
             val elapsed = nowMs() - started
+            if (value != null && notLeftYet != null && elapsed < minOf(RESTLESS_MS, budget.fastMs) && !cancelled() &&
+                runCatching { notLeftYet(value) }.getOrDefault(false)) { sleepMs(budget.pollMs); continue }
             if (!requireStable && quietForMs != null && !beforeDetail.isNullOrEmpty() && current != null) {
                 val still = twice || quietForMs() >= QUIET_MS
                 val waiting = current.loadingEvidence || (bars.isNotEmpty() && nowMs() - barsSince < STILL_MS)

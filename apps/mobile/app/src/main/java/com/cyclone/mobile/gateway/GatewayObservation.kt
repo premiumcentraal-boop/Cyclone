@@ -126,7 +126,7 @@ internal object GatewayObservationAdapter {
     ): GatewayObservation {
         val generation = com.cyclone.mobile.DeviceState.uiGeneration()
         return look(context, args, catalogPersona).also {
-            if (catalogPersona == AtlasPersona.LIVE) com.cyclone.mobile.record.RunRecords.looked(context, it.payload, it.uiGeneration.takeIf { seen -> seen >= 0 } ?: generation)
+            if (catalogPersona == AtlasPersona.LIVE) com.cyclone.mobile.record.StepClock.time("noting") { com.cyclone.mobile.record.RunRecords.looked(context, it.payload, it.uiGeneration.takeIf { seen -> seen >= 0 } ?: generation) }
         }
     }
 
@@ -168,7 +168,7 @@ internal object GatewayObservationAdapter {
             com.cyclone.mobile.agent.SemanticCaptureBoundary.captureRetrying(::surface,
                 tolerateContentChange = tolerateContentChange,
                 settle = {
-                    com.cyclone.mobile.record.StepClock.time("quiet") { service.waitForUiQuiet() }
+                    com.cyclone.mobile.record.StepClock.time("quiet") { service.waitForUiQuiet(); if (!background) service.waitForWindowToArrive() }
                     if (settleMaxMs > 0) service.waitForRevisionQuiet(execution.displayId, settleQuietMs.coerceAtLeast(90L), settleMaxMs)
                 },
                 semantic = { if (background) com.cyclone.mobile.runtime.background.WorkspaceRuntime.observe(execution) else {
@@ -209,7 +209,7 @@ internal object GatewayObservationAdapter {
         // Learning and legacy page projection never receive raw editable text. The unsanitized
         // snapshot remains process-local only for salted, non-exported verification state below.
         val derived = com.cyclone.mobile.applearner.PageSignatureEngine.fromSnapshot(safeRaw)
-        val learned = PageAwarenessRuntime.capture(context, safeRaw, derived = derived)
+        val learned = com.cyclone.mobile.record.StepClock.time("learn") { PageAwarenessRuntime.capture(context, safeRaw, derived = derived) }
         val page = com.cyclone.mobile.agent.tools.ObservationProjections.freshLegacy(safeRaw, learned, derived)
         val observationId = UUID.randomUUID().toString()
         val rawNodes = safeRaw.optJSONArray("nodes") ?: JSONArray()
@@ -276,6 +276,7 @@ internal object GatewayObservationAdapter {
             if (signature(node) in controlSignatures) continue
             val ownLabel = node.optString("text").takeUnless { it.isBlank() || it == "<redacted>" }
                 ?: node.optString("contentDescription").takeUnless { it.isBlank() || it == "<redacted>" }
+                ?: node.optString("hint").takeIf { it.isNotBlank() }
                 ?: node.optString("resourceId").substringAfterLast('/').replace('_', ' ').takeIf { it.isNotBlank() }
             val inheritedLabel = if (ownLabel == null) descendantLabel(node, rawNodes) else ""
             val label = ownLabel ?: inheritedLabel.takeIf { it.isNotBlank() }

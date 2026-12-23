@@ -24,10 +24,46 @@ object SemanticCaptureBoundary {
         if (holder?.workspaceId != id || holder.generation != plane.workspaceGeneration || workspace?.id != id) throw CaptureChanged()
         return workspace.androidUserId
     }
+    /**
+     * Driver 9.3: the grips Android puts at both ends of selected words are windows of their own. They stand there after any
+     * hold on a web page and move with every line that moves, and each time the whole page counted as another one: no press
+     * and no reading went through. A window that is this small, takes no typing and isn't in use says nothing about which page
+     * this is. What lies over a press or a swipe is checked where the finger lands.
+     */
+    private fun speck(window: com.cyclone.mobile.UiWindowSnapshot, screen: Long): Boolean =
+        window.type == 1 && !window.active && !window.focused && area(window) * SPECK < screen
+    private fun area(window: com.cyclone.mobile.UiWindowSnapshot): Long =
+        (window.bounds.right - window.bounds.left).coerceAtLeast(0).toLong() * (window.bounds.bottom - window.bounds.top).coerceAtLeast(0)
+    /** Smaller than one part in so many of the largest window. */
+    private const val SPECK = 200
+
     fun windowSignature(windows: List<com.cyclone.mobile.UiWindowSnapshot>): String = windows
-        .filter { it.type != 4 && it.id != 0x0C4C0E }.sortedBy { it.id }.joinToString("|") {
+        .filter { it.type != 4 && it.id != 0x0C4C0E }
+        .let { shown -> val screen = shown.maxOfOrNull(::area) ?: 0L; shown.filterNot { speck(it, screen) } }.sortedBy { it.id }.joinToString("|") {
             "${it.id}:${it.type}:${it.layer}:${it.active}:${it.focused}:${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}"
         }
+    /**
+     * The same windows in the same use, though the page in use may have moved (it was still sliding into its place). A keyboard,
+     * a panel or a window that isn't in use must stand exactly where it stood: it can have moved over what is touched.
+     */
+    fun sameWindows(one: String, other: String): Boolean {
+        fun lines(signature: String) = signature.split('|').map { line ->
+            val part = line.split(':')
+            if (part.size == 6 && part[1] == "1" && (part[3] == "true" || part[4] == "true")) line.substringBeforeLast(':') else line
+        }
+        return lines(one) == lines(other)
+    }
+
+    /** Between two pages, for a moment, no window is in use: a reading then finds an empty screen. */
+    const val NOBODY = "no window in use"
+
+    /** The app window in use that reaches outside the screen: it is still on its way in. Null when everything has arrived. */
+    fun stillArriving(windows: List<com.cyclone.mobile.UiWindowSnapshot>, width: Int, height: Int): String? =
+        if (windows.none { it.active || it.focused }) NOBODY else windows
+        .firstOrNull { it.type == 1 && (it.active || it.focused) && area(it) * 2 >= width.toLong() * height &&
+            (it.bounds.left < 0 || it.bounds.top < 0 || it.bounds.right > width || it.bounds.bottom > height) }
+        ?.let { "${it.id}@${it.bounds.left},${it.bounds.top}" }
+
     private fun imageGeometryMatches(image: JSONObject, surface: ObservationSurface): Boolean {
         val bounds = image.optJSONObject("displayBounds")
         if (bounds == null) return image.optInt("width") == surface.width && image.optInt("height") == surface.height
