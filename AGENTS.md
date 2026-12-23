@@ -2,6 +2,17 @@
 
 Cyclone's baseline is V5; [release/version.toml](release/version.toml) is the checkout's version authority. Android is the execution engine; PC surfaces use the gateway. The retired Cyclone One native desktop window and old Core/Desktop control plane remain retired. Do not reconstruct retired versions or experiments unless explicitly requested for historical research.
 
+## Where things stand now
+
+The latest versions, the newest branch and the next work are on Dot Board in Cyclone Workbench, on the Page **Project | Cyclone**
+(Meridian has **Project | Meridian**). This file does not repeat them, because they change.
+
+- With the `dotboard` tools: call `project_brief` with project `Cyclone` before you start.
+- Without them, on the owner's PC: `python "%LOCALAPPDATA%\Programs\Cyclone\dotboard-agent\board.py" claude-dotboard project_brief ARGS.json`,
+  where ARGS.json holds `{"project": "Cyclone"}`. Codex uses `codex-dotboard`.
+- Changed a version, a branch, what works or what comes next? Call `update_standing` straight away, in the same piece of work.
+- If the board and the code disagree, trust the code and correct the board.
+
 ## Read first
 
 1. `README.md`
