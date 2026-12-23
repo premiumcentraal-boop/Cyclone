@@ -74,6 +74,9 @@ private data class GestureDispatchOutcome(
 object HumanGestureDispatch {
     const val REASON_TIMEOUT = "gesture_timeout"
     const val REASON_CANCELLED = "gesture_cancelled"
+    /** How long two fingers rest at the end of a zoom before they lift. */
+    private const val PINCH_REST_MS = 90L
+    private const val FREE_TOUCH_MS = 20L
     const val REASON_NOT_QUEUED = "not_queued"
     const val TOUCH_LAYER_STRAY = "touchLayerStray"
     const val REASON_UNKNOWN = "gesture_unknown"
@@ -528,16 +531,7 @@ object HumanGestureDispatch {
                     trace(outcome, chained, if (chained) pieceCuts(motion, pieceMs).size - 1 else 1)
                 }
                 TouchGestureKind.PINCH -> {
-                    val fingers = gesture.strokes.map { it.motion }
-                    val chained = Hands.segmentedStrokesSupported
-                    val outcome = if (chained) dispatchFingers(service, fingers, displayId) else {
-                        val builder = GestureDescription.Builder()
-                        fingers.forEach { builder.addStroke(GestureDescription.StrokeDescription(polylinePath(it), 0L, it.durationMs)) }
-                        if (displayId > 0) builder.setDisplayId(displayId)
-                        runCatching { dispatchQueued(service, builder.build(), gesture.durationMs) }
-                            .getOrElse { GestureDispatchOutcome(false, REASON_NOT_QUEUED) }
-                    }
-                    trace(outcome, chained, if (chained) fingers.first().segments else 1)
+                    trace(dispatchTogether(service, gesture.strokes.map { it.motion }, displayId), false, 1)
                 }
                 TouchGestureKind.DRAW -> {
                     var pieces = 0
@@ -567,69 +561,54 @@ object HumanGestureDispatch {
     }
 
     /**
-     * Several fingers on the glass together, all moving on one shared time grid: every chained piece is one gesture
-     * description holding each finger's continued stroke. A refused piece lifts every finger where it is.
+     * Two fingers move as one whole gesture. In linked pieces Android called it off halfway, and it can't take back two
+     * fingers that wait for their next piece: they stay on the glass for it (see [fingersLeftDown]). Both fingers come to
+     * rest before they lift, so a map or photo stays at the size it was given.
      */
-    private fun dispatchFingers(
-        service: CycloneAccessibilityService,
-        fingers: List<MotionPlan>,
-        displayId: Int,
-    ): GestureDispatchOutcome {
-        val grid = fingers.first().points
-        var strokes: List<GestureDescription.StrokeDescription>? = null
-        for (index in 0 until grid.size - 1) {
-            val pieceMs = (grid[index + 1].tMs - grid[index].tMs).coerceAtLeast(1L)
-            val last = index == grid.size - 2
-            val next = try {
-                fingers.mapIndexed { finger, motion ->
-                    val from = motion.points[index]
-                    val to = motion.points[index + 1]
-                    val path = Path().apply { moveTo(from.x, from.y); lineTo(to.x, to.y) }
-                    strokes?.get(finger)?.continueStroke(path, 0, pieceMs, !last)
-                        ?: GestureDescription.StrokeDescription(path, 0, pieceMs, !last)
-                }
-            } catch (_: RuntimeException) {
-                null
-            }
-            val description = next?.let { list ->
-                runCatching {
-                    val builder = GestureDescription.Builder()
-                    list.forEach { builder.addStroke(it) }
-                    if (displayId > 0) builder.setDisplayId(displayId)
-                    builder.build()
-                }.getOrNull()
-            }
-            if (description == null) {
-                strokes?.let { liftAll(service, it, fingers, index, displayId) }
-                Hands.segmentedStrokesSupported = false
-                return GestureDispatchOutcome(false, REASON_NOT_QUEUED)
-            }
-            val outcome = dispatchQueued(service, description, pieceMs)
-            if (!outcome.accepted) {
-                if (index > 0 && outcome.reason == REASON_NOT_QUEUED) strokes?.let { liftAll(service, it, fingers, index, displayId) }
-                if (index > 0) Hands.segmentedStrokesSupported = false
-                return outcome
-            }
-            strokes = next
+    private fun dispatchTogether(service: CycloneAccessibilityService, fingers: List<MotionPlan>, displayId: Int): GestureDispatchOutcome {
+        val builder = GestureDescription.Builder()
+        val restMs = PINCH_REST_MS
+        fingers.forEach { motion ->
+            val path = polylinePath(motion)
+            HandGestures.resting(motion.points.map { it.point }, motion.durationMs, restMs).forEach { path.lineTo(it.x, it.y) }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0L, motion.durationMs + restMs))
         }
-        return GestureDispatchOutcome(true)
+        if (displayId > 0) builder.setDisplayId(displayId)
+        return runCatching { dispatchQueued(service, builder.build(), fingers.maxOf { it.durationMs } + restMs) }
+            .getOrElse { GestureDispatchOutcome(false, REASON_NOT_QUEUED) }
     }
 
-    private fun liftAll(
-        service: CycloneAccessibilityService,
-        strokes: List<GestureDescription.StrokeDescription>,
-        fingers: List<MotionPlan>,
-        index: Int,
-        displayId: Int,
-    ) {
-        runCatching {
+    /** Where fingers were when Android broke off a gesture of several: it then keeps them down and refuses every later touch. */
+    internal class LeftDown(val displayId: Int, val at: List<GesturePoint>)
+    private val fingersLeftDown = java.util.concurrent.atomic.AtomicReference<LeftDown?>()
+
+    /**
+     * Android ends a broken-off gesture of several fingers as if there had been one, which its own touch check refuses. The
+     * fingers then stay down, and every touch after it is dropped while Android still reports it as done. The same number of
+     * fingers touching briefly and lifting as usual frees them. Only while Cyclone has the phone: under the owner's own
+     * finger it waits until the next touch Cyclone makes.
+     */
+    private fun freeFingers(service: CycloneAccessibilityService) {
+        val left = fingersLeftDown.get() ?: return
+        if (DeviceState.controller != DeviceState.Controller.AGENT || !fingersLeftDown.compareAndSet(left, null)) return
+        val freed = runCatching {
             val builder = GestureDescription.Builder()
-            strokes.forEachIndexed { finger, stroke ->
-                val at = fingers[finger].points[index]
-                builder.addStroke(stroke.continueStroke(Path().apply { moveTo(at.x, at.y) }, 0, 1L, false))
-            }
-            if (displayId > 0) builder.setDisplayId(displayId)
-            dispatchQueued(service, builder.build(), 1L)
+            left.at.forEach { p -> builder.addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(p.x, p.y) }, 0L, FREE_TOUCH_MS)) }
+            if (left.displayId > 0) builder.setDisplayId(left.displayId)
+            send(service, builder.build(), FREE_TOUCH_MS).accepted
+        }.getOrDefault(false)
+        if (!freed) fingersLeftDown.compareAndSet(null, left)
+    }
+
+    /** The places of the fingers that are on the glass at the same time; empty for one finger, or fingers one after another. */
+    private fun together(gesture: GestureDescription): List<GesturePoint> {
+        val strokes = (0 until gesture.strokeCount).map { gesture.getStroke(it) }
+        val sharing = strokes.filter { a -> strokes.any { b -> a !== b && a.startTime < b.startTime + b.duration && b.startTime < a.startTime + a.duration } }
+        return sharing.map { stroke ->
+            val end = FloatArray(2)
+            android.graphics.PathMeasure(stroke.path, false).let { if (it.length > 0f) it.getPosTan(it.length, end, null) }
+            if (end[0] == 0f && end[1] == 0f) android.graphics.RectF().also { stroke.path.computeBounds(it, true) }.let { end[0] = it.left; end[1] = it.top }
+            GesturePoint(end[0], end[1])
         }
     }
 
@@ -768,6 +747,23 @@ object HumanGestureDispatch {
     }.getOrNull()
 
     private fun dispatchQueued(
+        service: CycloneAccessibilityService,
+        gesture: GestureDescription,
+        durationMs: Long,
+    ): GestureDispatchOutcome {
+        freeFingers(service)
+        val outcome = send(service, gesture, durationMs)
+        if (!outcome.accepted && outcome.platformAccepted != false) {
+            val fingers = together(gesture)
+            if (fingers.size > 1) {
+                fingersLeftDown.set(LeftDown(gesture.displayId, fingers))
+                freeFingers(service)
+            }
+        }
+        return outcome
+    }
+
+    private fun send(
         service: CycloneAccessibilityService,
         gesture: GestureDescription,
         durationMs: Long,

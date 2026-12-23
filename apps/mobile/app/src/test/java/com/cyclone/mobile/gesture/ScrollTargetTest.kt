@@ -1,5 +1,6 @@
 package com.cyclone.mobile.gesture
 
+import com.cyclone.mobile.UiWindowSnapshot
 import com.cyclone.mobile.ElementSelector
 import com.cyclone.mobile.UiBounds
 import com.cyclone.mobile.UiNodeSnapshot
@@ -78,5 +79,25 @@ class ScrollTargetTest {
     @Test fun nothingToScrollIsNothing() {
         assertNull(choice(page(row), null))
         assertEquals("areas that say nothing: the first, as before", "0/5" to "first", choice(page(node("0/5"), node("0/6")), null))
+    }
+
+    private fun window(id: Int, type: Int, bounds: UiBounds, front: Boolean = false) = UiWindowSnapshot(id, "", type, id, front, front, bounds)
+    private val drawn = page(node("0", scrollable = false)).copy(windows = listOf(window(1, 1, UiBounds(0, 0, 1080, 2400), true)))
+
+    @Test fun aPageThatDoesNotSayItScrollsCanStillBeMovedByThumb() {
+        assertNull(ScrollTarget.choose(drawn, null, true))
+        assertEquals(UiBounds(0, 480, 1080, 1920), ScrollTarget.page(drawn, launcher = false, own = "com.cyclone.mobile"))
+        // Above an open keyboard, never on it.
+        val typing = drawn.copy(windows = drawn.windows + window(9, 2, UiBounds(0, 1500, 1080, 2400)))
+        assertTrue(ScrollTarget.page(typing, false, "com.cyclone.mobile")!!.bottom < 1500)
+    }
+
+    @Test fun theThumbStaysOffTheHomeScreenAndAndroidsOwnScreens() {
+        assertNull(ScrollTarget.page(drawn, launcher = true, own = "com.cyclone.mobile"))
+        for (app in listOf("com.cyclone.mobile", "android", "com.android.systemui", "com.google.android.permissioncontroller", null))
+            assertNull(ScrollTarget.page(drawn.copy(packageName = app), false, "com.cyclone.mobile"))
+        assertNull("no app window in front", ScrollTarget.page(drawn.copy(windows = emptyList()), false, "com.cyclone.mobile"))
+        assertNull("nothing readable there", ScrollTarget.page(drawn.copy(nodes = emptyList()), false, "com.cyclone.mobile"))
+        assertNull(ScrollTarget.page(drawn.copy(windows = listOf(window(1, 1, UiBounds(0, 0, 1080, 300), true))), false, "com.cyclone.mobile"))
     }
 }

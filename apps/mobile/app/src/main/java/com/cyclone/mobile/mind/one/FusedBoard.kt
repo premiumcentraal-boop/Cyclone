@@ -87,6 +87,10 @@ object FusedBoard {
         val matchesRequest: Double?,
         /** Why a pick was withheld by the cross-checks inside the call (null: they agreed or weren't asked). */
         val doubt: String? = null,
+        /** How surely what lies over the app covers what this step needs. Null: not answered, so nothing is assumed. */
+        val inTheWay: Double? = null,
+        /** The step is met by any of several controls ("a photo of a lake"), so it doesn't matter which one is picked. */
+        val anyDoes: Boolean = false,
     )
 
     // ---- building ---------------------------------------------------------------------------------------------------
@@ -140,6 +144,12 @@ object FusedBoard {
         questions["popup"] = DQuestion.choice("Is an interruption covering the app (a banner, prompt or ad)?", POPUPS)
         questions["popup_dismiss"] = DQuestion.Choice("If there is an interruption, which control closes it without accepting anything?",
             controls.associate { c -> c.ref to "${c.role} \"${c.label}\"" } + ("none" to ""))
+        questions["in_the_way"] = DQuestion.Noul("If something lies over the app (an ad, banner, prompt, menu or dialog): does it cover or " +
+            "block the control this step needs?", "it is in the way of this step", "the step can go on beside it or in it")
+        if (mayTakeAny(ask)) {
+            questions["any_of"] = DQuestion.Noul("Does the step leave open which one is meant, so that any of several similar controls here " +
+                "carries it out equally well (any photo, any result)?", "any of them will do", "one particular control is meant")
+        }
         questions["divergence"] = DQuestion.Score("How is the run doing against this milestone?", DIVERGENCE)
         StandingOrders.questions(ask.orders).forEach { o ->
             questions["order_${o.id}"] = DQuestion.Noul(o.question!!, "yes", "no")
@@ -161,10 +171,11 @@ object FusedBoard {
     fun read(reply: DReply, ask: Ask): Reading {
         val first = reply.choice("next")
         val doubt = doubt(reply, ask)
+        val any = anyDoes(reply, ask)
         val next = if (doubt != null && first != null) NEEDS_MIND else first?.choice
         return Reading(
             next = next,
-            nextSure = if (doubt != null) 0.0 else minOf(first?.confidence ?: 0.0, reply.choice("next_rev")?.confidence ?: 1.0),
+            nextSure = if (doubt != null) 0.0 else minOf(sure(first, any), sure(reply.choice("next_rev"), any, missing = 1.0)),
             doubt = doubt,
             fitsPlan = reply.noul("fits_plan")?.yes,
             surprise = reply.noul("surprise")?.yes,
@@ -177,7 +188,23 @@ object FusedBoard {
             branchesFired = ask.step.branches.indices.filter { (reply.noul("branch_$it")?.yes ?: 0.0) >= SURE }.toSet(),
             risks = if (ask.tripwire) RISKS.associateWith { reply.noul(it)?.yes ?: 0.0 } else emptyMap(),
             matchesRequest = if (ask.tripwire) reply.noul("matches_request")?.yes else null,
+            inTheWay = reply.noul("in_the_way")?.yes,
+            anyDoes = any,
         )
+    }
+
+    /** Only an easy-to-undo move may take "any of them": where it can't be taken back, one particular control is meant. */
+    private fun mayTakeAny(ask: Ask): Boolean = !ask.tripwire && ask.step.risk == Risk.UNDOABLE
+    private fun anyDoes(reply: DReply, ask: Ask): Boolean = mayTakeAny(ask) && (reply.noul("any_of")?.yes ?: 0.0) >= SURE
+
+    /**
+     * How sure a pick is. Between several that would all do, a model spreads its confidence over them; what counts then is
+     * how surely it is one of the controls at all, not a scroll, a wait or a doubt.
+     */
+    private fun sure(pick: com.cyclone.mobile.decisions.DAnswer.Choice?, any: Boolean, missing: Double = 0.0): Double {
+        pick ?: return missing
+        if (!any || pick.choice in VERBS || pick.probabilities.isEmpty()) return pick.confidence
+        return maxOf(pick.confidence, pick.probabilities.filterKeys { it !in VERBS }.values.sum().coerceAtMost(1.0))
     }
 
     /**
@@ -195,13 +222,19 @@ object FusedBoard {
     /**
      * Plan 72: the cross-checks inside one call. A pick stands only when the reversed pick names the same thing, its
      * own judgement (when asked) is sure, and no other finalist also looks like the step. Null when they agree.
+     * Where any of several will do, another good one is no reason to doubt this one; the pick itself must still fit.
      */
     fun doubt(reply: DReply, ask: Ask): String? {
         val pick = reply.choice("next")?.choice ?: return null
-        reply.choice("next_rev")?.choice?.let { rev -> if (rev != pick) return "the pick changed when the options were reversed ($pick, then $rev)" }
-        if (pick in VERBS) return null
+        val any = anyDoes(reply, ask)
         val judged = finalists(ask).associate { it.ref to reply.noul("is_${it.ref}")?.yes }
+        reply.choice("next_rev")?.choice?.let { rev ->
+            val bothDo = any && pick !in VERBS && rev !in VERBS && (judged[rev] ?: 1.0) >= CONFIRM
+            if (rev != pick && !bothDo) return "the pick changed when the options were reversed ($pick, then $rev)"
+        }
+        if (pick in VERBS) return null
         judged[pick]?.let { if (it < CONFIRM) return "the pick wasn't sure on its own (%.2f)".format(java.util.Locale.ROOT, it) }
+        if (any) return null
         judged.filterKeys { it != pick }.entries.firstOrNull { (it.value ?: 0.0) >= RIVAL }?.let {
             return "another control also looks like the step (${it.key})"
         }
@@ -220,7 +253,9 @@ object FusedBoard {
             return if (undoable) r else r.copy(next = r.next?.takeIf { it in VERBS && it != STEP_DONE } ?: NEEDS_MIND.takeIf { r.next != null }, branchesFired = emptySet())
         }
         val picks = readings.map { it.next }
-        val agreed = picks.distinct().singleOrNull()
+        // Models that agree any of them will do, and each picked a good one, don't disagree.
+        val any = undoable && readings.all { it.anyDoes && it.doubt == null && it.next != null && it.next !in VERBS }
+        val agreed = picks.distinct().singleOrNull() ?: picks.first().takeIf { any }
         fun minOf(f: (Reading) -> Double?) = readings.mapNotNull(f).minOrNull()
         fun maxOf(f: (Reading) -> Double?) = readings.mapNotNull(f).maxOrNull()
         return Reading(
@@ -238,6 +273,8 @@ object FusedBoard {
             risks = RISKS.associateWith { k -> readings.maxOf { it.risks[k] ?: 0.0 } }.filterValues { it > 0.0 },
             matchesRequest = minOf { it.matchesRequest },
             doubt = readings.firstNotNullOfOrNull { it.doubt },
+            inTheWay = maxOf { it.inTheWay },
+            anyDoes = any,
         )
     }
 

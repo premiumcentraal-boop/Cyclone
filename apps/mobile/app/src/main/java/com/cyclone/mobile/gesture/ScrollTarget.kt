@@ -2,6 +2,7 @@ package com.cyclone.mobile.gesture
 
 import com.cyclone.mobile.ElementSelector
 import com.cyclone.mobile.SelectorEngine
+import com.cyclone.mobile.UiBounds
 import com.cyclone.mobile.UiNodeSnapshot
 import com.cyclone.mobile.UiSnapshot
 
@@ -36,6 +37,27 @@ object ScrollTarget {
         val first = areas.firstOrNull() ?: return snapshot.nodes.firstOrNull { it.scrollable }?.let { Area(it, "first") }
         return best(areas.filter { it.windowId == first.windowId && canMove(it, forward) })?.let { Area(it, "can_move") } ?: Area(first, "first")
     }
+
+    /**
+     * The part of the page a thumb can move when no area says it scrolls (drawn pages, some web pages and games never do):
+     * the middle of the one app window in front, above a keyboard. Null when there is no such window, on the home screen
+     * (a thumb there opens the notifications) and on Android's own screens.
+     */
+    fun page(snapshot: UiSnapshot, launcher: Boolean, own: String): UiBounds? {
+        val app = snapshot.packageName ?: return null
+        if (launcher || app == own || app == "android" || app == "com.android.systemui" || app.endsWith(".permissioncontroller")) return null
+        val window = snapshot.windows.singleOrNull { it.type == APPLICATION && it.active && it.focused } ?: return null
+        if (snapshot.nodes.none { it.windowId == window.id && it.visibleToUser }) return null
+        val b = window.bounds
+        val keyboard = snapshot.windows.filter { it.type == KEYBOARD && it.bounds.bottom > it.bounds.top }.minOfOrNull { it.bounds.top }
+        val bottom = minOf(b.bottom, keyboard ?: b.bottom)
+        val height = bottom - b.top
+        if (height < 400 || b.right - b.left < 200) return null
+        return UiBounds(b.left, b.top + (height * 0.2f).toInt(), b.right, b.top + (height * 0.8f).toInt())
+    }
+
+    private const val APPLICATION = 1
+    private const val KEYBOARD = 2
 
     fun canMove(node: UiNodeSnapshot, forward: Boolean): Boolean =
         (if (forward) listOf("ACTION_SCROLL_FORWARD", DOWN) else listOf("ACTION_SCROLL_BACKWARD", UP)).any { it in node.actions }

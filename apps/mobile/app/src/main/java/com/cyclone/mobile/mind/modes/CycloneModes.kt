@@ -244,7 +244,7 @@ object CycloneModes {
                     kotlinx.coroutines.runBlocking { com.cyclone.mobile.mind.local.NeedleRuntime.complete(context, prompt, tools) }
                 }
             } else null
-            val route = trace.time("route", "route") { ModeRouter.route(request, world, facts, settings.speed, box, bar, phone, triage, engine, local) }
+            val route = trace.time("route", "route") { ModeRouter.heard(ModeRouter.route(request, world, facts, settings.speed, box, bar, phone, triage, engine, local), voice) }
             if (running.stopped) {
                 done(ModeResult(Mode.IGNORE, null, false))
                 return

@@ -163,6 +163,18 @@ object ModeRouter {
         return Route(Mode.ANSWER, "no app by that name on this phone", answer = "I don't see $shown on this phone.")
     }
 
+    /**
+     * Speech can be meant for someone else in the room, so it may be ignored. What the owner typed into Cyclone's own bar is
+     * meant for Cyclone: a model's "not for me" is then only a doubt, and a doubt goes up. Small talk or "don't do that"
+     * gets a short answer. A typed request never ends in silence.
+     */
+    fun heard(route: Route, voice: Boolean): Route = when {
+        voice || route.mode != Mode.IGNORE -> route
+        route.by == Decider.GRAMMAR || route.by == Decider.RULES ->
+            route.copy(mode = Mode.ANSWER, why = "${route.why}; it was typed, so it gets an answer", answer = "Okay. I haven't done anything on your phone.")
+        else -> route.copy(mode = Mode.FLASH, why = "it was typed to Cyclone, though a decision said: ${route.why}")
+    }
+
     fun localAnswer(text: String, facts: LocalFacts): String? {
         val t = text.trim()
         return when {

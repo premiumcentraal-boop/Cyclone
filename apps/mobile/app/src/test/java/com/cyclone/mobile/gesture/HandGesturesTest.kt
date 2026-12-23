@@ -159,4 +159,22 @@ class HandGesturesTest {
             HandGestures.pinch(area, screen, 2.0, null, HandsStyle.NATURAL, Handedness.LEFT, SeededGestureRng(42)),
         )
     }
+
+    @Test fun `a zoom comes to rest before the fingers lift`() {
+        for (scale in listOf(0.4, 0.8, 1.5, 3.0)) {
+            val pinch = HandGestures.pinch(GestureBounds(0f, 300f, 1080f, 2000f), screen, scale, null, HandsStyle.NATURAL, Handedness.RIGHT, SeededGestureRng(7))!!
+            for (stroke in pinch.strokes) {
+                val way = stroke.motion.points.map { it.point }; val end = way.last()
+                val rest = HandGestures.resting(way, stroke.motion.durationMs, 90L)
+                assertTrue(rest.isNotEmpty()); assertEquals(end, rest.last())
+                assertTrue("the finger stays inside its pixel", rest.all { it.distanceTo(end) < 0.5f })
+                // The same pace as on the way, so the way itself still takes its own time.
+                val pace = way.zipWithNext().sumOf { (a, b) -> a.distanceTo(b).toDouble() } / stroke.motion.durationMs
+                val restLength = (listOf(end) + rest).zipWithNext().sumOf { (a, b) -> a.distanceTo(b).toDouble() }
+                assertEquals(90.0, restLength / pace, 15.0)
+            }
+        }
+        assertTrue(HandGestures.resting(emptyList(), 100, 90).isEmpty())
+        val still = GesturePoint(5f, 5f); assertTrue(HandGestures.resting(listOf(still, still), 100, 90).isEmpty())
+    }
 }

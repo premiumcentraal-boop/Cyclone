@@ -646,15 +646,7 @@ object PhoneToolExecutor {
             if (!com.cyclone.mobile.fastpath.MutationGrounding.matches(requestedObservation, observation?.id,
                     observation?.payload?.optString("accessibilityFingerprint"), before,
                     "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId) &&
-                !(request.tool == com.cyclone.mobile.gesture.HandGestureRequest.DRAW_PATH && live != null &&
-                    com.cyclone.mobile.fastpath.MutationGrounding.scrollMatches(requestedObservation, observation?.id,
-                        observation?.payload?.optString("package"), live.packageName,
-                        "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId) &&
-                    com.cyclone.mobile.fastpath.MutationGrounding.sameLayout(
-                        observation?.payload?.optJSONObject("rawAccessibility")?.optJSONArray("nodes"), live.nodes)) &&
-                !(request.tool == "phone.scroll" && com.cyclone.mobile.fastpath.MutationGrounding.scrollMatches(requestedObservation,
-                    observation?.id, observation?.payload?.optString("package"), live?.packageName,
-                    "default-foreground", 0, observation?.execution?.sessionId, observation?.execution?.displayId))) {
+                !movedOnElsewhere(request, requestedObservation, observation, live)) {
                 return finish(request, started, before, before, error = PhoneToolError(PhoneToolErrorCode.STALE_ELEMENT,
                     "STALE_OBSERVATION: the screen or observation changed. Observe again before choosing another target."))
             }
@@ -678,6 +670,69 @@ object PhoneToolExecutor {
         }
         return finish(request, started, before, after, outcome.payload, outcome.error, outcome.attempts)
     }
+
+    /**
+     * The page is not exactly what the agent saw, but only elsewhere: the observation is still the current one, the same app
+     * is in front, and what this action touches is unchanged. Without it nothing can be done on a page with a running clock,
+     * a live score or a moving ad. Each kind of action checks what it touches; everything else keeps the exact comparison.
+     */
+    private fun movedOnElsewhere(request: PhoneToolRequest, requested: String, observation: com.cyclone.mobile.gateway.GatewayObservation?,
+        live: UiSnapshot?): Boolean {
+        if (observation == null || live == null) return false
+        val ground = com.cyclone.mobile.fastpath.MutationGrounding
+        if (!ground.scrollMatches(requested, observation.id, observation.payload.optString("package"), live.packageName,
+                "default-foreground", 0, observation.execution.sessionId, observation.execution.displayId)) return false
+        // A scroll presses nothing, and its area is looked up again on the live screen.
+        if (request.tool == "phone.scroll") return true
+        val seen = observation.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes")
+        if (request.tool == com.cyclone.mobile.gesture.HandGestureRequest.DRAW_PATH) {
+            val (x, y) = lineStart(request.params, observation, live) ?: return false
+            return ground.sameLayout(seen, live.nodes) &&
+                ground.sameWords(seen, live.nodes, x - SWIPE_ROOM_PX, y - SWIPE_ROOM_PX, x + SWIPE_ROOM_PX, y + SWIPE_ROOM_PX, rowsOnly = true)
+        }
+        // A dialog, a keyboard or another window that came or went is a different screen for everything below.
+        val windows = observation.payload.optJSONObject("pageEvidence")?.optString("windowSignature").orEmpty()
+        if (windows.isBlank() || windows != com.cyclone.mobile.agent.SemanticCaptureBoundary.windowSignature(live.windows)) return false
+        val p = request.params
+        val target = p.optString("elementId").takeIf(String::isNotBlank)?.let { observation.elements[it]?.evidence }
+        return when (request.tool) {
+            "phone.click", "phone.long_press", "phone.double_tap", "phone.drag" -> ground.sameTarget(target, seen, live.nodes, words = true)
+            "phone.type", "phone.replace_text" -> ground.sameTarget(target, seen, live.nodes, words = false)
+            "phone.tap" -> p.has("x") && p.has("y") && ground.sameAt(seen, live.nodes, p.optDouble("x").toInt(), p.optDouble("y").toInt())
+            // Two fingers on a map or photo press nothing. On one named thing, that thing must still be there.
+            "phone.pinch" -> target == null || ground.sameTarget(target, seen, live.nodes, words = false)
+            "phone.swipe" -> swipeArea(p)?.let { (l, t, r, b) -> ground.sameUnder(seen, live.nodes, l, t, r, b) &&
+                (!sideways(p) || ground.sameWords(seen, live.nodes, l, t, r, b, rowsOnly = false)) } == true
+            else -> false
+        }
+    }
+
+    /** The part of the screen a swipe can touch: its two ends, or the area it was given. */
+    private fun swipeArea(p: JSONObject): List<Int>? {
+        if (p.has("x1") && p.has("y1") && p.has("x2") && p.has("y2")) {
+            val x = listOf(p.optDouble("x1"), p.optDouble("x2")); val y = listOf(p.optDouble("y1"), p.optDouble("y2"))
+            return listOf(x.min().toInt() - SWIPE_ROOM_PX, y.min().toInt() - SWIPE_ROOM_PX, x.max().toInt() + SWIPE_ROOM_PX, y.max().toInt() + SWIPE_ROOM_PX)
+        }
+        val area = p.optJSONObject("region") ?: return null
+        return listOf("left", "top", "right", "bottom").map { area.optInt(it, -1) }.takeIf { it[0] >= 0 && it[1] >= 0 && it[2] > it[0] && it[3] > it[1] }
+    }
+
+    private fun sideways(p: JSONObject): Boolean =
+        if (p.has("x1")) kotlin.math.abs(p.optDouble("x2") - p.optDouble("x1")) > kotlin.math.abs(p.optDouble("y2") - p.optDouble("y1"))
+        else p.optString("direction") !in setOf("up", "down")
+
+    /** Where a drawn line puts its finger down, in pixels; its places are shares of the screen or of one control. */
+    private fun lineStart(p: JSONObject, observation: com.cyclone.mobile.gateway.GatewayObservation, live: UiSnapshot): Pair<Int, Int>? {
+        val first = p.optJSONArray("points")?.optJSONArray(0) ?: return null
+        val id = p.optString("elementId")
+        val b = if (id.isBlank()) null else observation.elements[id]?.evidence?.optJSONObject("bounds") ?: return null
+        val left = b?.optInt("left") ?: 0; val top = b?.optInt("top") ?: 0
+        val right = b?.optInt("right") ?: live.screenWidth; val bottom = b?.optInt("bottom") ?: live.screenHeight
+        return (left + first.optDouble(0) * (right - left)).toInt() to (top + first.optDouble(1) * (bottom - top)).toInt()
+    }
+
+    /** A thumb's way bends a little beside the straight line. */
+    private const val SWIPE_ROOM_PX = 60
 
     private fun currentFingerprint(service: CycloneAccessibilityService?): String? {
         val cached = GatewayObservationStore.current()
@@ -1072,6 +1127,7 @@ object PhoneToolExecutor {
         var fallbackUnavailableReason: String? = null
         var area: com.cyclone.mobile.gesture.ScrollTarget.Area? = null
         var atEnd = false
+        var byThumb = false
         val outcome = actionWithConfirmation(service, request, before) {
             val s = service ?: return@actionWithConfirmation false
             val forward = p.optString("direction", "forward") != "backward"
@@ -1079,8 +1135,19 @@ object PhoneToolExecutor {
             area = com.cyclone.mobile.gesture.ScrollTarget.choose(snapshot, scrollSelector(p), forward)
             val node = area?.node
             if (node == null) {
-                fallbackUnavailableReason = "no grounded scrollable control for coordinate fallback"
-                return@actionWithConfirmation false
+                val page = com.cyclone.mobile.gesture.ScrollTarget.page(snapshot,
+                    com.cyclone.mobile.mind.HomeSafety.isLauncher(snapshot.packageName), s.packageName)
+                if (page == null || !scrollSelector(p).let { it == null }) {
+                    fallbackUnavailableReason = "no grounded scrollable control for coordinate fallback"
+                    return@actionWithConfirmation false
+                }
+                // Nothing here says it scrolls, but a thumb may still move the page. The same approval check as any guarded swipe.
+                fallbackAttempted = true
+                byThumb = true
+                val from = if (forward) page.bottom else page.top
+                s.guardPoint("phone.swipe", page.centerX.toFloat(), from.toFloat())
+                return@actionWithConfirmation s.swipe(page.centerX.toFloat(), from.toFloat(), page.centerX.toFloat(),
+                    (if (forward) page.top else page.bottom).toFloat(), 380L, humanize, request.commandId)
             }
             if (com.cyclone.mobile.gesture.ScrollTarget.atEnd(node, forward)) {
                 // A finger there would do something else: on the home screen it opens the notifications.
@@ -1138,6 +1205,7 @@ object PhoneToolExecutor {
             correctedOrRejected = fallbackUnavailableReason != null || (fallbackAttempted && outcome.error != null),
             reason = fallbackUnavailableReason ?: trace?.reason,
         )
+        if (byThumb) evidence.put("scrollArea", JSONObject().put("chosenBy", "page_by_thumb"))
         area?.let { evidence.put("scrollArea", JSONObject().put("chosenBy", it.chosenBy).put("path", it.node.path).put("resourceId", it.node.resourceId)) }
         // Said plainly, so an agent stops scrolling instead of trying again.
         val told = if (atEnd && outcome.error != null) outcome.copy(error = PhoneToolError(outcome.error.code,

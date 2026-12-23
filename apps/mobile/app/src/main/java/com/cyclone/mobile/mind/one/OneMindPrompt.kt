@@ -51,7 +51,8 @@ object OneMindPrompt {
         |{"done":{...an expect object that is true when the whole goal holds...}}
         |
         |Actions: ${SCREEN_ACTIONS.joinToString()} on the screen; direct tools ${ToolSteps.DIRECT.keys.joinToString()} with their args.
-        |type_text takes args.text; scroll takes args.direction. Put {fact_name} in an argument to use a fact found earlier;
+        |type_text takes args.text; scroll takes args.direction (down or up); swipe moves a finger across the page, for what turns
+        |or slides instead of scrolling (args.direction left, right, up or down; args.distance page or short). Put {fact_name} in an argument to use a fact found earlier;
         |"as":"fact_name" in a tool step's args keeps the tool's result as that fact.
         |Expect (what must be true after a step): {"app":"WhatsApp"} {"shows":"text"} {"absent":"text"} {"control":"label"}
         |{"focused":true} {"field_has":"text"} {"changed":true} {"setting":"dark_mode","value":"on"} {"fact":"name"}

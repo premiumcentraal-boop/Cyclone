@@ -91,7 +91,7 @@ internal object Driver91Foreground {
             return attempt.take {
                 val elapsed = SystemClock.uptimeMillis() - createdAt
                 elapsed in 0 until LEASE_MS && stillOurs(service) &&
-                    runCatching { surface(service) == window }.getOrDefault(false)
+                    runCatching { sameWindows(surface(service), window) }.getOrDefault(false)
             }
         }
     }
@@ -124,19 +124,22 @@ internal object Driver91Foreground {
             SemanticCaptureBoundary.capture(
                 surface = { surface(service) },
                 semantic = { service.observe(markFresh = false) },
+                // A page that never stands still (a score, an ad, a video) is still the same page. The windows must hold;
+                // what lies under the finger's way is compared below.
+                tolerateContentChange = true,
             )
         } catch (_: com.cyclone.mobile.agent.CaptureChanged) {
             reject(PhoneToolErrorCode.STALE_ELEMENT, "Window changed while reading gesture bounds.")
         }
         val snap = captured.semantic
         val window = captured.surface
-        if (captured.endMs - start !in 0..MAX_CAPTURE_MS ||
-            !MutationGrounding.matches(requestedId, current.id, observed.payload.optString("accessibilityFingerprint"),
-                snap.fingerprint, SESSION, 0, current.execution.sessionId, current.execution.displayId) ||
+        if (captured.endMs - start !in 0..MAX_CAPTURE_MS)
+            reject(PhoneToolErrorCode.STALE_ELEMENT, "This page took too long to read just before the gesture. No movement sent; try again.")
+        if (!MutationGrounding.scrollMatches(requestedId, current.id, observed.page.packageName, snap.packageName,
+                SESSION, 0, current.execution.sessionId, current.execution.displayId) ||
             observed.page.packageName != snap.packageName || window.windowSignature != expectedWindow ||
             SemanticCaptureBoundary.windowSignature(snap.windows) != window.windowSignature ||
             snap.screenWidth != window.width || snap.screenHeight != window.height ||
-            window.revision != evidence.optLong("semanticRevision", -1L) ||
             window.rotation != evidence.optInt("rotation", -1) ||
             window.width != evidence.optInt("captureWidth", -1) || window.height != evidence.optInt("captureHeight", -1) ||
             // Existing secure host, permission and overlay flow still owns these surfaces.
@@ -168,6 +171,15 @@ internal object Driver91Foreground {
             reject(PhoneToolErrorCode.INVALID_REQUEST, "Gesture region does not fit the active foreground viewport.")
         }
         val stroke = footprint(draft)
+        val seen = observed.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes")
+        // Android gives the whole movement to what lies where the finger lands; what it passes later is only passed.
+        val lands = draft.vertices().first().let { Driver91Paths.Rect(floor(it.x()).toInt() - CONTACT_MARGIN_PX, floor(it.y()).toInt() - CONTACT_MARGIN_PX,
+            ceil(it.x()).toInt() + CONTACT_MARGIN_PX, ceil(it.y()).toInt() + CONTACT_MARGIN_PX) }
+        val sideways = draft.vertices().let { v -> kotlin.math.abs(v.last().x() - v.first().x()) > kotlin.math.abs(v.last().y() - v.first().y()) }
+        if (observed.payload.optString("accessibilityFingerprint").let { it.isBlank() || it != snap.fingerprint } &&
+            (!MutationGrounding.sameUnder(seen, snap.nodes, lands.left(), lands.top(), lands.right(), lands.bottom()) ||
+                sideways && !MutationGrounding.sameWords(seen, snap.nodes, stroke.left(), stroke.top(), stroke.right(), stroke.bottom(), rowsOnly = false)))
+            reject(PhoneToolErrorCode.STALE_ELEMENT, "What lies under the gesture changed. Read the screen before moving.")
         if (!inside(stroke, host.bounds) ||
             snap.windows.any { it.id != host.id && it.layer >= host.layer && crosses(stroke, it.bounds) } ||
             OverlayGesturePassthrough.overlaps(floatArrayOf(stroke.left().toFloat(), stroke.top().toFloat(),
@@ -184,7 +196,7 @@ internal object Driver91Foreground {
         }
         // Existing GATE classifies the exact final start point, not a pre-9.1 randomized coordinate.
         service.guardPointFromCurrentCapture(TOOL, startPoint.x().toFloat(), startPoint.y().toFloat(), snap)
-        if (ticket.stopped() || !stillOwned(ticket.epoch) || surface(service) != window)
+        if (ticket.stopped() || !stillOwned(ticket.epoch) || !sameWindows(surface(service), window))
             reject(PhoneToolErrorCode.STALE_ELEMENT, "The app changed while checking the gesture; no movement sent.")
         return Prepared(draft, window, ticket.epoch, start, ticket.stopped)
     }
@@ -206,6 +218,8 @@ internal object Driver91Foreground {
             com.cyclone.mobile.ui.overlay.OverlayChromeRuntime.snapshot().state != com.cyclone.mobile.ui.overlay.OverlayChromeState.GATE
     private fun sameService(service: CycloneAccessibilityService): Boolean =
         CycloneAccessibilityService.instance === service && DeviceState.accessibilityConnected
+    /** The same windows, size and rotation. Only the count of content changes may have moved on. */
+    internal fun sameWindows(now: ObservationSurface, then: ObservationSurface): Boolean = now.copy(revision = 0) == then.copy(revision = 0)
     private fun surface(service: CycloneAccessibilityService): ObservationSurface =
         service.observationSurface(SESSION, 0, "driver91", null)
     private fun reject(code: PhoneToolErrorCode, message: String): Nothing =

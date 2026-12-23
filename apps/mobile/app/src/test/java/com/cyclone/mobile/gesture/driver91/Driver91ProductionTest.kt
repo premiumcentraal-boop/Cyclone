@@ -68,4 +68,13 @@ class Driver91ProductionTest {
         assertFalse(gate("down", true, "everything", "", "", false, false))
         assertFalse(gate("other", true, "page", "", "", false, false))
     }
+
+    @Test fun aPageThatKeepsMovingIsTheSamePageAndAnotherWindowIsNot() {
+        val seen = com.cyclone.mobile.agent.ObservationSurface("default-foreground", 0, "driver91", "7:1:0:true:true:0,0,1080,2400", 1080, 2400, 0, 41)
+        assertTrue(Driver91Foreground.sameWindows(seen.copy(revision = 97), seen))
+        assertFalse(Driver91Foreground.sameWindows(seen.copy(windowSignature = "8:1:0:true:true:0,0,1080,2400"), seen))
+        assertFalse(Driver91Foreground.sameWindows(seen.copy(rotation = 1), seen))
+        assertFalse(Driver91Foreground.sameWindows(seen.copy(width = 2400, height = 1080), seen))
+        assertFalse(Driver91Foreground.sameWindows(seen.copy(displayId = 3), seen))
+    }
 }

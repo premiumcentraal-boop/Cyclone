@@ -165,8 +165,12 @@ class StepEngine(
                 if (held < FusedBoard.YES) return StepOutcome.PreviousMissed(prev, expect)
             }
         }
-        r.blockedBy?.takeIf { it != "none" }?.let { return StepOutcome.Blocked(step, it) }
-        r.popup?.takeIf { it != "none" }?.let { kind ->
+        // Something over part of the page is only in the way when it covers what this step needs.
+        r.blockedBy?.takeIf { it != "none" }?.let { kind ->
+            if (kind != "dialog") return StepOutcome.Blocked(step, kind)
+            if (!goesOnBeside(step, r, screen, kind)) { raised += raisedKey(step, screen, kind); return StepOutcome.Blocked(step, kind) }
+        }
+        r.popup?.takeIf { it != "none" && !(it in BESIDE && goesOnBeside(step, r, screen, it)) }?.let { kind ->
             val dismiss = r.popupDismiss
             val allowed = kind in AUTO_DISMISS || score.orders.any { it.kind == StandingOrder.Kind.DISMISS_POPUPS }
             if (dismiss != null && allowed && popups < MAX_POPUPS_PER_STEP) {
@@ -178,6 +182,7 @@ class StepEngine(
                     }
                 }
             }
+            raised += raisedKey(step, screen, kind)
             return StepOutcome.NeedsMind(step, "popup", "An interruption (${kind.replace('_', ' ')}) is covering the app")
         }
         r.ordersFired.firstOrNull()?.let { return StepOutcome.OrderFired(step, it) }
@@ -196,7 +201,9 @@ class StepEngine(
             }
             FusedBoard.SCROLL_DOWN, FusedBoard.SCROLL_UP ->
                 act(step, "scroll", JSONObject().put("direction", if (next == FusedBoard.SCROLL_DOWN) "down" else "up"), screen, score, rung, null, retryStep = true)
-            FusedBoard.BACK -> act(step, "back", JSONObject(), screen, score, rung, null, retryStep = true)
+            FusedBoard.BACK -> if (sinceOpened == 0) StepOutcome.NeedsMind(step, "drift", "This screen was just opened for the task and " +
+                    "Back would close it. The step's control isn't here: choose another way on")
+                else act(step, "back", JSONObject(), screen, score, rung, null, retryStep = true)
             FusedBoard.WAIT -> act(step, "wait", JSONObject().put("seconds", 2), screen, score, rung, null, retryStep = true)
             else -> {
                 val control = screen.controls.firstOrNull { it.ref == next }
@@ -213,6 +220,35 @@ class StepEngine(
                     else -> actOnRef(step, control, screen, score, rung)
                 }
             }
+        }
+    }
+
+    /** What was already put to the mind, so the same interruption on the same screen isn't raised at every try. */
+    private val raised = HashSet<String>()
+    private fun raisedKey(step: Step, screen: StepScreen, kind: String) = "${step.id}|${screen.pageKey}|$kind"
+
+    /**
+     * Whether the step can go on beside an interruption: the models are sure which control carries it out, and either sure
+     * that nothing covers it, or the mind has already seen this interruption and said to go on. The usual checks on the
+     * control itself (risk, barrier, approval) all still follow.
+     */
+    private fun goesOnBeside(step: Step, r: FusedBoard.Reading, screen: StepScreen, kind: String): Boolean {
+        val sure = r.next != null && r.doubt == null && r.nextSure >= FusedBoard.ACT_SURE && screen.controls.any { it.ref == r.next }
+        if (!sure) return false
+        val clear = r.inTheWay?.let { it <= 1 - FusedBoard.SURE } == true
+        if (!clear && raisedKey(step, screen, kind) !in raised) return false
+        record("popup", "Went on beside a ${kind.replace('_', ' ')}")
+        return true
+    }
+
+    /** Moves made since the plan opened this app, page or link; null when the plan opened nothing. */
+    private var sinceOpened: Int? = null
+    private fun countMove(name: String, moved: Boolean) {
+        when {
+            name in OPENERS -> sinceOpened = 0
+            name == "back" -> sinceOpened = sinceOpened?.let { (it - 1).coerceAtLeast(0) }
+            name == "home" -> sinceOpened = null
+            moved && name in LEARNED_ACTIONS -> sinceOpened = sinceOpened?.plus(1)
         }
     }
 
@@ -306,6 +342,7 @@ class StepEngine(
             record("driver", "Reveal independently confirmed")
             after = final
         }
+        if (result.ok) countMove(name, moved = after != null && after.fingerprint != before.fingerprint)
         // A controlled transition does not publish a fact before observation supports it.
         if (result.ok) step.args["as"]?.takeIf { FACT_NAME.matches(it) }?.let { record("fact:$it", result.text.take(Score.MAX_FACT)) }
         observed = after?.let { it to now() }
@@ -428,7 +465,7 @@ class StepEngine(
     /** Alpha 143: the check a step implies when the plan wrote none. Null when the tool's own result is the proof. */
     private fun implied(name: String, args: JSONObject): Expect? = when (name) {
         "open_app" -> args.optString("app").trim().takeIf { it.isNotBlank() && it != "null" }?.let { Expect.AppIs(it) }
-        "tap", "long_press", "double_tap" -> Expect.Changed
+        "tap", "long_press", "double_tap", "swipe" -> Expect.Changed
         else -> null
     }
 
@@ -454,6 +491,7 @@ class StepEngine(
         "wait" -> "Waited"
         "open_app" -> "Opened ${args.optString("app")}"
         "open_link" -> "Opened a link"
+        "swipe" -> "Swiped ${args.optString("direction")}"
         "open_settings" -> "Opened Settings ${args.optString("page")}"
         else -> name.replace('_', ' ').replaceFirstChar { it.uppercase() } + (label?.let { " \"$it\"" } ?: "")
     }
@@ -465,6 +503,9 @@ class StepEngine(
         const val SCREEN_READS = 3
         /** Interruptions the crew may close by itself; anything else asks the mind. */
         val AUTO_DISMISS = setOf("cookie_banner", "rating_prompt", "update_prompt", "ad")
+        /** What a step may go on beside when it doesn't cover the step's control. A permission prompt is never one of them. */
+        val BESIDE = setOf("cookie_banner", "rating_prompt", "update_prompt", "ad", "other")
+        val OPENERS = setOf("open_app", "open_link", "open_settings")
         /** Actions that always carry the risk questions, whatever the plan says. */
         val TRIPWIRE_ACTIONS = setOf("type_text", "press_enter")
         /** Moves the app memory learns from: taps on a control, never typing. */

@@ -221,4 +221,66 @@ class DrawnPathTest {
         assertTrue(why("com.google.android.apps.authenticator2", "Authenticator", "[]") != null)
         assertTrue(why("com.paypal.android.p2pmobile", "PayPal", "[]") != null)
     }
+
+    @Test fun `a swipe goes on when the page moved elsewhere, not when what lies under it changed`() {
+        fun seen(vararg n: UiNodeSnapshot) = JSONArray(n.map { it.toJson() })
+        fun under(before: JSONArray?, vararg now: UiNodeSnapshot) = MutationGrounding.sameUnder(before, now.toList(), 60, 900, 1020, 1100)
+        val board = page.copy(bounds = UiBounds(0, 800, 1080, 1300), scrollable = true)
+        val ad = file.copy(bounds = UiBounds(0, 100, 500, 220))
+        val row = file.copy(bounds = UiBounds(0, 950, 1080, 1050))
+        // Something moved or came and went away from the finger's way.
+        assertTrue(under(seen(board, ad), board, ad.copy(bounds = UiBounds(80, 100, 580, 220))))
+        assertTrue(under(seen(board, ad), board))
+        assertTrue(under(seen(board, row), board, row.copy(text = "12:01")))
+        // Another row slid under the finger, one left, or a button came up there.
+        assertFalse(under(seen(board, row), board, row.copy(bounds = UiBounds(0, 1050, 1080, 1150))))
+        assertFalse(under(seen(board, row), board))
+        assertFalse(under(seen(board), board, row))
+        assertFalse(under(null, board))
+    }
+
+    @Test fun `a press goes on while a clock runs, never on a button that moved, changed its words or was covered`() {
+        fun seen(vararg n: UiNodeSnapshot) = JSONArray(n.map { it.toJson() })
+        val clock = file.copy(bounds = UiBounds(0, 100, 1080, 200), text = "00:01", clickable = false)
+        val go = file.copy(bounds = UiBounds(60, 900, 1020, 1050), text = "Continue")
+        val label = go.copy(bounds = UiBounds(400, 940, 680, 1010), text = "Continue", clickable = false)
+        val target = org.json.JSONObject().put("bounds", go.bounds.toJson())
+        fun same(vararg now: UiNodeSnapshot, words: Boolean = true) = MutationGrounding.sameTarget(target, seen(page, clock, go, label), now.toList(), words)
+        fun at(vararg now: UiNodeSnapshot) = MutationGrounding.sameAt(seen(page, clock, go, label), now.toList(), 540, 975)
+        val later = clock.copy(text = "00:02")
+        assertTrue(same(page, later, go, label)); assertTrue(at(page, later, go, label))
+        val moved = UiBounds(60, 1000, 1020, 1150)
+        for (now in listOf(listOf(page, later, go.copy(bounds = moved), label), listOf(page, later, go.copy(text = "Pay €5"), label),
+            listOf(page, later, go, label.copy(text = "Delete")), listOf(page, later, go), listOf(page, later, label), emptyList(),
+            // Something new to press lies over it.
+            listOf(page, later, go, label, file.copy(bounds = UiBounds(300, 850, 780, 1100), text = "Accept")))) {
+            assertFalse("$now", same(*now.toTypedArray())); assertFalse("$now", at(*now.toTypedArray()))
+        }
+        // A text box: its own words may change, its place may not.
+        assertTrue(same(page, later, go.copy(text = "Amster"), label.copy(text = "Amster"), words = false))
+        assertFalse(same(page, later, go.copy(bounds = moved), label, words = false))
+        assertFalse(MutationGrounding.sameTarget(null, seen(page, go), listOf(page, go), true))
+        assertFalse(MutationGrounding.sameTarget(org.json.JSONObject(), seen(page, go), listOf(page, go), true))
+        assertFalse(MutationGrounding.sameAt(null, listOf(page, go), 540, 975))
+    }
+
+    @Test fun `a sideways swipe never lands on another mail that took the same place`() {
+        fun seen(vararg n: UiNodeSnapshot) = JSONArray(n.map { it.toJson() })
+        val list = page.copy(bounds = UiBounds(0, 200, 1080, 2000), scrollable = true)
+        val row = file.copy(bounds = UiBounds(0, 900, 1080, 1120), text = "")
+        // The name stands above the finger's way, not under it: it still belongs to the row.
+        val name = file.copy(bounds = UiBounds(200, 910, 600, 950), text = "Bank", clickable = false)
+        val clock = file.copy(bounds = UiBounds(0, 60, 200, 120), text = "12:00", clickable = false)
+        fun same(vararg now: UiNodeSnapshot, rowsOnly: Boolean = false) =
+            MutationGrounding.sameWords(seen(list, row, name, clock), now.toList(), 100, 1000, 900, 1060, rowsOnly)
+        for (only in listOf(true, false)) {
+            assertTrue(same(list, row, name, clock.copy(text = "12:01"), rowsOnly = only))
+            assertFalse(same(list, row, name.copy(text = "Newsletter"), clock, rowsOnly = only))
+            assertFalse(same(list, row, clock, rowsOnly = only))
+        }
+        // A row that doesn't say it can be pressed: the words in the finger's way still count.
+        val plain = row.copy(clickable = false); val words = name.copy(bounds = UiBounds(200, 1010, 600, 1050))
+        assertFalse(MutationGrounding.sameWords(seen(list, plain, words), listOf(list, plain, words.copy(text = "Other")), 100, 1000, 900, 1060, false))
+        assertFalse(MutationGrounding.sameWords(null, listOf(list), 100, 1000, 900, 1060, false))
+    }
 }

@@ -21,6 +21,7 @@ object ToolSteps {
         "open_settings" to setOf("page", "app"),
         "back" to emptySet(),
         "home" to emptySet(),
+        "swipe" to setOf("direction", "distance", "speed"),
         "wait" to setOf("seconds", "until_text"),
         "set_timer" to setOf("hours", "minutes", "seconds", "label"),
         "set_alarm" to setOf("hour", "minute", "label"),

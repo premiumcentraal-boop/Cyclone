@@ -558,6 +558,20 @@ object HandGestures {
 
     private const val WAIT_TREMBLES = 100
 
+    /**
+     * What to add to a finger's way so that it stands still for [restMs] at the end. Android moves a finger evenly along its
+     * way, so a rest is a stretch of the same pace trembled out inside one pixel.
+     */
+    fun resting(way: List<GesturePoint>, durationMs: Long, restMs: Long): List<GesturePoint> {
+        val end = way.lastOrNull() ?: return emptyList()
+        val length = way.zipWithNext().sumOf { (a, b) -> a.distanceTo(b).toDouble() }
+        if (durationMs <= 0 || restMs <= 0 || length <= 0.0) return emptyList()
+        val trembles = (length / durationMs * restMs / REST_TREMBLE_PX).toInt().coerceIn(2, 600)
+        return (1..trembles).map { if (it % 2 == 1 && it != trembles) GesturePoint(end.x + REST_TREMBLE_PX, end.y) else end }
+    }
+
+    private const val REST_TREMBLE_PX = 0.45f
+
     /** A finger that waits lands on a whole pixel, so that trembling inside it stays unseen (see [waiting]). */
     private fun whole(p: GesturePoint) = GesturePoint(p.x.roundToInt().toFloat(), p.y.roundToInt().toFloat())
 

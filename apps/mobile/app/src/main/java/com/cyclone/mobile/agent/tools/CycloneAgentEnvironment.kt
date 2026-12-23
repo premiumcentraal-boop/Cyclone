@@ -405,6 +405,27 @@ class CycloneAgentEnvironment internal constructor(
             }
         }
 
+        // A sideways swipe over the page in general may not press the row it happens to land on. On a named control it is meant.
+        var sidewaysAt: Int? = null
+        if (tool == "phone.swipe" && rawElementId == null && !normalizedParams.has("x1") &&
+            normalizedParams.optString("direction") in setOf("left", "right")) {
+            val area = normalizedParams.optJSONObject("region")
+            if (area != null) when (val line = com.cyclone.mobile.gesture.SidewaysLine.choose(
+                before.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes"),
+                area.optInt("left"), area.optInt("top"), area.optInt("right"), area.optInt("bottom"))) {
+                com.cyclone.mobile.gesture.SidewaysLine.Choice.Keep -> Unit
+                is com.cyclone.mobile.gesture.SidewaysLine.Choice.At -> {
+                    sidewaysAt = line.y
+                    normalizedParams.put("region", sidewaysBand(area, line.y))
+                }
+                is com.cyclone.mobile.gesture.SidewaysLine.Choice.Presses -> return@synchronized failureEnvelope(tool, effectiveGoal,
+                    AgentFailure(AgentFailureClass.INVALID_REQUEST, AgentFailureLayer.INPUT, false,
+                        "Nothing was swiped: nothing on this screen says it slides sideways, so a swipe would press \"${line.row}\". " +
+                            "To slide one row or card itself, name it", "SWIPE_WOULD_PRESS"),
+                    before, visibleGeneration)
+            }
+        }
+
         // IDs expire the instant a mutation is handed to the canonical PhoneToolExecutor.
         scope.expire()
         val requestId = "local-agent-${UUID.randomUUID()}"
@@ -426,7 +447,8 @@ class CycloneAgentEnvironment internal constructor(
                     val height = evidence?.optInt("captureHeight", 0) ?: 0
                     if (width <= 0 || height <= 0) normalizedParams.remove("region")
                     else normalizedParams.put("region", JSONObject().put("left", 0).put("right", width)
-                        .put("top", (height * 0.15).toInt()).put("bottom", (height * 0.85).toInt()))
+                        .put("top", (height * 0.15).toInt()).put("bottom", (height * 0.85).toInt())
+                        .let { area -> sidewaysAt?.let { sidewaysBand(area, it) } ?: area })
                 }
                 com.cyclone.mobile.gesture.driver91.Driver91Foreground.withCurrentObservation(before) {
                     runtime.execute(requestId, tool, normalizedParams)
@@ -539,6 +561,9 @@ class CycloneAgentEnvironment internal constructor(
         remember(envelope)
         envelope
     }
+
+    private fun sidewaysBand(area: JSONObject, y: Int): JSONObject = JSONObject(area.toString())
+        .put("top", y - com.cyclone.mobile.gesture.SidewaysLine.BAND_PX).put("bottom", y + com.cyclone.mobile.gesture.SidewaysLine.BAND_PX)
 
     override fun allControls(): List<AgentElementCandidate> = synchronized(this) {
         val observation = currentVisibleObservation() ?: return@synchronized emptyList()
