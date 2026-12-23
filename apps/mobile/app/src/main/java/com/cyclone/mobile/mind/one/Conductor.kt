@@ -41,6 +41,17 @@ interface WheelRun {
     fun turnEnded() {}
 }
 
+/** Last two tool outcomes for the live card. No arguments, result text or model prose. */
+data class WheelMove(val id: Long, val tool: String, val ok: Boolean, val app: String? = null)
+
+class WheelHistory {
+    var recent: List<WheelMove> = emptyList()
+        private set
+
+    fun add(move: WheelMove) { recent = recent.takeLast(1) + move }
+    fun clear() { recent = emptyList() }
+}
+
 sealed interface WheelEnd {
     /** The mind wrote the plan for the rest (plan_write): the crew takes over again. */
     data class HandedBack(val lines: String) : WheelEnd
@@ -182,6 +193,8 @@ class Conductor(
      * seen yet; long routine work still goes to the crew, and a crew that is stuck gives the wheel back.
      */
     private val wheelFirst: Boolean = false,
+    private val wheelHistory: WheelHistory = WheelHistory(),
+    private val wheelApp: () -> String? = { null },
 ) {
     private var profile = profile
     var score: Score = (start ?: Score.start(runId, profile.difficulty, goalText, clock())).copy(difficulty = profile.difficulty)
@@ -942,7 +955,14 @@ class Conductor(
         override fun leftMs(): Long? = workingMs?.let { (it - (workedMs() - spentMs)).coerceAtLeast(0L) }
         override fun waited(ms: Long) { waitedMs += ms.coerceAtLeast(0L) }
         override fun spent(model: MindModel, reply: MindModelReply?, ms: Long) = record(WakeKind.WHEEL, model, reply, ms, reply != null)
-        override fun moved(line: String, ok: Boolean) { score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock()) }
+        override fun moved(line: String, ok: Boolean) {
+            score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock())
+            // MindLoop appends the matching tool message immediately before this callback.
+            val tool = (conversation.all().lastOrNull() as? MindMessage.Tool)?.name.orEmpty()
+            val app = if (ok && tool == "open_app") runCatching(wheelApp).getOrNull() else null
+            wheelHistory.add(WheelMove(score.events.last().seq, tool, ok, app))
+            publish()
+        }
         override fun turnEnded() { publish(); checkpoint() }
     }
 
@@ -971,6 +991,7 @@ class Conductor(
         shown = emptyMap()
         when (val e = end) {
             is WheelEnd.HandedBack -> {
+                wheelHistory.clear()
                 score = score.event("wheel", "OneMind handed back to the crew", clock())
                 val reply = WakeReply.read(e.lines, goalText, "w$wakes.")
                 currentStep()?.let(::retry)

@@ -9,6 +9,11 @@ import com.cyclone.mobile.mind.MindToolCall
 import com.cyclone.mobile.mind.MindToolResult
 import com.cyclone.mobile.mind.MindToolSpec
 import com.cyclone.mobile.mind.MindUsage
+import com.cyclone.mobile.runtime.background.TaskPhase
+import com.cyclone.mobile.runtime.background.WorkspaceTaskUi
+import com.cyclone.mobile.task.TaskEngine
+import com.cyclone.mobile.ui.overlay.LedgerProgress
+import com.cyclone.mobile.ui.overlay.LedgerRole
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,6 +76,36 @@ class Driver93Test {
 
     private val rest = """{"milestone":"rest"}
         {"step":"tap","target":"Save"}"""
+
+    @Test fun `six live moves use fixed labels and only successful predecessors get a check`() {
+        val history = WheelHistory()
+        val card = WorkspaceTaskUi("task", app = "Mind", packageName = "", goal = "Write a note",
+            phase = TaskPhase.WORKING, engine = TaskEngine.MIND)
+        val seen = mutableListOf<String>()
+        val listener = object : ConductorListener {
+            override fun onScore(score: Score) {
+                val moves = history.recent
+                if (moves.isEmpty() || seen.size == 6) return
+                val rows = LedgerProgress.read(card.copy(semanticSteps = LedgerProgress.wheelSteps(moves)), false).rows
+                assertFalse(rows.toString().contains("secret-123"))
+                assertFalse(rows.toString().contains("No step details yet"))
+                assertEquals(seen.isNotEmpty() && seen.size != 3, rows.any { it.role == LedgerRole.VERIFIED })
+                seen += rows.single { it.role == LedgerRole.CURRENT }.label
+            }
+        }
+        val wheel = FakeWheel({ talk, run ->
+            listOf("open_app", "type_text", "tap", "scroll", "screen_read", "task_finish").forEachIndexed { i, tool ->
+                talk.add(MindMessage.Tool("c$i", tool, "page secret-123", "Typed secret-123"))
+                run.moved("Typed secret-123", i != 2)
+                assertEquals(i + 1, seen.size)
+            }
+            WheelEnd.Finished("ok")
+        })
+        Conductor("r", "Write a note", Profile.MIND, FakeCrew(), { Model() }, Owner(), wheel,
+            listener = listener, wheelFirst = true, wheelHistory = history, wheelApp = { "Notes" }).run()
+        assertEquals(listOf("Opening Notes", "Typing", "Selecting a control", "Scrolling", "Looking at the page",
+            "Checking the result"), seen)
+    }
 
     // ---- the first move --------------------------------------------------------------------------------------------------
 

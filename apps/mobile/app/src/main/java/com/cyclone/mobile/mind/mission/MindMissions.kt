@@ -1038,6 +1038,7 @@ object MindMissions {
             com.cyclone.mobile.mind.one.Score.start(run.id, profile.difficulty, run.mission.goal, started).event("instant", baton.take(240), started)
         }
         // Recipes start automatically (plan 69 §10); Lab runs always plan, so a measurement is the mind's own.
+        val wheelHistory = com.cyclone.mobile.mind.one.WheelHistory()
         val recipe = if (savedScore == null && run.mission.lab == null) runCatching {
             com.cyclone.mobile.mind.one.OneMindStore.recipe(context, run.mission.goal)?.plan
         }.getOrNull() else null
@@ -1055,8 +1056,10 @@ object MindMissions {
                 com.cyclone.mobile.mind.one.OneMindLive.put(run.taskId, com.cyclone.mobile.mind.one.ScoreCard.summary(score, ledger))
                 val milestones = com.cyclone.mobile.mind.one.ScoreCard.milestones(score)
                 val index = com.cyclone.mobile.mind.one.ScoreCard.index(score)
-                val text = com.cyclone.mobile.mind.one.ScoreCard.line(score, ledger)
-                card(context, run) { it.copy(plannedMilestones = milestones, plannedMilestoneIndex = index, message = text.take(160)) }
+                val moves = com.cyclone.mobile.ui.overlay.LedgerProgress.wheelSteps(wheelHistory.recent)
+                val text = moves.lastOrNull()?.label ?: com.cyclone.mobile.mind.one.ScoreCard.line(score, ledger)
+                card(context, run) { it.copy(plannedMilestones = milestones, plannedMilestoneIndex = index,
+                    semanticSteps = moves, message = text.take(160)) }
                 if (run.front && !run.paused && !run.stopRequested) OverlayChromeRuntime.missionStatus(run.taskId, text.take(120))
                 val shape = milestones.joinToString("|") + "#$index"
                 if (shape != lastPlan) {
@@ -1102,7 +1105,8 @@ object MindMissions {
         val conductor = com.cyclone.mobile.mind.one.Conductor(run.id, run.mission.goal, profile, crew, brain, line, wheel, compactor, breaker,
             ledger, listener, situation = { situation }, start = start, resumed = resume?.conversation, recipe = recipe, opening = opening,
             backup = backupBrain, workingMs = workingMs, spentMs = resume?.workingMs ?: 0L, firstOfficer = officer,
-            runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() }, wheelFirst = true)
+            runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() }, wheelFirst = true,
+            wheelHistory = wheelHistory, wheelApp = { toolbox.lastScreen?.packageName?.let { appLabel(context, it) } })
         worked = conductor::workedMs
         val result = conductor.run()
         com.cyclone.mobile.mind.one.OneMindLive.clear(run.taskId)

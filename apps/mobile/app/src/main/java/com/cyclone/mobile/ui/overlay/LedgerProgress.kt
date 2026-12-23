@@ -1,6 +1,8 @@
 package com.cyclone.mobile.ui.overlay
 
 import com.cyclone.mobile.mind.mission.MindRedaction
+import com.cyclone.mobile.mind.one.WheelMove
+import com.cyclone.mobile.task.TaskEngine
 import com.cyclone.mobile.runtime.background.*
 import com.cyclone.mobile.ui.overlay.cy.PocketLane
 import com.cyclone.mobile.ui.overlay.cy.PocketRead
@@ -58,12 +60,41 @@ internal object LedgerProgress {
         val lead=t.goal.trimStart().take(120)
         return categories.firstOrNull{(pattern,_)->pattern.containsMatchIn(lead)}?.second ?: "Your request"
     }
+    // These are tool outcomes, never proof that the owner's whole request succeeded.
+    private const val WHEEL = "WHEEL_MOVE"
+    fun wheelSteps(moves: List<WheelMove>): List<SemanticTaskStep> = moves.takeLast(2).map { move ->
+        val label = when (move.tool) {
+            "open_app" -> clean(move.app)?.let { "Opening $it" } ?: "Opening an app"
+            "open_link" -> "Opening a link"
+            "type_text" -> "Typing"
+            "press_enter" -> "Pressing Enter"
+            "scroll", "swipe" -> "Scrolling"
+            "screen_read", "screen_look", "screen_find" -> "Looking at the page"
+            "tap", "tap_point", "tap_sequence", "long_press" -> "Selecting a control"
+            "back" -> "Going back"
+            "home" -> "Going home"
+            "wait" -> "Waiting"
+            else -> "Checking the result"
+        }
+        SemanticTaskStep(move.id, label, if (move.ok) SemanticStepState.DONE else SemanticStepState.FAILED, WHEEL)
+    }
+
     fun read(t: WorkspaceTaskUi, paused: Boolean, vocabulary: LedgerVocabulary? = null): LedgerRead {
         if (t.taskId.isBlank() || t.phase == TaskPhase.REVIEW || t.phase == TaskPhase.HUMAN ||
             t.loginAutofill || t.confirmation != null || t.interruption?.kind == TaskInterruptionKind.NEEDS_SECRET
         ) return LedgerRead("Your request", listOf(LedgerRow(LedgerRole.PAUSED, "Needs your input")))
         if (t.phase == TaskPhase.DONE || t.phase == TaskPhase.FAILED || t.phase == TaskPhase.STOPPED)
             return LedgerRead("Your request", emptyList())
+
+        val moves = t.semanticSteps
+        if (t.engine == TaskEngine.MIND && moves.size in 1..2 && moves.all { it.evidence == WHEEL } &&
+            (moves.size == 1 || moves.first().id < moves.last().id)) {
+            return LedgerRead(goal(t), buildList {
+                if (moves.size == 2 && moves.first().state == SemanticStepState.DONE)
+                    add(LedgerRow(LedgerRole.VERIFIED, moves.first().label))
+                add(LedgerRow(if (paused) LedgerRole.PAUSED else LedgerRole.CURRENT, moves.last().label))
+            })
+        }
 
         val plan = t.plannedStages
         val plain = t.plannedMilestones
