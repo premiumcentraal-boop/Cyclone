@@ -20,7 +20,7 @@ class FirstOfficerGuard(unittest.TestCase):
         model_for = conductor[conductor.index("    private fun modelFor("):conductor.index("    /** The captain: the owner's model")]
         self.assertIn("profile.difficulty == Difficulty.FLASH && FirstOfficer.answers(kind) && !officerFailed", model_for)
         missions = read("mind/mission/MindMissions.kt")
-        self.assertIn("if (run.flash) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),",
+        self.assertIn("if (profile.difficulty == com.cyclone.mobile.mind.one.Difficulty.FLASH) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),",
                       missions)
         self.assertIn('"First officer", false, "low", trace, run.cancellation, run.fence, cancelled = run::cancelled)',
                       missions, "the officer answers at low effort, text only, and shares the run fence")
