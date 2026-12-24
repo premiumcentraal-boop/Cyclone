@@ -152,6 +152,9 @@ internal object V39AiChatContract {
     const val PLACEHOLDER = "Ask Cyclone…"
 
     fun normalizedRequest(value: String) = value.trim()
+    const val HANDED_OVER = "Got it. I'll work on that on your phone."
+    /** A conversation is going on when the last thing said here was an answer, not a task that was handed over. */
+    fun talking(messages: List<String>): Boolean = messages.isNotEmpty() && messages.last() != HANDED_OVER
     fun modelForStored(stored: String?): OpenRouterModelPreset =
         OpenRouterModelPresets.byId(stored.orEmpty())
     fun storageId(model: OpenRouterModelPreset): String = ModelRegistry.profileForPreset(model)?.cycloneId ?: model.id
@@ -223,7 +226,9 @@ internal fun V39AiChatPage(
         mutableStateOf(prefs.getString("openrouter_reasoning_effort", "medium") ?: "medium")
     }
     val hasKey = remember(refreshTick) { OpenRouterSecretStore.hasKey(context) }
-    val previewRoute = remember(composer, attached) { RequestIntentRouter.route(composer, hasAttachment = attached) }
+    val previewRoute = remember(composer, attached, session.messages.size) {
+        RequestIntentRouter.route(composer, hasAttachment = attached, talking = V39AiChatContract.talking(session.messages.map { it.text }))
+    }
     val localNoAction = !attached && remember(composer) {
         com.cyclone.mobile.mind.local.LocalInstantPlan.explicitNegation(composer)
     }
@@ -288,7 +293,8 @@ internal fun V39AiChatPage(
             message = "Choose models in Settings → Model & API first."
             return
         }
-        val route = RequestIntentRouter.route(normalized, hasAttachment = attached)
+        val route = RequestIntentRouter.route(normalized, hasAttachment = attached,
+            talking = V39AiChatContract.talking(session.messages.map { it.text }))
         val dispatch = if (route.intent == RequestIntent.CHAT) RequestDispatch.CHAT else
             RequestIntentRouter.dispatch(route, canStartPhoneTask = WorkspaceTasks.canStartRequest())
 
@@ -298,7 +304,7 @@ internal fun V39AiChatPage(
                 OverlayChromeRuntime.submitRequest(normalized)
             }.onSuccess {
                 session.append(V39ChatRole.USER, normalized)
-                session.append(V39ChatRole.CYCLONE, "Got it. I'll work on that on your phone.")
+                session.append(V39ChatRole.CYCLONE, V39AiChatContract.HANDED_OVER)
                 composer = ""
             }.onFailure { message = it.message ?: "Couldn't open the phone-task setup." }
 

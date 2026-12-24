@@ -491,9 +491,11 @@ class OverlayChromeController(
      * bolt preference, acknowledge the trusted typed shortcut only after its real window is shown. */
     private fun idleSuppressed(s:OverlayChromeSnapshot,protected:Boolean=cardVisible()):Boolean =
         isCompact(s) && com.cyclone.mobile.ui.overlay.IdleLauncherChoice.hidden(service) &&
-        com.cyclone.mobile.ui.overlay.IdleLauncherChoice.suppress(true,s,
-            backgroundTask?.working==true || com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value?.working==true ||
-            com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live==true,protected,glass())
+        com.cyclone.mobile.ui.overlay.IdleLauncherChoice.suppress(true,s,taskActive(),protected,glass())
+
+    private fun taskActive():Boolean = backgroundTask?.working==true ||
+        com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value?.working==true ||
+        com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live==true
 
     fun whenTypedAskShown(onShown:()->Unit) = onMain {
         val view=root ?: return@onMain
@@ -641,7 +643,8 @@ class OverlayChromeController(
             (snapshot.state == OverlayChromeState.IDLE || snapshot.launcherCollapsed) && !glass()
         // This preference hides the actual idle input window and the decorative halo together.
         // Never place an invisible touch target where the owner disabled the shortcut.
-        val hideIdle=compact && idleSuppressed(snapshot,secretVisible)
+        val hideIdle=compact && idleSuppressed(snapshot,secretVisible) ||
+            com.cyclone.mobile.ui.overlay.OwnAskBar.replaces(snapshot, taskActive(), card = secretVisible || glass())
         val shown = !hideIdle && (secretVisible || !compact || snapshot.idleChipVisible || glass()) &&
             !OverlayExternalInteraction.active.value && !driverIdle &&
             // Live voice's panel has the bottom of the screen; the Ask overlay comes back as it was when it closes.

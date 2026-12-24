@@ -100,8 +100,10 @@ internal object MindToolCatalog {
                 "speed" to string("gentle to move carefully, flick for a quick throw; default normal.", listOf("gentle", "normal", "flick")),
                 "style" to string("Optional path: arc (a thumb's sweep), straight-ish or s-curve. Leave it out to vary naturally.",
                     listOf("arc", "straight-ish", "s-curve")),
-                "then" to array("Optional: up to 4 more swipes right after this one, in order, when you already know them (three photos " +
-                    "on, the next moves in a game). Each is looked at and checked; it stops when another page opens or nothing moves further.",
+                "then" to array("Optional: up to 4 more swipes right after this one, in order, when you would make them whatever shows " +
+                    "up in between (three photos on). When each move brings something new that decides the next one, send one or " +
+                    "two at a time and look: a look costs less than a wrong move. Each is checked; it stops when another page " +
+                    "opens or nothing moves further.",
                     string("Which way.", listOf("left", "right", "up", "down"))), required = listOf("direction"))),
         MindToolSpec("double_tap", "Double-tap an element: like a post or zoom into a photo the way people do.",
             objectSchema("ref" to REF, required = listOf("ref"))),

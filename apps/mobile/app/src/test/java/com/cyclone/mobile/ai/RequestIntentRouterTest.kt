@@ -73,6 +73,33 @@ class RequestIntentRouterTest {
     }
 
     @Test
+    fun aRequestOfItsOwnGoesWhereTheFloatingBarSendsIt() {
+        listOf(
+            "Use the browser to get a real photo of a hippo and save it",
+            "Play one new game of chess as well as you can on a website",
+            "Work out 24 times 432 in the calculator",
+            "Zoek een foto van een nijlpaard en bewaar die",
+            "What is the battery level of my phone?",
+            "Tell me how much storage is free on this phone",
+            "Which apps on my phone use the most space",
+        ).forEach { prompt ->
+            for (talking in listOf(false, true))
+                assertEquals(prompt, RequestIntent.PHONE_TASK, RequestIntentRouter.route(prompt, talking = talking).intent)
+        }
+    }
+
+    @Test
+    fun aConversationStaysAConversation() {
+        listOf("Make it shorter", "And in Dutch please", "Now translate that to French for me", "Thanks, that is a lot better", "ok")
+            .forEach { assertEquals(it, RequestIntent.CHAT, RequestIntentRouter.route(it, talking = true).intent) }
+        assertEquals(RequestIntent.PHONE_TASK, RequestIntentRouter.route("Find a train to Utrecht for tonight, don't buy anything").intent)
+        listOf("Hi", "Good morning", "Don't send that message to anyone", "How do I free up storage on my phone?", "Write a message to my phone company")
+            .forEach { assertEquals(it, RequestIntent.CHAT, RequestIntentRouter.route(it).intent) }
+        assertEquals("with a picture attached it stays about the picture", RequestIntent.CHAT,
+            RequestIntentRouter.route("Make the colours in here a bit warmer", hasAttachment = true).intent)
+    }
+
+    @Test
     fun attachmentAloneNeverForcesPhoneTask() {
         val result = RequestIntentRouter.route("", hasAttachment = true)
         assertEquals(RequestIntent.CHAT, result.intent)

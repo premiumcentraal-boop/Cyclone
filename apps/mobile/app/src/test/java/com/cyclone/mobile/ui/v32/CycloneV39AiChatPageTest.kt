@@ -174,7 +174,7 @@ class CycloneV39AiChatPageTest {
         assertTrue(foreground in 0 until drawer)
         assertTrue(queued in 0 until drawer)
         assertTrue(drawer in 0 until composer)
-        assertTrue(page.contains("session.append(V39ChatRole.CYCLONE, \"Got it. I'll work on that on your phone.\")"))
+        assertTrue(page.contains("session.append(V39ChatRole.CYCLONE, V39AiChatContract.HANDED_OVER)"))
     }
 
     @Test fun translucentChatUsesSharedBubblePrimitiveWithoutElevatedGhostBands() {

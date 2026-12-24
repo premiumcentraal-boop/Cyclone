@@ -124,6 +124,7 @@ fun CycloneMobileV32App() {
                     },
                     bottomBar = {
                         // The Marketplace opens over Routines; any tab closes it.
+                        if (!settingsOpen) com.cyclone.mobile.ui.overlay.OwnAskBar.Here()
                         if (!settingsOpen) CycloneV32BottomBar(destination) {
                             destination = it
                             marketOpen = false

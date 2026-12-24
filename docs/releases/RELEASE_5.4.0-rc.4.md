@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC3 (527), Driver 9.6
+# Cyclone 5.4.0 RC4 (528), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -8,6 +8,10 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   the voice panel each had their own material; the working card and voice were blue, the rest was not. They now share one glass
   that takes the colour of the app behind it, blurs what would mix with the words, and lights up softly when you speak.
 - **No picture of the previous app stays behind in the glass** when another app comes to the front.
+- **One Ask bar at a time.** Inside Cyclone the floating bar lay over the app's own tab bar, right under its own Ask bar. It now
+  steps aside there while nothing is going on, and comes back for a task, a question or a draft.
+- **The Ask bar inside the app starts tasks too.** It only knew a list of verbs, so "find a photo of a hippo and save it" was
+  talked about and never done. A request of its own now goes where the floating bar sends it; a conversation stays one.
 - **Classic keeps its Cyclone blue**, Lite and High contrast keep their solid panels.
 - **The card says what is happening**: "Opening Chrome", "Typing", "Scrolling" instead of "No step details yet". Never what is typed
   or read.
