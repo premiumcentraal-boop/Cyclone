@@ -945,7 +945,7 @@ class Conductor(
                 end(RunEnd.UNCONFIRMED, "Couldn't confirm: please check. ${answer ?: report()}")
             }
             if (driving()) {
-                driveWheel("$why. If something is missing, do that; if it was done, show it once and finish. Don't do anything twice")
+                driveWheel("$why. ${FusedBoard.afterDoubt(crew.doubt())}")
                 return
             }
             wake(WakeKind.REPLAN, "done_doubt", "$why. Fix it, or explain and finish again.", null, screen = true)

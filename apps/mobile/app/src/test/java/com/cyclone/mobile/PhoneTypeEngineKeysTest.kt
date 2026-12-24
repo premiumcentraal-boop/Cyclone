@@ -20,25 +20,28 @@ class PhoneTypeEngineKeysTest {
         private val keys: PhoneTypeEngine.KeysOutcome = PhoneTypeEngine.KeysOutcome.DONE,
         /** The app drops every other character (an input filter): only set-text can put the exact value in. */
         private val keysLoseText: Boolean = false,
+        /** The touched box is only a picture of one: this is the real one, which opens elsewhere and gets the cursor. */
+        private val opens: Field? = null,
     ) : PhoneTypeEngine.LiveHost {
         val calls = mutableListOf<String>()
         var strokes: List<Keystroke> = emptyList()
 
         override fun resolve(plan: PhoneTypeEngine.ExecutePlan): Any = field
         override fun view(handle: Any, redactText: Boolean) = PhoneTypeEngine.LiveView(
-            rawNodeId = "n1", path = "w1/0/1", editable = true, focused = field.focused, enabled = true,
-            textLength = field.text.length, textDigest = PhoneTypeEngine.digest(field.text), actions = emptyList(),
+            rawNodeId = "n1", path = "w1/0/1", editable = true, focused = (handle as Field).focused, enabled = true,
+            textLength = handle.text.length, textDigest = PhoneTypeEngine.digest(handle.text), actions = emptyList(),
         )
         override fun focus(handle: Any): Boolean { calls += "focus"; field.focused = true; return true }
         override fun click(handle: Any): Boolean { calls += "click"; field.focused = true; return true }
         override fun setText(handle: Any, value: CharSequence): Boolean { calls += "set_text"; field.text = value.toString(); return true }
         override fun paste(handle: Any, value: CharSequence): Boolean { calls += "paste"; field.text = value.toString(); return true }
-        override fun refresh(handle: Any): Any = field
-        override fun readText(handle: Any): CharSequence = field.text
+        override fun refresh(handle: Any): Any? = when { opens == null -> field; handle === opens -> opens; else -> null }
+        override fun opened(handle: Any): Any? = opens?.also { calls += "opened" }
+        override fun readText(handle: Any): CharSequence = (handle as Field).text
         override fun raiseKeyboard(handle: Any): Boolean? {
             calls += "touch"
             if (keyboardAppears == null) return null
-            field.focused = true
+            (opens ?: field).focused = true
             return keyboardAppears
         }
         override fun typeKeys(handle: Any, strokes: List<Keystroke>): PhoneTypeEngine.KeysOutcome {
@@ -46,7 +49,7 @@ class PhoneTypeEngineKeysTest {
             this.strokes = strokes
             if (keys == PhoneTypeEngine.KeysOutcome.DONE) {
                 val typed = com.cyclone.mobile.gesture.typing.KeystrokePlanner.replay(strokes)
-                field.text = if (keysLoseText) typed.filterIndexed { index, _ -> index % 2 == 0 } else typed
+                (handle as Field).text = if (keysLoseText) typed.filterIndexed { index, _ -> index % 2 == 0 } else typed
             }
             return keys
         }
@@ -59,6 +62,19 @@ class PhoneTypeEngineKeysTest {
 
     private fun type(value: String, host: Host, style: HandsStyle = HandsStyle.NATURAL, redact: Boolean = false) =
         PhoneTypeEngine.perform(plan(value), value, host, redactObservedText = redact, style = style, rng = SeededGestureRng(3L))
+
+    @Test fun aSearchBarThatOpensAnotherBoxIsTypedIntoThere() {
+        val host = Host(Field("Search or type"), opens = Field())
+        val result = type("weather in delft", host)
+        assertTrue(result.ok)
+        assertTrue(result.textVerified)
+        assertEquals(listOf("touch", "opened", "keys"), host.calls)
+        assertEquals("the picture of a search bar keeps its words", "Search or type", host.field.text)
+        // The keyboard came later than the box: the text still goes in, and nothing is touched twice.
+        val late = Host(Field("Search"), keyboardAppears = false, opens = Field())
+        assertTrue(type("weather in delft", late).ok)
+        assertEquals(listOf("touch", "opened", "keys"), late.calls)
+    }
 
     @Test fun naturalHandsTouchTheFieldOpenTheKeyboardAndTypeKeyByKey() {
         val host = Host(Field("old text"))

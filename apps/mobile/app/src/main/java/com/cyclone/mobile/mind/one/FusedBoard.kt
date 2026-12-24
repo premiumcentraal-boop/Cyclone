@@ -360,11 +360,23 @@ object FusedBoard {
             // Driver 9.5: one question about everything made a finished task with a few don'ts in it look undone.
             "broken" to DQuestion.Noul("Does the log or the screen show that something was done that the goal forbids, or that something was " +
                 "done more often than the goal allows (a second copy, a second message)? Only what is shown there counts; what was there " +
-                "before this task, or was asked and then cancelled, does not. When the log has the phone's own count of new files, " +
+                "before this task, or was asked and then cancelled, does not. Steps on the way are not meant either: a wrong turn that was " +
+                "left, a page looked up again, an extra empty tab, unless the goal forbids that very thing. When the log has the phone's own count of new files, " +
                 "that count says how many were saved, whatever older copies a list shows.", "shown there", "nothing shows it"),
         )
         return Request(state, questions, emptyMap())
     }
+
+    const val OVERDONE = "It looks as if something was done that the goal forbids, or more often than asked"
+
+    /**
+     * What the mind does with a doubt. Driver 9.7: told only that something was done too often, it went through forty of the
+     * owner's own tabs to find one empty tab it might have opened. Tidying up can cost more than what it repairs.
+     */
+    fun afterDoubt(doubt: String?): String =
+        if (doubt == OVERDONE) "If that is so, say it in your answer. Take back only what this task made itself and what is in front of you now; " +
+            "don't search through the owner's own things for it, and don't do the task again"
+        else "If something is missing, do that; if it was done, show it once and finish. Don't do anything twice"
 
     /** Which half of the goal is in doubt, for the mind that goes back to look: a bare number says nothing about what to do. */
     fun doubt(replies: List<DReply>): String? {
@@ -374,7 +386,7 @@ object FusedBoard {
             done to 1.0 - broken
         }.minByOrNull { minOf(it.first, it.second) } ?: return null
         return if (worst.first <= worst.second) "It isn't clear that everything asked for is there"
-        else "It looks as if something was done that the goal forbids, or more often than asked"
+        else OVERDONE
     }
 
     /**

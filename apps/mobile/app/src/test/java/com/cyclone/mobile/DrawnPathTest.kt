@@ -264,6 +264,16 @@ class DrawnPathTest {
         assertFalse(MutationGrounding.sameAt(null, listOf(page, go), 540, 975))
     }
 
+    @Test fun `text goes on into the box with the cursor while the bar around it changes`() {
+        val box = file.copy(bounds = UiBounds(200, 132, 755, 307), resourceId = "app:id/search", editable = true, focused = true, text = "")
+        val target = org.json.JSONObject().put("resourceId", "app:id/search").put("bounds", box.bounds.toJson())
+        assertTrue(MutationGrounding.sameBox(target, listOf(page, box.copy(bounds = UiBounds(200, 132, 905, 307)), file)))
+        for (now in listOf(listOf(page), listOf(box.copy(focused = false)), listOf(box.copy(resourceId = "app:id/other")), listOf(box.copy(password = true)),
+            listOf(box, box.copy(id = "two", bounds = UiBounds(0, 900, 500, 990), focused = false)))) assertFalse("$now", MutationGrounding.sameBox(target, now))
+        assertFalse("a box without a name is only known by its place", MutationGrounding.sameBox(org.json.JSONObject().put("bounds", box.bounds.toJson()), listOf(box.copy(resourceId = ""))))
+        assertFalse(MutationGrounding.sameBox(null, listOf(box)))
+    }
+
     @Test fun `a sideways swipe never lands on another mail that took the same place`() {
         fun seen(vararg n: UiNodeSnapshot) = JSONArray(n.map { it.toJson() })
         val list = page.copy(bounds = UiBounds(0, 200, 1080, 2000), scrollable = true)

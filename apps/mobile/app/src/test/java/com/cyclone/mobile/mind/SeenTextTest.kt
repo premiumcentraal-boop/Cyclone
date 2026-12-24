@@ -46,6 +46,13 @@ class SeenTextTest {
         assertFalse("words alone say nothing", SeenText.sameFigures("Saved the note", "Saved the note"))
     }
 
+    @Test fun aDoubtAboutTooMuchNeverSendsCycloneThroughTheOwnersThings() {
+        assertTrue("don't search through the owner's own things" in FusedBoard.afterDoubt(FusedBoard.OVERDONE))
+        assertTrue("If something is missing, do that" in FusedBoard.afterDoubt("It isn't clear that everything asked for is there"))
+        assertTrue("If something is missing, do that" in FusedBoard.afterDoubt(null))
+        assertTrue("an extra empty tab" in FusedBoard.doneRequest("x", emptyList(), emptyList(), null).questions.getValue("broken").toString())
+    }
+
     @Test fun oneFigureHasManySpellings() {
         listOf("4,805.59", "4.805,59", "4805.59", "4805,59").forEach { assertEquals(it, "4805.59", SeenText.plain(it)) }
         listOf("10,368", "10.368", "10\u202f368", "10368").forEach { assertEquals(it, "10368", SeenText.plain(it)) }

@@ -119,6 +119,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         private const val TYPE_SETTLE_MS = 150L
         // Plan 52: how long Cyclone waits for the keyboard (or its input connection) after touching a field.
         private const val KEYBOARD_WAIT_MS = 700L
+        private const val OPENED_WAIT_MS = 500L
         /** How long the foreground task's package is reused between structural events. */
         private const val HOST_TTL_MS = 1_000L
         @Volatile var instance: CycloneAccessibilityService? = null
@@ -794,6 +795,7 @@ class CycloneAccessibilityService : AccessibilityService() {
 
         override fun refresh(handle: Any): Any? {
             val target = handle as? AccessibilityTypeHandle ?: return null
+            if (target.opened) return target.takeIf { it.node.refresh() && it.node.isEditable }
             target.plan?.let { return resolve(it) }
             val node = nodeAtTaskPath(target.path, displayId, targetPackage) ?: return null
             return if (node.isEditable) AccessibilityTypeHandle(target.path, node, target.rawNodeId) else null
@@ -822,6 +824,13 @@ class CycloneAccessibilityService : AccessibilityService() {
             )
             if (keyboardCovers(zone)) return null
             repeat(2) { attempt ->
+                // Driver 9.7: the first touch can have opened another page or box. A second one in the same place then pressed
+                // whatever came there: a suggestion under a search bar, and with it an old search.
+                if (attempt > 0) {
+                    if (opened(handle) != null) return true
+                    val still = (refresh(handle) as? AccessibilityTypeHandle)?.node ?: return false
+                    if (Rect().also { still.getBoundsInScreen(it) } != rect || still.viewIdResourceName != node.viewIdResourceName) return false
+                }
                 val tapped = HumanGestureDispatch.tap(
                     service = this@CycloneAccessibilityService,
                     x = zone.centerX,
@@ -835,6 +844,28 @@ class CycloneAccessibilityService : AccessibilityService() {
                 if (waitForKeyboard(KEYBOARD_WAIT_MS)) return true
             }
             return false
+        }
+
+        override fun opened(handle: Any): Any? {
+            if (displayId != 0) return null
+            val touched = (handle as? AccessibilityTypeHandle)?.node ?: return null
+            val app = touched.packageName?.toString() ?: return null
+            var waited = 0L
+            while (waited <= OPENED_WAIT_MS) {
+                val box = preferredForegroundRoot()?.takeIf { it.packageName?.toString() == app }
+                    ?.let { runCatching { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() }
+                if (box == touched) return null
+                if (box != null && box.isEditable && box.isEnabled && !box.isPassword) {
+                    val about = listOf(box.viewIdResourceName, box.hintText, box.contentDescription).joinToString(" ") { it?.toString().orEmpty() }
+                    val editor = runCatching { inputMethod }.getOrNull()?.takeIf { it.currentInputStarted }?.currentInputEditorInfo
+                    if (PhoneTypeEngine.sensitiveWords(about) || editor != null && secretEditor(editor.inputType)) return null
+                    // The cursor is there and the app takes text from a keyboard: this is the box that opened.
+                    if (editor?.packageName == app) return AccessibilityTypeHandle("opened", box, "opened", opened = true)
+                }
+                Thread.sleep(50L)
+                waited += 50L
+            }
+            return null
         }
 
         /**
@@ -1277,7 +1308,8 @@ class CycloneAccessibilityService : AccessibilityService() {
             candidate
         }
         var node = root
-        for (index in parsed.children) node = node.getChild(index) ?: return null
+        // Android throws, instead of answering null, for a child that is no longer there.
+        for (index in parsed.children) node = (if (index < node.childCount) runCatching { node.getChild(index) }.getOrNull() else null) ?: return null
         return node
     }
 
@@ -1449,7 +1481,7 @@ class CycloneAccessibilityService : AccessibilityService() {
                     UiWindowSnapshot(window.id, "", window.type, window.layer, window.isActive, window.isFocused, UiBounds(at.left, at.top, at.right, at.bottom))
                 }, metrics.widthPixels, metrics.heightPixels)
             }.getOrNull()
-            if (away == null || away == standsOutside) return
+            if (away == null || away == standsOutside) return standStill(maxWaitMs - (android.os.SystemClock.uptimeMillis() - began))
             if (android.os.SystemClock.uptimeMillis() - began >= maxWaitMs) {
                 if (away != com.cyclone.mobile.agent.SemanticCaptureBoundary.NOBODY) standsOutside = away
                 return
@@ -1458,6 +1490,25 @@ class CycloneAccessibilityService : AccessibilityService() {
         }
     }
     @Volatile private var standsOutside: String? = null
+
+    /**
+     * Driver 9.7: an app that opens grows into its place, well inside the screen. A look in that moment saw everything beside
+     * its place, and the press after it was refused because "a window moved". Only after app windows came, went or moved since
+     * the last look: wait until two samples agree.
+     */
+    private fun standStill(maxWaitMs: Long) {
+        fun places() = runCatching { windowsOnAllDisplays.get(0).orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
+            .map { w -> val at = Rect().also { w.getBoundsInScreen(it) }; "${w.id}@${at.flattenToString()}" }.sorted().joinToString("|") }.getOrDefault("")
+        val end = android.os.SystemClock.uptimeMillis() + maxWaitMs
+        var was = places()
+        while (was != lastPlaces && android.os.SystemClock.uptimeMillis() < end) {
+            Thread.sleep(40)
+            val now = places()
+            if (now == was) lastPlaces = now
+            was = now
+        }
+    }
+    @Volatile private var lastPlaces = ""
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).let { bytes ->
@@ -1472,4 +1523,6 @@ private data class AccessibilityTypeHandle(
     val node: AccessibilityNodeInfo,
     val rawNodeId: String,
     val plan: PhoneTypeEngine.ExecutePlan? = null,
+    /** Found by the cursor after a touch, not by its place on the page. */
+    val opened: Boolean = false,
 )

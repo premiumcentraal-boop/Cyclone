@@ -97,6 +97,18 @@ object MutationGrounding {
         return sameThings(observed, live, words) { x -> x[0] >= l && x[1] >= t && x[2] <= r && x[3] <= d } && sameUnder(observed, live, l, t, r, d)
     }
 
+    /**
+     * Driver 9.7: text goes to the box with the cursor, wherever it stands. While suggestions load, a search bar grows, shrinks
+     * and gets other buttons, and one of three texts was refused for it, though the cursor stood in the very same box. It must be
+     * the only one with its name, and the one the text was meant for.
+     */
+    fun sameBox(target: JSONObject?, live: List<UiNodeSnapshot>): Boolean {
+        val id = target?.optString("resourceId").orEmpty()
+        if (id.isBlank() || target?.optBoolean("password") == true) return false
+        val box = live.singleOrNull { it.visibleToUser && it.editable && it.resourceId == id } ?: return false
+        return box.focused && !box.password && box.enabled
+    }
+
     /** The same for a place on the screen: everything that lies over that point is what was seen there. */
     fun sameAt(observed: JSONArray?, live: List<UiNodeSnapshot>, x: Int, y: Int): Boolean =
         sameThings(observed, live, words = true) { b -> x >= b[0] && x < b[2] && y >= b[1] && y < b[3] }

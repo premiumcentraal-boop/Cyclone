@@ -109,6 +109,12 @@ object PhoneTypeEngine {
          * True when the keyboard is on screen afterwards, false when it did not appear, null when not possible here.
          */
         fun raiseKeyboard(handle: Any): Boolean? = null
+        /**
+         * Driver 9.7: the box that got the cursor because [handle] was touched. Many apps show a search bar that is only a
+         * picture of one: touching it opens the real box somewhere else, and that is where a person goes on typing. Null when
+         * the cursor is in no other ordinary text box of the same app.
+         */
+        fun opened(handle: Any): Any? = null
         /** Plan 52: type [strokes] key by key through the keyboard connection into the focused field, replacing its text. */
         fun typeKeys(handle: Any, strokes: List<com.cyclone.mobile.gesture.typing.Keystroke>): KeysOutcome = KeysOutcome.UNAVAILABLE
     }
@@ -297,8 +303,16 @@ object PhoneTypeEngine {
             // Touch the field like a person: the app focuses it and opens the keyboard itself.
             host.raiseKeyboard(handle)?.let { shown ->
                 keyboard = if (shown) "shown" else "not_shown"
-                handle = host.refresh(handle) ?: handle
+                val still = host.refresh(handle)
+                handle = still ?: handle
                 view = host.view(handle, redactObservedText) ?: view
+                if (still == null || !view.focused) host.opened(handle)?.let { box ->
+                    host.view(box, redactObservedText)?.takeIf { it.editable && it.enabled && !it.password }?.let {
+                        handle = box
+                        view = it
+                        keyboard = "shown"
+                    }
+                }
                 if (view.focused) focusRecovered = true
             }
         }
@@ -531,6 +545,9 @@ object PhoneTypeEngine {
         if (forbidden.isEmpty()) return null
         return "phone.type does not accept text, fuzzy, bounds, or coordinate selectors"
     }
+
+    /** Whether words on or about a text box say that it holds a secret. */
+    fun sensitiveWords(text: String): Boolean = SENSITIVE_HINT.containsMatchIn(text)
 
     private fun isSensitiveField(element: CatalogElement): Boolean {
         if (element.password) return true
