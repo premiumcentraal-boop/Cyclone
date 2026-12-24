@@ -1183,6 +1183,21 @@ class PhoneMindToolboxTest {
         assertFalse(log[1], log[1].contains("Welcome"))
     }
 
+    @Test fun aNewFileIsToldOnceAndTheFinishAlwaysHearsTheCount() {
+        var files: Int? = 0
+        val box = PhoneMindToolbox(FakeEnv(board), FakeOwner(), device, "goal", newFiles = { files })
+        box.run("screen_read")
+        assertFalse("nothing appeared, nothing told", box.run("tap", """{"ref":"e1"}""").text.contains("new file"))
+        files = 1
+        assertTrue(box.run("tap", """{"ref":"e1"}""").text.contains("1 since the task began"))
+        assertFalse("told once", box.run("tap", """{"ref":"e1"}""").text.contains("new file"))
+        assertTrue(box.happened().last().endsWith(": 1"))
+        files = 0
+        assertTrue("an older copy is no new file", box.run("task_finish", """{"summary":"Saved one photo","evidence":"in the list"}""").text.contains("since the task began: 0"))
+        files = null
+        assertFalse("not known is not said", box.happened().any { it.contains("new files") })
+    }
+
     @Test fun aSwipeSaysWhetherTheBoardMovedAndLandsOnIt() {
         val env = FakeEnv(board)
         var light = 100

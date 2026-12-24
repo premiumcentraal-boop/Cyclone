@@ -55,6 +55,8 @@ data class WorkspaceTaskUi(
     /** The engine that runs this task (Task Kit). Null for tasks created before it was recorded; see TaskEngines.of. */
     val engine: com.cyclone.mobile.task.TaskEngine? = null,
     val controlTransition: TaskControlTransition? = null,
+    /** What is being done right now, in fixed words ([DoingNow]); never model text. */
+    val doing: String? = null,
 ) {
     val foreground get() = sessionId == "default-foreground" && workspaceId == null
     val working get() = phase == TaskPhase.STARTING || phase == TaskPhase.WORKING

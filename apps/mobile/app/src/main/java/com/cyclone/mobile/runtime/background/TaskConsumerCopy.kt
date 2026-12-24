@@ -15,7 +15,7 @@ object TaskConsumerCopy {
             ?.let { return it }
         return when (task.phase) {
             TaskPhase.STARTING -> "Getting your task ready"
-            TaskPhase.WORKING -> "Checking the current page"
+            TaskPhase.WORKING -> task.doing ?: "Checking the current page"
             TaskPhase.HUMAN -> "Finish your changes, then select I'm Done."
             TaskPhase.PAUSED -> "Your task is paused."
             TaskPhase.REVIEW -> "Review the current page to continue."

@@ -131,7 +131,8 @@ internal object LedgerProgress {
             } else {
                 val label = active ?: when {
                     t.phase == TaskPhase.STARTING -> "Getting started"
-                    checked == null -> "No step details yet"
+                    t.doing != null -> t.doing
+                    checked == null -> "Working on it"
                     else -> "Continuing your request"
                 }
                 add(LedgerRow(LedgerRole.CURRENT, label))

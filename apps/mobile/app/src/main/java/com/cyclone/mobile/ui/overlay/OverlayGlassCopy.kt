@@ -14,6 +14,10 @@ object OverlayGlassCopy {
         CycloneTaskVisualState.FAILED -> "Couldn't finish"
     }
 
+    /** A run that did its work but could not prove it asks for a look; "Couldn't finish" would be untrue. */
+    fun chip(state: CycloneTaskVisualState, outcome: String?): String =
+        if (state == CycloneTaskVisualState.FAILED && outcome?.trimStart()?.startsWith("Couldn't confirm") == true) "Please check" else chip(state)
+
     /** The plane pill says where Cyclone works, in one word. */
     fun planeWord(look: PlanePillLook): String = when (look) {
         PlanePillLook.SCREEN, PlanePillLook.UNAVAILABLE -> "Screen"

@@ -734,6 +734,7 @@ object MindMissions {
     private fun execute(context: Context, run: Run, resume: MissionJournal?, attachment: TaskAttachment?, resumeReason: String) {
         val missions = store(context)
         val taskId = run.taskId
+        var newFiles: com.cyclone.mobile.mind.NewFiles? = null
         fun save(change: (Mission) -> Mission) = synchronized(run.controlLock) {
             var next = change(run.mission).copy(updatedAtMs = System.currentTimeMillis())
             val control = run.fence.snapshot()
@@ -844,7 +845,9 @@ object MindMissions {
             val skillsOn = variant?.skills != false
             // Plan 59: an Account Setup run keeps its password (memory only) for the moment the account is created.
             if (run.setup != null) com.cyclone.mobile.secrets.SealedDelivery.keepPasswordFor(run.id)
+            newFiles = com.cyclone.mobile.mind.NewFiles.start(context)
             val toolbox = PhoneMindToolbox(environment, owner, device, run.mission.goal, run::cancelled, memory = memory, missionId = run.id,
+                newFiles = { newFiles?.count() },
                 fixtureOnly = fixturePackage != null,
                 marker = if (variant?.marks == false) null else AndroidMindImageMarker, trail = trail,
                 learned = if (useMap) learnedHints(context) else null,
@@ -991,6 +994,7 @@ object MindMissions {
                 },
                 waitingFor = null, paused = false, stopPending = false) }
         } finally {
+            newFiles?.close()
             finish(context, run, missions, traceId, ::save)
         }
     }
@@ -1403,6 +1407,7 @@ object MindMissions {
         override fun onToolStart(turn: Int, call: MindToolCall) {
             AgentTraceRuntime.event(context, traceId, "MIND_ACTION", call.name, code = call.name,
                 detail = MindRedaction.scrub(call.arguments).take(600))
+            com.cyclone.mobile.runtime.background.DoingNow.line(call.name, call.arguments)?.let { line -> updateCard { if (it.doing == line) it else it.copy(doing = line) } }
         }
 
         override fun onToolResult(turn: Int, call: MindToolCall, result: MindToolResult) {

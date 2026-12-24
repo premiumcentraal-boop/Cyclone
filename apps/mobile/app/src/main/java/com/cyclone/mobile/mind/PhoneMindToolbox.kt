@@ -80,6 +80,8 @@ class PhoneMindToolbox(
     private val fixtureOnly: Boolean = false,
     private val runFence: com.cyclone.mobile.mind.mission.RunWorkFence? = null,
     private val beforeEffect: () -> Boolean = { true },
+    /** Driver 9.6: the phone's own count of files that appeared during this run; null: not known. */
+    private val newFiles: () -> Int? = { null },
 ) : MindToolbox {
     /** The phone the Mind acts on; swapped by [rebind] when the mission changes plane. */
     @Volatile private var env: CycloneAgentEnvironmentApi = env
@@ -211,7 +213,7 @@ class PhoneMindToolbox(
 
     override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult = StepClock.step(call.name) {
         val shown = screen?.let(MindScreen::textLines).orEmpty()
-        executeStep(call, arguments).also { done ->
+        withFiles(call.name, executeStep(call, arguments)).also { done ->
             keepMove(call.name, done, shown)
             StepClock.say("ok", done.ok)
             StepClock.say("changed", done.changedScreen)
@@ -228,7 +230,18 @@ class PhoneMindToolbox(
      * The moves of this run and what each one brought on screen, oldest first. A message that shows for three seconds is as
      * good a proof as a page that stays, but only if somebody wrote it down.
      */
-    fun happened(): List<String> = synchronized(moves) { moves.toList() }
+    fun happened(): List<String> = synchronized(moves) { moves.toList() } + listOfNotNull(filesNow()?.let(NewFileCount::line))
+
+    private var filesTold = 0
+    private fun filesNow(): Int? = runCatching(newFiles).getOrNull()
+
+    /** A new file is told once, with the first move after it appeared; a finish always gets the count. */
+    private fun withFiles(tool: String, done: MindToolResult): MindToolResult {
+        val n = filesNow() ?: return done
+        val line = if (tool == "task_finish") NewFileCount.line(n) else if (n > filesTold) NewFileCount.appeared(n) else null
+        filesTold = n
+        return if (line == null) done else done.copy(text = done.text + "\n" + line)
+    }
 
     @Volatile private var movesDone = 0
     override fun movesDone(): Int = movesDone

@@ -66,7 +66,9 @@ class LedgerProgressTest {
     }
     @Test fun noTrustedPlanOrCurrentActionMeansNoMadeUpMilestones() {
         val x=LedgerProgress.read(seed().copy(plannedMilestones=emptyList()),false)
-        assertEquals(listOf(LedgerRow(LedgerRole.CURRENT,"No step details yet")),x.rows)
+        assertEquals(listOf(LedgerRow(LedgerRole.CURRENT,"Working on it")),x.rows)
+        val now=LedgerProgress.read(seed().copy(plannedMilestones=emptyList(),doing="Scrolling"),false)
+        assertEquals(listOf(LedgerRow(LedgerRole.CURRENT,"Scrolling")),now.rows)
         assertEquals(emptyList<LedgerRow>(),LedgerProgress.read(seed().copy(phase=TaskPhase.DONE),false).rows)
         assertEquals("Your request",LedgerProgress.read(seed().copy(phase=TaskPhase.HUMAN),false).goal)
     }

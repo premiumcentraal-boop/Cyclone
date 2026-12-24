@@ -506,7 +506,7 @@ internal fun WorkCard(task: WorkspaceTaskUi, diversion: PlanDiversion?, appsOpen
         // The apps it works in, stacked with depth at the top right, say what the card is about: no title line.
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = snapshot.title },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatusChip(state, statusLabel)
+            StatusChip(state, statusLabel ?: OverlayGlassCopy.chip(state, snapshot.outcomeCopy ?: snapshot.supportingCopy).takeIf { it != OverlayGlassCopy.chip(state) })
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(showDetailApps && !trailOpen, enter = fadeIn(), exit = fadeOut()) {
                 DepthAppStack(apps, onClick = if (apps.size > 1) ({ trailOpen = true }) else null)
@@ -698,7 +698,7 @@ internal fun WorkIsland(
     thinking: Boolean = false,
 ) {
     val blur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.BAR_RADIUS_DP.dp)
-    val warm = finished == WorkIslandHold.End.FAILED || finished == WorkIslandHold.End.STOPPED
+    val warm = finished == WorkIslandHold.End.FAILED || finished == WorkIslandHold.End.UNSURE || finished == WorkIslandHold.End.STOPPED
     val bar = Modifier.fillMaxWidth().height(OverlayStackGeometry.BAR_HEIGHT_DP.dp)
     val skin = if (waterSelected()) bar.oneGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, blur)
         else bar.then(blur.modifier).tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, palette = hostGlassPalette(), lift = blur.lift)

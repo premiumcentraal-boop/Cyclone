@@ -416,7 +416,8 @@ private fun ComposerPanel(
     val islandHold = remember { WorkIslandHold() }
     var closedIsland by remember { mutableStateOf<String?>(null) }
     val islandEnd = when {
-        task?.phase == com.cyclone.mobile.runtime.background.TaskPhase.FAILED -> WorkIslandHold.End.FAILED
+        task?.phase == com.cyclone.mobile.runtime.background.TaskPhase.FAILED ->
+            if (OverlayGlassCopy.chip(CycloneTaskVisualState.FAILED, task.outcome) == "Please check") WorkIslandHold.End.UNSURE else WorkIslandHold.End.FAILED
         task?.phase == com.cyclone.mobile.runtime.background.TaskPhase.DONE -> WorkIslandHold.End.DONE
         task == null && snapshot.state == OverlayChromeState.DONE -> WorkIslandHold.End.DONE
         task == null -> WorkIslandHold.End.STOPPED

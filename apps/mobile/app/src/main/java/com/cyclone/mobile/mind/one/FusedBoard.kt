@@ -346,14 +346,16 @@ object FusedBoard {
                 (if (happened.isEmpty()) "the screen and the facts show? " else "the log, the screen and the facts show? How it was done, how many " +
                     "times, and messages that came and went are read from the log; the result may be shown by either. ") +
                 (if (told.isEmpty()) "" else "A part that asks to be told or shown something is achieved when what the owner will be told answers it; " +
-                    "for every other part those words prove nothing by themselves, and they count against it when the log or the screen says otherwise. ") + "An app " +
+                    "for every other part those words prove nothing by themselves, and they count against it when the log or the screen says otherwise. ") +
+                "Something that had to be saved or made in this task is not achieved by a copy that was already there. An app " +
                 "that is open on the wrong page (its home page when the goal names a page in it) is not achieved. What the goal forbids or wants " +
                 "left alone is asked separately: no screen can show that something never happened, so that is no reason for doubt here.",
                 "fully achieved", "not (fully) achieved"),
             // Driver 9.5: one question about everything made a finished task with a few don'ts in it look undone.
             "broken" to DQuestion.Noul("Does the log or the screen show that something was done that the goal forbids, or that something was " +
                 "done more often than the goal allows (a second copy, a second message)? Only what is shown there counts; what was there " +
-                "before this task, or was asked and then cancelled, does not.", "shown there", "nothing shows it"),
+                "before this task, or was asked and then cancelled, does not. When the log has the phone's own count of new files, " +
+                "that count says how many were saved, whatever older copies a list shows.", "shown there", "nothing shows it"),
         )
         return Request(state, questions, emptyMap())
     }

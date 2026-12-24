@@ -7,7 +7,7 @@ package com.cyclone.mobile.ui.overlay
  * idempotent for the same inputs.
  */
 class WorkIslandHold {
-    enum class End { DONE, FAILED, STOPPED }
+    enum class End { DONE, FAILED, UNSURE, STOPPED }
 
     /** A finished bar: whose task it was, how it ended, and the title it carried while working. */
     data class Finished(val key: String, val end: End, val title: String)
@@ -47,6 +47,7 @@ class WorkIslandHold {
         fun lines(finished: Finished): Pair<String, String> = when (finished.end) {
             End.DONE -> "Done"
             End.FAILED -> "Couldn't finish"
+            End.UNSURE -> "Please check"
             End.STOPPED -> "Stopped"
         } to finished.title.ifBlank { "Cyclone" }
     }

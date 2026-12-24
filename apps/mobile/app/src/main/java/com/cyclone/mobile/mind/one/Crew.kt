@@ -90,7 +90,17 @@ class EngineCrew(
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
         val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs)
-        return FusedBoard.doneRead(runCatching { doneBoard.ask(request) }.getOrDefault(emptyList()))
+        val replies = runCatching { doneBoard.ask(request) }.getOrDefault(emptyList())
+        // Which of the two questions held a finish back is the first thing to know when a good run ends in doubt.
+        StepClock.event("finish") {
+            org.json.JSONObject().put("name", "readings").also { out ->
+                replies.forEachIndexed { i, reply ->
+                    reply.noul("done")?.yes?.let { out.put("done$i", it) }
+                    reply.noul("broken")?.yes?.let { out.put("broken$i", it) }
+                }
+            }
+        }
+        return FusedBoard.doneRead(replies)
     }
 
     override fun undo(moves: Int) = repeat(if (revealUnresolved()) 0 else moves.coerceIn(0, MAX_UNDO)) {
