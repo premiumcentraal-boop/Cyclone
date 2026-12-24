@@ -183,13 +183,9 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
     val shape=remember(rad,compact,cut.power,cut.liquid,dockPop){if(compact)RoundedCornerShape(percent=50)else if(dockPop)waterOutline(cut,rad)else ShoreShape(rad,cut.power)}
     val hw=LocalView.current.isHardwareAccelerated;val preview=LocalInspectionMode.current
     if(opaque)return modifier.clip(shape).background(Color(0xff171c24),shape).border(.9.dp,Color(0xff8193a6),shape)
-    if (working && cut.liquid && dockPop && !compact) {
-        if (decor == null) return modifier.workingSmoke(shape, lift)
-        if (hw || preview) return modifier.workingGlass(decor.backdrop, shape, rad, still, wave)
-    }
-    // Ask and independent material previews retain their own Liquid Glass recipe.
+    // The Ask bar, the working card, the opened card and voice are one glass; [working] only asks for its reading variant.
     if(decor!=null&&dockPop&&!compact&&cut.liquid&&(hw||preview))
-        return modifier.liquidGlass(decor.backdrop,rad,liquidLook(decor,cut.liquidAdapt)).clip(shape)
+        return modifier.liquidGlass(decor.backdrop,rad,liquidLook(decor,cut.liquidAdapt),reading=working,wave=wave.takeIf{!still}).clip(shape)
     // Only the legacy material reaches this point. Do not compile its fragment program for Liquid or Lite.
     val shader=remember(decor!=null,cut.program,compact,hw,preview){if(decor==null||compact||(!hw&&!preview))null else runCatching{RuntimeShader(cut.program)}.getOrNull()}
     var failed by remember(shader){mutableStateOf(false)}

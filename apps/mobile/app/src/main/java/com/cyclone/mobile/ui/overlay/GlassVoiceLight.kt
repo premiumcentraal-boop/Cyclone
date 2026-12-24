@@ -25,10 +25,10 @@ internal val LocalAskAudio=staticCompositionLocalOf { GlassAudio.QUIET }
         val gain=if(audio==GlassAudio.READY).83f else 1f
         val w=size.width;val h=size.height
         val a=if(out).30f else .77f
-        drawRect(Brush.radialGradient(listOf(Color(0xff087cff).copy(alpha=(.63f+.08f*p)*gain),
-            Color(0xff1259df).copy(alpha=.36f*gain),Color(0xff07234f).copy(alpha=.10f)),
+        drawRect(Brush.radialGradient(listOf(Color(0xff5b8fe6).copy(alpha=(.20f+.05f*p)*gain),
+            Color(0xff3f6fc4).copy(alpha=.09f*gain),Color.Transparent),
             center=Offset(w*a,h*(.12f+.07f*p)),radius=maxOf(w*.76f,h*.93f)))
-        drawRect(Brush.radialGradient(listOf(Color(0xff67ccff).copy(alpha=(.24f+.05f*p)*gain),Color.Transparent),
+        drawRect(Brush.radialGradient(listOf(Color(0xffafc8f4).copy(alpha=(.12f+.04f*p)*gain),Color.Transparent),
             center=Offset(w*(a+.06f),0f),radius=maxOf(h*.69f,w*.24f)))
     }
 }

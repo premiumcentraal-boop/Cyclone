@@ -151,7 +151,9 @@ private val low=Color(0xffacb9cc)
     val sky=GlassPalette.ASK_COBALT.glow
     val glass=rememberBlurPanel(radius)
     // Classic's run card is the one seen most over other apps: Cyclone blue, like the Ask bar (Glass keeps its veil).
-    val coat=Modifier.fillMaxWidth().then(glass.modifier).tiltGlass(radius,palette=hostGlassPalette(),lift=glass.lift)
+    // A changed plan and a take-over keep the glass of the card they came from.
+    val coat=if(selected)Modifier.fillMaxWidth().oneGlass(radius,glass)
+        else Modifier.fillMaxWidth().then(glass.modifier).tiltGlass(radius,palette=hostGlassPalette(),lift=glass.lift)
     BoxWithConstraints(coat){
         // A large-type reader should not get two-character line breaks beside Cy. At small widths
         // move the same avatar up beside the status, leaving the full interior width to real step text.
@@ -169,7 +171,7 @@ private val low=Color(0xffacb9cc)
                      .padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                     if(r.paused)Icon(CycloneIcons.Pause,null,Modifier.size(12.dp),tint=bright)
                     else Box(Modifier.size(6.dp).background(azure,CircleShape))
-                    Spacer(Modifier.width(6.dp));Text(if(r.paused)"Paused" else "Working",color=if(r.paused)bright else sky,
+                    Spacer(Modifier.width(6.dp));Text(if(r.paused)"Paused" else "Working",color=if(r.paused)bright else if(selected)bright else sky,
                         fontSize=13.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold)
                 }
               }

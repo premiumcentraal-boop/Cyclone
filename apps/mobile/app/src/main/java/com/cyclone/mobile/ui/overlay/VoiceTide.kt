@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cyclone.mobile.ui.overlay.glass.GlassLight
@@ -56,6 +57,9 @@ internal object VoiceTide {
     const val ENTER_MS = 760
     /** The clock wraps here; every wave speed is a whole number of hundredths of a cycle per second, so it is seamless. */
     const val WRAP_S = 100f
+    /** Glass: how bright the light at the lower edge is at rest, and how much the loudest voice adds. */
+    const val LIGHT_REST = 0.10f
+    const val LIGHT_VOICE = 0.26f
     /** The resting swell with no voice, as a level. */
     const val REST = 0.16f
 
@@ -206,21 +210,61 @@ internal fun Modifier.voiceTide(state: TideState, radius: Dp, warm: Boolean = fa
                 ))
             }
         }
-        // The edge stays lit from where the phone leans (the Classic shine), and brightens while someone speaks.
-        val degrees = GlassOptics.rimRotationDegrees(GlassLight.x, GlassLight.y)
-        val a = (((degrees / 360f) % 1f) + 1f) % 1f
-        val light = if (warm) GlassWarm else EdgeLight
-        val stops = listOf(a to light, (a + 0.5f) % 1f to light.copy(alpha = 0.45f))
-        val colors = buildList {
-            stops.forEach { (at, color) ->
-                add((at - 0.2f + 1f) % 1f to Color.Transparent); add(at to color); add((at + 0.2f) % 1f to Color.Transparent)
-            }
-        }.sortedBy { it.first }.toTypedArray()
-        val sweep = Brush.sweepGradient(*colors, center = Offset(w / 2f, h / 2f))
-        val strength = (0.55f + 0.45f * level) * rise
-        drawPath(outline, (if (warm) GlassWarm else EdgeGlow).copy(alpha = (0.14f + 0.30f * level) * rise), style = edgeHalo)
-        drawPath(outline, sweep, alpha = strength, style = edgeLine)
+        litEdge(outline, state, warm, edgeLine, edgeHalo, 1f)
     }
+}
+
+/**
+ * Glass's voice: the glass stays as it is, a soft light rises at the lower edge with the voice and the edge brightens.
+ * No waves and no flood, so listening is the same bar as typing.
+ */
+internal fun Modifier.voiceLight(state: TideState, radius: Dp, warm: Boolean = false): Modifier = drawWithCache {
+    val outline = Path()
+    when (val o = androidx.compose.foundation.shape.RoundedCornerShape(radius).createOutline(size, layoutDirection, this)) {
+        is androidx.compose.ui.graphics.Outline.Generic -> outline.addPath(o.path)
+        is androidx.compose.ui.graphics.Outline.Rounded -> outline.addRoundRect(o.roundRect)
+        is androidx.compose.ui.graphics.Outline.Rectangle -> outline.addRect(o.rect)
+    }
+    val line = Stroke(1.1.dp.toPx())
+    val halo = Stroke(3.dp.toPx())
+    val tall = min(size.height, 78.dp.toPx())
+    onDrawBehind {
+        val level = state.level
+        val glow = (VoiceTide.LIGHT_REST + VoiceTide.LIGHT_VOICE * level) * state.rise.value
+        val wide = size.width * (0.42f + 0.16f * level)
+        val at = Offset(size.width / 2f, size.height)
+        clipPath(outline) {
+            // A flat pool of light: a circle drawn squashed to the bar's height.
+            scale(1f, tall / wide, pivot = at) {
+                drawCircle(Brush.radialGradient(listOf((if (warm) GlassWarm else GlassAccent).copy(alpha = glow), Color.Transparent),
+                    center = at, radius = wide), wide, at)
+            }
+        }
+        litEdge(outline, state, warm, line, halo, 0.6f)
+    }
+}
+
+/** The card's edge, lit from where the phone leans and brighter while someone speaks. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.litEdge(outline: Path, state: TideState, warm: Boolean,
+                                                                     edgeLine: Stroke, edgeHalo: Stroke, gain: Float) {
+    val w = size.width
+    val h = size.height
+    val rise = state.rise.value * gain
+    val level = state.level
+    // The edge stays lit from where the phone leans (the Classic shine), and brightens while someone speaks.
+    val degrees = GlassOptics.rimRotationDegrees(GlassLight.x, GlassLight.y)
+    val a = (((degrees / 360f) % 1f) + 1f) % 1f
+    val light = if (warm) GlassWarm else EdgeLight
+    val stops = listOf(a to light, (a + 0.5f) % 1f to light.copy(alpha = 0.45f))
+    val colors = buildList {
+        stops.forEach { (at, color) ->
+            add((at - 0.2f + 1f) % 1f to Color.Transparent); add(at to color); add((at + 0.2f) % 1f to Color.Transparent)
+        }
+    }.sortedBy { it.first }.toTypedArray()
+    val sweep = Brush.sweepGradient(*colors, center = Offset(w / 2f, h / 2f))
+    val strength = (0.55f + 0.45f * level) * rise
+    drawPath(outline, (if (warm) GlassWarm else EdgeGlow).copy(alpha = (0.14f + 0.30f * level) * rise), style = edgeHalo)
+    drawPath(outline, sweep, alpha = strength, style = edgeLine)
 }
 
 /**

@@ -17,8 +17,12 @@ class Alpha148Guard(unittest.TestCase):
         done = crew[crew.index("    fun doneBoard("):crew.index("    /** The done check may take a little longer")]
         self.assertIn("DecisionRace(lanes, DONE_DEADLINE_MS)", done)
         self.assertIn("val providers = DecisionProvider.entries.filter { it.usable }", done)
-        self.assertIn("fun doneRead(replies: List<DReply>): Double? = replies.mapNotNull { it.noul(\"done\")?.yes }.minOrNull()",
-                      read("mind/one/FusedBoard.kt"))
+        # Driver 9.5: the lowest reading still counts, and a goal shown to be broken lowers it; half an answer is none.
+        board = read("mind/one/FusedBoard.kt")
+        read_done = board[board.index("fun doneRead(replies: List<DReply>): Double?"):].split("}.minOrNull()")[0]
+        self.assertIn('reply.noul("done")?.yes ?: return@mapNotNull null', read_done)
+        self.assertIn('reply.noul("broken")?.yes ?: return@mapNotNull null', read_done)
+        self.assertIn("minOf(done, 1.0 - broken)", read_done)
 
     def test_no_answer_on_a_strong_proof_needs_a_second_read_that_holds(self):
         conductor = read("mind/one/Conductor.kt")

@@ -1,12 +1,18 @@
 package com.cyclone.mobile.ui.overlay.water
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.cyclone.mobile.ui.overlay.OverlayLite
+import com.cyclone.mobile.ui.overlay.glass.BlurPanel
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -15,6 +21,7 @@ import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.InnerShadow
+import kotlin.math.hypot
 import kotlin.math.min
 
 /**
@@ -32,8 +39,8 @@ internal object LiquidRecipe {
     val BEND_MAX: Dp = 20.dp
     /** How far the rim pulls the picture inwards, relative to the shorter side. */
     const val PULL = .42f
-    /** A breath of blur: Apple's glass keeps the picture behind recognisable. */
-    val SOFTEN: Dp = 1.5.dp
+    /** Enough blur that letters behind a one-line bar become texture; shapes and colours stay recognisable. */
+    val SOFTEN: Dp = 6.dp
     /** The specular rim: a thin line of light, brightest where the light falls. */
     val RIM: Dp = 1.6.dp
     const val RIM_ALPHA = 1f
@@ -114,7 +121,23 @@ internal fun liquidLook(decor: WaterDecor, adapt: Boolean): () -> LiquidLook {
     return { LiquidLook.of(screen.toneUnder()) }
 }
 
-internal fun Modifier.liquidGlass(backdrop: Backdrop, corner: Dp, look: () -> LiquidLook): Modifier {
+/** The same glass under several lines of text (the working card, the opened card, voice): the picture behind is blurred
+ * more, so its letters never mix with ours, and the film is a step denser and even from top to bottom. */
+internal object ReadingGlass {
+    val SOFTEN: Dp = 11.dp
+    const val EXTRA = .26f
+    /** One line of type in a bar needs less than a panel with several. */
+    const val LINE = .08f
+    fun film(film: Float): Float = (film + EXTRA).coerceAtMost(.78f)
+    fun line(film: Float): Float = (film + LINE).coerceAtMost(.66f)
+}
+
+/**
+ * The one glass of every floating surface. [reading] is for panels with lines of text. [wave] runs 0..1 once when a step
+ * is checked: a thin front of light from the mark at the top start.
+ */
+internal fun Modifier.liquidGlass(backdrop: Backdrop, corner: Dp, look: () -> LiquidLook, reading: Boolean = false,
+                                  wave: (() -> Float)? = null): Modifier {
     val shape = RoundedCornerShape(corner)
     return drawBackdrop(
         backdrop = backdrop,
@@ -122,7 +145,7 @@ internal fun Modifier.liquidGlass(backdrop: Backdrop, corner: Dp, look: () -> Li
         effects = {
             val l = look()
             colorControls(brightness = l.lift, contrast = 1f, saturation = l.saturation)
-            blur(LiquidRecipe.SOFTEN.toPx())
+            blur((if (reading) ReadingGlass.SOFTEN else LiquidRecipe.SOFTEN).toPx())
             val short = size.minDimension
             lens(
                 refractionHeight = min(short * LiquidRecipe.BEND_SHARE, LiquidRecipe.BEND_MAX.toPx()),
@@ -138,11 +161,38 @@ internal fun Modifier.liquidGlass(backdrop: Backdrop, corner: Dp, look: () -> Li
         onDrawSurface = {
             val l = look()
             // A soft top-to-bottom film: a little clearer at the top where the light enters, denser under the type.
-            drawRect(Brush.verticalGradient(listOf(l.tint.copy(alpha = l.film * .82f),
-                l.tint.copy(alpha = (l.film * 1.12f).coerceAtMost(1f)))))
+            val film = if (reading) ReadingGlass.film(l.film) else ReadingGlass.line(l.film)
+            drawRect(Brush.verticalGradient(listOf(l.tint.copy(alpha = film * if (reading) .95f else .82f),
+                l.tint.copy(alpha = (film * if (reading) 1.05f else 1.12f).coerceAtMost(1f)))))
             // A faint inner sheen across the top third, inside the glass only.
             drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = .10f), .38f to Color.Transparent),
                 topLeft = Offset.Zero)
+            stepLight(wave?.invoke() ?: -1f)
         },
     )
+}
+
+/** One quiet front of light that leaves the mark when a step is checked, and is gone before it reaches the far edge. */
+private fun DrawScope.stepLight(phase: Float) {
+    if (phase <= 0f || phase >= 1f) return
+    val age = 1f - (1f - phase) * (1f - phase)
+    val strength = (phase / .11f).coerceAtMost(1f) * (1f - ((phase - .46f) / .54f).coerceIn(0f, 1f))
+    val from = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - 34.dp.toPx() else 34.dp.toPx(), 28.dp.toPx())
+    drawCircle(Color.White.copy(alpha = .16f * strength), hypot(size.width, size.height) * age, from, style = Stroke(12.dp.toPx()))
+}
+
+/**
+ * One material for every floating surface while Glass is chosen: the empty bar, typing, listening, the working card and
+ * the opened card all call this, so the owner sees one Cyclone and not five. With no picture of the app below it is the
+ * same smoke the Ask bar uses; with High contrast or Lite it is the same solid panel.
+ */
+@Composable
+internal fun Modifier.oneGlass(radius: Dp, blur: BlurPanel, reading: Boolean = true): Modifier {
+    val decor = LocalWaterDecor.current
+    val access = waterAccess()
+    val route = WaterPolicy.choose(true, true, decor != null, !OverlayLite.active, access.noMotion, access.extendedContrast)
+    val source = decor.takeIf { route == WaterRoute.OWNED }
+    return waterShell(if (source == null) then(blur.modifier) else this, source,
+        LocalWaterCut.current.copy(trim = radius.value), night = true, opaque = route == WaterRoute.OPAQUE, lift = blur.lift,
+        paused = true, dockPop = true, working = reading)
 }

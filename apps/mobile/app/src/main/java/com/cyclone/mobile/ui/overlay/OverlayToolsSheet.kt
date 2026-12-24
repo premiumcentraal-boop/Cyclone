@@ -43,6 +43,7 @@ import com.cyclone.mobile.ui.v32.CycloneModelIntelligencePanel
 import com.cyclone.mobile.ui.overlay.glass.GlassPalette
 import com.cyclone.mobile.ui.overlay.glass.TiltGlassTheme
 import com.cyclone.mobile.ui.overlay.glass.tiltGlass
+import com.cyclone.mobile.ui.overlay.water.oneGlass
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -191,7 +192,9 @@ internal fun OverlayToolsSheet(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .tiltGlass(OverlayStackGeometry.CARD_RADIUS_DP.dp, dots = !OverlayLite.active, palette = palette)
+                    .then(if (com.cyclone.mobile.ui.overlay.water.waterSelected()) Modifier.oneGlass(OverlayStackGeometry.CARD_RADIUS_DP.dp,
+                        com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.CARD_RADIUS_DP.dp))
+                        else Modifier.tiltGlass(OverlayStackGeometry.CARD_RADIUS_DP.dp, dots = !OverlayLite.active, palette = palette))
                     .clip(RoundedCornerShape(OverlayStackGeometry.CARD_RADIUS_DP.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

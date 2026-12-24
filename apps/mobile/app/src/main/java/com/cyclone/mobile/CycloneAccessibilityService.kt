@@ -220,6 +220,7 @@ class CycloneAccessibilityService : AccessibilityService() {
                 event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
             val refreshed = structural || hostStale(front)
             val host = if (refreshed) preferredForegroundRoot(front).also { rememberHost(front, it) } else null
+            if (refreshed) com.cyclone.mobile.ui.overlay.water.GlassSource.frontWindow(host?.windowId)
             val hostPackage = if (refreshed) host?.packageName?.toString() else rememberedHostPackage
             if (!TaskSurfaceWindows.eventBelongsToTask(eventWindow?.type, packageName.orEmpty(), hostPackage)) return
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -288,6 +289,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             val rect = android.graphics.Rect().also { window.getBoundsInScreen(it) }
             com.cyclone.mobile.ui.overlay.water.GlassSource.pendingOrigin =
                 androidx.compose.ui.unit.IntOffset(rect.left, rect.top)
+            com.cyclone.mobile.ui.overlay.water.GlassSource.pendingWindow = id
             takeScreenshotOfWindow(id, screenshotExecutor, callback)
             true
         }

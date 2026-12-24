@@ -5,5 +5,11 @@
             android:name="com.cyclone.mobile.debug.HumanGestureTestActivity"
             android:exported="true"
             android:label="Human Gesture V0.3 Device Harness" />
+        <!-- Every floating surface under each other, to see that they are one design. Debug builds only. -->
+        <activity
+            android:name="com.cyclone.mobile.ui.overlay.GlassGalleryActivity"
+            android:exported="true"
+            android:theme="@style/AppTheme"
+            android:label="Cyclone glass gallery" />
     </application>
 </manifest>

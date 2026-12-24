@@ -62,6 +62,7 @@ import com.cyclone.mobile.ui.overlay.glass.VoiceOrbButton
 import com.cyclone.mobile.ui.overlay.glass.litRim
 import com.cyclone.mobile.ui.overlay.glass.tiltGlass
 import com.cyclone.mobile.ui.overlay.glass.GlassPalette
+import com.cyclone.mobile.ui.overlay.water.oneGlass
 import com.cyclone.mobile.ui.v32.ask.askWhorls
 import com.cyclone.mobile.ui.v32.SignatureAction
 import com.cyclone.mobile.ui.v32.SignatureGlyph
@@ -86,8 +87,10 @@ internal fun OverlayAppleGlass(
     // One background for every overlay surface: the same tilt-lit glass as the Ask bar and the working card.
     // Inside the overlay window the app behind is blurred too while Android allows it (GlassBlur).
     val blur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(cornerRadius)
-    Box(modifier.then(blur.modifier)
-        .tiltGlass(cornerRadius, palette = hostGlassPalette(), lift = blur.lift), content = content)
+    val skin = if (com.cyclone.mobile.ui.overlay.water.waterSelected())
+        modifier.oneGlass(cornerRadius, blur)
+        else modifier.then(blur.modifier).tiltGlass(cornerRadius, palette = hostGlassPalette(), lift = blur.lift)
+    Box(skin, content = content)
 }
 
 @Composable
@@ -124,7 +127,7 @@ internal fun OverlayAppleComposerBar(
     val capture by com.cyclone.mobile.ui.overlay.tracefield.TraceFieldCaptureGate.exclusion.collectAsState()
     val receipt=LocalAskAudio.current
     val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
-    val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Dictation" } else null
+    val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Listening…" } else null
     // Classic dictation stays clean: the bar keeps its glass, "Listening…" reads in white, and the voice button turns
     // solid with five level bars that move with the owner's voice (the recognizer's loudness only). Glass keeps its
     // own voice light above.

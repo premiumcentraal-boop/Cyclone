@@ -253,7 +253,8 @@ private fun StatusChip(state: CycloneTaskVisualState, label: String? = null, que
             CycloneTaskVisualState.DONE -> Icon(CycloneIcons.Check, null, Modifier.size(16.dp), tint = color)
             else -> Unit
         }
-        Text(label ?: OverlayGlassCopy.chip(state), color = color, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        // On Glass the word is white like the rest of the type: a light blue is weak over a white page.
+        Text(label ?: OverlayGlassCopy.chip(state), color = if (waterSelected() && color == GlassAccent) GlassInk else color, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -458,8 +459,10 @@ private fun CollapseButton(onMinimize: () -> Unit) {
 @Composable
 internal fun GlassCard(content: @Composable () -> Unit) {
     val blur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.CARD_RADIUS_DP.dp)
-    Box(Modifier.fillMaxWidth().then(blur.modifier)
-        .tiltGlass(OverlayStackGeometry.CARD_RADIUS_DP.dp, palette = hostGlassPalette(), lift = blur.lift)) {
+    val skin = if (waterSelected()) Modifier.fillMaxWidth().oneGlass(OverlayStackGeometry.CARD_RADIUS_DP.dp, blur)
+        else Modifier.fillMaxWidth().then(blur.modifier)
+            .tiltGlass(OverlayStackGeometry.CARD_RADIUS_DP.dp, palette = hostGlassPalette(), lift = blur.lift)
+    Box(skin) {
         Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 22.dp)) {
             Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 14.dp)
                 .size(32.dp, 3.dp).background(GlassMuted.copy(alpha = 0.38f), CircleShape))
@@ -696,8 +699,10 @@ internal fun WorkIsland(
 ) {
     val blur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.BAR_RADIUS_DP.dp)
     val warm = finished == WorkIslandHold.End.FAILED || finished == WorkIslandHold.End.STOPPED
-    Box(Modifier.fillMaxWidth().height(OverlayStackGeometry.BAR_HEIGHT_DP.dp).then(blur.modifier)
-        .tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, palette = hostGlassPalette(), lift = blur.lift)) {
+    val bar = Modifier.fillMaxWidth().height(OverlayStackGeometry.BAR_HEIGHT_DP.dp)
+    val skin = if (waterSelected()) bar.oneGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, blur)
+        else bar.then(blur.modifier).tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, palette = hostGlassPalette(), lift = blur.lift)
+    Box(skin) {
         Row(
             Modifier.fillMaxWidth().height(OverlayStackGeometry.BAR_HEIGHT_DP.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -858,7 +863,9 @@ internal fun WhisperCapsule(
     }
     val blur=if(route==WaterRoute.OPAQUE)null else com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.BAR_RADIUS_DP.dp)
     val prior=Modifier.height(OverlayStackGeometry.BAR_HEIGHT_DP.dp).widthIn(max=360.dp).then(blur?.modifier?:Modifier)
-    val surface=if(premium)waterShell(prior,null,LocalWaterCut.current,night=true,compact=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f})
+    val surface=if(premium&&!side)waterShell(prior,supplied.takeIf{route==WaterRoute.OWNED},LocalWaterCut.current.copy(trim=OverlayStackGeometry.BAR_RADIUS_DP.toFloat()),
+            night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},paused=true,dockPop=true)
+        else if(premium)waterShell(prior,null,LocalWaterCut.current,night=true,compact=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f})
         else prior.tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, dots=!OverlayLite.active,palette=palette,lift=blur!!.lift)
     Box(surface
         .semantics {

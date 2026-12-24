@@ -44,7 +44,7 @@ import com.kyant.backdrop.backdrops.*
     Box(Modifier.then(blur?.modifier?:Modifier).clip(shape)){
         Spacer(waterShell(Modifier.matchParentSize().then(if(rear!=null)Modifier.layerBackdrop(rear)else Modifier),
             source,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},readEnd=118f,paused=true,dockPop=true,
-            working=true,still=quiet||paused||!enabled||idle))
+            working=false,still=quiet||paused||!enabled||idle))
         Row(Modifier.padding(horizontal=7.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(3.dp)){
             Box(Modifier.size(48.dp).clip(CircleShape).dockFocus().clickable(enabled=enabled,role=Role.Button,onClick=onExpand)
@@ -111,9 +111,9 @@ internal fun glassIdleCanAct(context:Context):Boolean{
  * Decoration only: no hit region, motion or semantics of its own. */
 @Composable internal fun DockControlWell(field:WaterDecor?,modifier:Modifier=Modifier, still: Boolean = false) {
     if (LocalWaterCut.current.liquid) {
-        // Keep the 46dp Send face and directional arcs. An ink-safe cobalt well sets it into the glass.
+        // The Ask bar's own Send face, on the same neutral glass.
         com.cyclone.mobile.ui.overlay.glass.AskSendFace(
-            modifier.background(Color(0x41335cd8), CircleShape),
+            modifier.background(Color.White.copy(alpha=.06f), CircleShape),
             still = still,
         )
     }

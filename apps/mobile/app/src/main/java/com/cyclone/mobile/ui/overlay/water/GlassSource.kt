@@ -51,7 +51,9 @@ object GlassSource {
     /** [image] covers the app window at [origin] on screen, [scale] screen pixels per image pixel. */
     class Frame internal constructor(val image: ImageBitmap, val origin: IntOffset, val windowSize: IntSize,
                                      val scale: Float, val revision: Long, val takenAt: Long,
-                                     internal val brightness: Brightness? = null) {
+                                     internal val brightness: Brightness? = null,
+                                     /** The window the picture was taken of; it is never shown over another one. */
+                                     val window: Int = NO_WINDOW) {
         /** Mean brightness (0..1) of the app under a screen rectangle, or null outside the picture. */
         fun brightnessUnder(left: Float, top: Float, width: Float, height: Float): Float? =
             toneUnder(left, top, width, height)?.luma
@@ -116,6 +118,7 @@ object GlassSource {
         }
     }
 
+    const val NO_WINDOW = -1
     /** Each image pixel covers this many screen pixels: the shader blurs anyway, so a third is plenty. */
     const val DOWNSCALE = 3
     /** Quiet time after the screen moves before a new picture is taken. */
@@ -151,13 +154,29 @@ object GlassSource {
 
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 34
     /** The overlay window is on screen. A hidden overlay never asks for a picture, even with its composition alive. */
-    @Volatile private var shown = false
+    @Volatile private var overlay = false
+    /** The voice panel has the bottom of the screen instead; it is the same glass over the same app. */
+    @Volatile private var voice = false
+    private val shown: Boolean get() = overlay || voice
     val watching: Boolean get() = shown && watchers.get() > 0
 
-    fun overlayShown(visible: Boolean) {
-        if (shown == visible) return
-        shown = visible
-        if (visible) main.post { requestCapture() } else clear()
+    fun overlayShown(visible: Boolean) = nowShown { overlay = visible }
+    fun voiceShown(visible: Boolean) = nowShown { voice = visible }
+
+    private fun nowShown(change: () -> Unit) {
+        val before = shown
+        change()
+        if (shown == before) return
+        if (shown) main.post { requestCapture() } else clear()
+    }
+
+    /** Another window came to the front: a picture of the previous one is never shown over it, and a new one is asked. */
+    fun frontWindow(window: Int?) {
+        if (window == null || !watching) return
+        val stale = _frame.value?.window ?: return
+        if (stale == NO_WINDOW || stale == window) return
+        clear()
+        main.postDelayed(settle, SETTLE_MS)
     }
 
     /** The accessibility service connects its window capture once; [busy] is true while an agent is acting. */
@@ -186,14 +205,14 @@ object GlassSource {
      * runs on the caller's thread (it owns [screen]); the colour grid runs on the glass's own thread and the hand-over
      * on the main thread, so a run's observation is never held up by looks.
      */
-    fun ingest(screen: Bitmap, left: Int, top: Int) {
+    fun ingest(screen: Bitmap, left: Int, top: Int, window: Int = NO_WINDOW) {
         if (!watching || screen.isRecycled) return
         val made = epoch
         val small = runCatching { shrink(screen) }.getOrNull() ?: return
         val width = screen.width; val height = screen.height
         executor.execute {
             if (!watching || made != epoch) { small.recycle(); return@execute }
-            runCatching { publish(small, left, top, width, height, made) }.onFailure { small.recycle() }
+            runCatching { publish(small, left, top, width, height, made, window) }.onFailure { small.recycle() }
         }
     }
 
@@ -233,7 +252,7 @@ object GlassSource {
     }
 
     /** Off the main thread: the colour grid. The hand-over is on the main thread, in order with clear(). */
-    private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int, made: Long) {
+    private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int, made: Long, window: Int) {
         val pixels = IntArray(small.width * small.height)
         small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
         val brightness = Brightness.of(pixels, small.width, small.height)
@@ -245,7 +264,7 @@ object GlassSource {
             lastCaptureAt = SystemClock.uptimeMillis()
             retries = 0
             _frame.value = Frame(image, IntOffset(left, top), IntSize(width, height),
-                width.toFloat() / small.width, revision, SystemClock.uptimeMillis(), brightness)
+                width.toFloat() / small.width, revision, SystemClock.uptimeMillis(), brightness, window)
             _secure.value = false
             _moving.value = false
         }
@@ -275,7 +294,7 @@ object GlassSource {
                     val wrapped = Bitmap.wrapHardwareBuffer(result.hardwareBuffer,
                         result.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB)) ?: return@execute
                     val origin = pendingOrigin
-                    ingest(wrapped, origin.x, origin.y)
+                    ingest(wrapped, origin.x, origin.y, pendingWindow)
                     wrapped.recycle()
                 } catch (_: Throwable) {
                 } finally {
@@ -300,6 +319,7 @@ object GlassSource {
 
     /** Where the window being captured sits on screen; set by the service just before it asks Android. */
     @Volatile var pendingOrigin = IntOffset.Zero
+    @Volatile var pendingWindow = NO_WINDOW
 
     /** Glass that can bend the app below registers while it is on screen; the last one leaving frees the picture. */
     @Composable

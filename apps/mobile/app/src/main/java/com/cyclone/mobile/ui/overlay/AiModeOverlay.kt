@@ -65,6 +65,7 @@ import com.cyclone.mobile.ui.overlay.glass.TiltGlassTheme
 import com.cyclone.mobile.ui.overlay.glass.litRim
 import com.cyclone.mobile.ui.overlay.glass.pressGlow
 import com.cyclone.mobile.ui.overlay.glass.tiltGlass
+import com.cyclone.mobile.ui.overlay.water.oneGlass
 import com.cyclone.mobile.voice.ButtonSpot
 import com.cyclone.mobile.voice.DriverMode
 import com.cyclone.mobile.voice.VoiceFace
@@ -298,7 +299,7 @@ object DriverOverlay {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT).apply { fitInsetsTypes = 0 }
-        private val panel = compose { PanelContent() }
+        private val panel = compose(glass = true) { PanelContent() }
         private val panelParams = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT)
@@ -391,6 +392,7 @@ object DriverOverlay {
                 // Alpha 95: shown only when the window really went up, so a failed add is noticed and repaired.
                 panelShown = if (face.panel) runCatching { wm.addView(panel, panelParams) }.isSuccess
                     else { runCatching { wm.removeView(panel) }; false }
+                com.cyclone.mobile.ui.overlay.water.GlassSource.voiceShown(panelShown)
             }
             applyTouch()
         }
@@ -401,6 +403,7 @@ object DriverOverlay {
             runCatching { wm.removeView(button) }
             if (dimShown) runCatching { wm.removeView(dim) }
             if (panelShown) runCatching { wm.removeView(panel) }
+            com.cyclone.mobile.ui.overlay.water.GlassSource.voiceShown(false)
             lifecycles.forEach { it.destroy() }
         }
 
@@ -434,7 +437,7 @@ object DriverOverlay {
          * ComposeView sits inside a host (the button's touch frame), the host carries the owners too; without them
          * the first frame throws and takes the whole app down.
          */
-        private fun compose(host: View? = null, content: @Composable () -> Unit): ComposeView {
+        private fun compose(host: View? = null, glass: Boolean = false, content: @Composable () -> Unit): ComposeView {
             val owner = OverlayComposeLifecycle().also { it.start(); lifecycles += it }
             host?.apply {
                 setViewTreeLifecycleOwner(owner)
@@ -446,7 +449,7 @@ object DriverOverlay {
                 setViewTreeViewModelStoreOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
                 // The Ask overlay's look: its forced-dark scheme and glass, so the voice windows read as part of it.
-                setContent { com.cyclone.mobile.ui.v32.CycloneSignatureTheme { TiltGlassTheme { content() } } }
+                setContent { com.cyclone.mobile.ui.v32.CycloneSignatureTheme { TiltGlassTheme { if (glass) OverAppGlass(content) else content() } } }
             }
         }
 
@@ -459,11 +462,27 @@ object DriverOverlay {
             DriverButtonFace(face, level, buttonDp.dp)
         }
 
+        /** The voice panel bends the same picture of the app below as the Ask bar it replaces (GlassSource). */
+        @Composable
+        private fun OverAppGlass(content: @Composable () -> Unit) {
+            val decor = com.cyclone.mobile.ui.overlay.water.GlassSource.rememberDecor(
+                com.cyclone.mobile.ui.overlay.water.waterSelected() && !OverlayLite.active && OverlayEffects.profile.screenPicture)
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.cyclone.mobile.ui.overlay.water.LocalWaterDecor provides decor) { content() }
+        }
+
         /** The dim: black falling to Cyclone blue's night at the bottom, deepest behind the card; it fades in on the overlay's spring. */
         @Composable
         private fun DimContent() {
             val shade = remember { androidx.compose.animation.core.Animatable(if (OverlayLite.active) DIM else 0f) }
             androidx.compose.runtime.LaunchedEffect(Unit) { if (!OverlayLite.active) shade.animateTo(DIM, OverlayMotion.float) }
+            // On Glass the screen stays the owner's: only a soft shade behind the card, so the words read.
+            if (com.cyclone.mobile.ui.overlay.water.waterSelected()) {
+                val soft = shade.value / DIM
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = GLASS_DIM * soft))))
+                return
+            }
             val s = shade.value
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 0f to Color.Black.copy(alpha = s * 0.6f),
@@ -583,6 +602,8 @@ object DriverOverlay {
     const val HOLD_TO_MOVE_MS = 1_000L
     /** How dark the dim gets; [SMOKE] is Cyclone blue's night, where the tide comes in from. */
     private const val DIM = 0.46f
+    /** On Glass: the shade at the very bottom edge; the upper half of the screen is not dimmed at all. */
+    private const val GLASS_DIM = 0.34f
     private val SMOKE = Color(0xFF050F23)
     /** Live voice from the Ask bar closes this long after the conversation (and its task) is over. */
     const val LIVE_CLOSE_AFTER_MS = 2_500L
@@ -600,14 +621,18 @@ internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit,
     val radius = OverlayStackGeometry.BAR_RADIUS_DP.dp
     val palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
     val access = com.cyclone.mobile.ui.overlay.water.waterAccess()
+    // Glass: the Ask bar's own glass with a small light that moves with the voice. Classic keeps its blue tide.
+    val glass = com.cyclone.mobile.ui.overlay.water.waterSelected()
+    val panelBlur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(radius)
     val live by androidx.compose.runtime.rememberUpdatedState(face.motion)
     val tide = rememberVoiceTide(level = {
         VoiceTide.audible(live == com.cyclone.mobile.voice.OrbMotion.LISTEN, live == com.cyclone.mobile.voice.OrbMotion.SPEAK, level())
     })
     Column(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-            .tiltGlass(radius, dots = !OverlayLite.active, thin = true, palette = palette)
-            .voiceTide(tide, radius, warm = face.warm)
+            .then(if (glass) Modifier.oneGlass(radius, panelBlur).voiceLight(tide, radius, warm = face.warm) else Modifier
+                .tiltGlass(radius, dots = !OverlayLite.active, thin = true, palette = palette)
+                .voiceTide(tide, radius, warm = face.warm))
             .then(if(audio.active)Modifier.clip(com.kyant.capsule.ContinuousRoundedRectangle(radius))
                 .then(vocalGlass(audio,access.noMotion||access.extendedContrast||OverlayLite.active))else Modifier)
             .then(if (OverlayLite.active) Modifier else Modifier.animateContentSize(OverlayMotion.size))
@@ -651,13 +676,13 @@ internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit,
                     color = palette.rim, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
-            if (!face.notNow) GlassCapsuleButton("Stop", primary = true, onClick = onStop, modifier = Modifier.height(46.dp),
-                primaryTint = StopFace, primaryInk = StopInk)
+            if (!face.notNow) GlassCapsuleButton("Stop", primary = !glass, onClick = onStop, modifier = Modifier.height(46.dp),
+                primaryTint = StopFace, primaryInk = StopInk, secondaryInk = Color.White)
         }
         if (face.notNow) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassCapsuleButton("Not now", primary = false, onClick = onNotNow, modifier = Modifier.weight(1f).height(48.dp), secondaryInk = palette.rim)
             GlassCapsuleButton("Stop", primary = true, onClick = onStop, modifier = Modifier.weight(1f).height(48.dp),
-                primaryTint = StopFace, primaryInk = StopInk)
+                primaryTint = if (glass) Color(0xFFF7F8FA) else StopFace, primaryInk = if (glass) Color(0xFF14171C) else StopInk)
         }
     }
 }

@@ -208,7 +208,7 @@ object LiveVisionRuntime {
                     // Reuse this observation for the Trace Field's colour grid; no extra capture.
                     com.cyclone.mobile.ui.overlay.tracefield.TraceFieldBackdrop.ingest(bitmap)
                     // The same observation feeds the Glass picture (downscaled, memory only): no extra capture.
-                    com.cyclone.mobile.ui.overlay.water.GlassSource.ingest(bitmap, rect.left, rect.top)
+                    com.cyclone.mobile.ui.overlay.water.GlassSource.ingest(bitmap, rect.left, rect.top, target.id)
                     taken.set(bitmap to result.timestamp)
                 } finally {
                     result.hardwareBuffer.close()

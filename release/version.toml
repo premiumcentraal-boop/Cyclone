@@ -1,12 +1,12 @@
-# Owner test of the telepathic link on top of 5.3.0-rc.1. Not a release.
+# Cyclone 5.4.0 RC1 for Android: the telepathic link, Driver 9.5 and one glass for every bar.
 schema = 1
-product_version = "5.3.0-rc.1"
+product_version = "5.4.0-rc.1"
 channel = "prerelease"
-android_version_code = 524
+android_version_code = 525
 python_version = "5.0.0-alpha.3"
 
 [components]
-mobile = "5.3.0-rc.1-telepathic.8"
+mobile = "5.4.0-rc.1"
 # Cyclone for Windows ships as Cyclone-PC-<product_version>.zip (runtime + Glass + the cyclone command), versioned with
 # the gateway. The retired Cyclone One desktop window was removed in alpha 156; its last version was 1.6.0-alpha.43.
 # This Android tree does not re-version the companion, Glass, gateway or MCP components.
@@ -22,4 +22,4 @@ physical_pixel8_ui_acceptance = "UNVERIFIED"
 android_signing = "ROTATED_UPDATE_COMPATIBLE_KEY_REQUIRED"
 windows_signing = "CI_UNSIGNED"
 windows_installer = "CI_UNSIGNED"
-candidate_generation = "cyclone-v5.3.0-rc.1-telepathic-link"
+candidate_generation = "cyclone-v5.4.0-rc.1"
