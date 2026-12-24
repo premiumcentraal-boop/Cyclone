@@ -211,7 +211,7 @@ object OverlayChromeRuntime {
      * [ending]: an Instant run's last moment (plan 70): a hop when it worked, a few words when something didn't happen
      * or there is an answer. Shown only when the run whispered.
      */
-    fun missionFinished(sessionId: String, ok: Boolean, message: String, ending: Pair<Boolean, String?>? = null) {
+    fun missionFinished(sessionId: String, ok: Boolean, message: String, ending: Pair<Boolean, String?>? = null, resultCard: Boolean = false) {
         if (ending != null && RunPresentation.isInstant(sessionId) && snapshot().sessionId == sessionId) RunPresentation.ended(ending.first, ending.second)
         if (autoFolded == sessionId) autoFolded = null
         voiceOwnedAt = 0L
@@ -223,7 +223,7 @@ object OverlayChromeRuntime {
         }
         mutate { machine ->
             if (machine.state() == OverlayChromeState.GATE) machine.gateDecline()
-            if (ok) machine.completeDone(sessionId) else machine.finishStopped(message)
+            if (ok) machine.completeDone(sessionId, resultCard) else machine.finishStopped(message, resultCard)
         }
     }
 

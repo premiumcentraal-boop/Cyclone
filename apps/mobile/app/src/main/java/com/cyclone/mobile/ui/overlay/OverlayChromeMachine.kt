@@ -109,8 +109,16 @@ class OverlayChromeMachine(
         )
     }
 
+    /**
+     * The run's card was open, so its result opens too. The end folded everything, and only a card that was folded before kept
+     * a "Done" bar: an answer could be ready while the screen showed an empty Ask bar. Folded by the owner, by a small run or
+     * by voice, it stays folded and the "Done" bar says how it ended.
+     */
+    private fun opensResult(): Boolean = !snapshot.minimized && !snapshot.launcherCollapsed && !snapshot.whisper
+
     /** A stopped run is terminal for the run, not for the composer. */
-    fun finishStopped(message: String) {
+    fun finishStopped(message: String, resultCard: Boolean = false) {
+        val open = resultCard && opensResult()
         // The stop path pauses input immediately so no queued action can race cancellation.
         // Once the run is terminal, release that temporary pause. An explicit owner takeover
         // remains human-owned until the owner hands the phone back.
@@ -118,7 +126,7 @@ class OverlayChromeMachine(
         snapshot = snapshot.copy(
             state = OverlayChromeState.ANALYSIS,
             userPaused = snapshot.userPaused,
-            minimized = true,
+            minimized = !open,
             launcherCollapsed = false,
             idleChipVisible = false,
             statusMessage = null,
@@ -131,14 +139,15 @@ class OverlayChromeMachine(
     }
 
     /** Completion emits DONE, then returns the overlay to a clean request-ready state. */
-    fun completeDone(sessionId: String = snapshot.sessionId) {
+    fun completeDone(sessionId: String = snapshot.sessionId, resultCard: Boolean = false) {
         if (snapshot.state != OverlayChromeState.WORKING && snapshot.state != OverlayChromeState.LIVE) return
+        val open = resultCard && opensResult()
         val finishedSession = sessionId.ifBlank { snapshot.sessionId }
         snapshot = snapshot.copy(
             state = OverlayChromeState.ANALYSIS,
             sessionId = finishedSession,
             idleChipVisible = true,
-            minimized = true,
+            minimized = !open,
             launcherCollapsed = false,
             userPaused = false,
             composerText = "",

@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC13 (537), Driver 9.6
+# Cyclone 5.4.0 RC14 (538), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -39,6 +39,8 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   longer, so no swipe ever got through there.
 - **No keys in front of an old sum.** An app can put back what stood in a box a moment after it opened. That is looked at once
   more before a series of keys.
+- **The answer is always on the screen when a task ends.** The card was folded at the end, and only a card that had been folded
+  before kept a "Done" bar. In 5 of 12 finished runs the answer was ready while the screen showed an empty Ask bar.
 - **A finished task shows the app it worked in**, not the one that happened to be in front.
 - **A row and its own title are one thing.** Suggestions under an address bar were refused because the title line inside can be
   pressed too; that was half of all refused taps. When something really lies on top, Cyclone now says what.

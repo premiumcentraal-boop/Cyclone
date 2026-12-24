@@ -1222,7 +1222,8 @@ object MindMissions {
             finishTask(context, run.taskId, mission)
             // Working time that ran out is no result. A task that needs the owner to look says so on its card; it used to vanish.
             if (budgetPause && !mission.summary.startsWith("Check the phone")) OverlayChromeRuntime.missionParked(run.taskId)
-            else OverlayChromeRuntime.missionFinished(run.taskId, ok, mission.summary.take(200).ifBlank { "Mission ended." })
+            else OverlayChromeRuntime.missionFinished(run.taskId, ok, mission.summary.take(200).ifBlank { "Mission ended." },
+                resultCard = mission.status != MissionStatus.CANCELLED)
         } else {
             finishBehind(context, run, mission)
         }

@@ -71,6 +71,26 @@ class OverlayTaskEntryFlowTest {
     }
 
     @Test
+    fun aCardThatWasOpenOpensItsResultAndAFoldedOneStaysFolded() {
+        fun ended(ok: Boolean, card: Boolean, before: OverlayChromeMachine.() -> Unit): OverlayChromeSnapshot = OverlayChromeMachine().run {
+            startAnalysis("mission-1")
+            enterWorking("mission-1")
+            before()
+            if (ok) completeDone("mission-1", card) else finishStopped("Please check", card)
+            snapshot()
+        }
+        for (ok in listOf(true, false)) {
+            assertFalse("an open card, finished=$ok", ended(ok, true) {}.minimized)
+            assertTrue("folded by the owner, finished=$ok", ended(ok, true) { dispatch(OverlayUserAction.MINIMIZE) }.minimized)
+            assertTrue("hidden by the owner, finished=$ok", ended(ok, true) { repeat(2) { dispatch(OverlayUserAction.MINIMIZE) } }.minimized)
+            assertTrue("a small run, finished=$ok", ended(ok, true) { setWhisper(true) }.minimized)
+            assertTrue("stopped by the owner, finished=$ok", ended(ok, false) {}.minimized)
+            assertEquals(OverlayChromeState.ANALYSIS, ended(ok, true) {}.state)
+            assertEquals("", ended(ok, true) { updateComposer("next") }.composerText)
+        }
+    }
+
+    @Test
     fun stoppedRunAlsoReturnsToCleanComposer() {
         val machine = OverlayChromeMachine()
         machine.dispatch(OverlayUserAction.ASK_CYCLONE)
