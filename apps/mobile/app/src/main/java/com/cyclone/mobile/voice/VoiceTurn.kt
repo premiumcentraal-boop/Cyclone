@@ -243,7 +243,8 @@ data class VoiceTurn(
         val waiting = offer
         if (open == null && waiting != null) return copy(offer = null).offerAnswered(waiting, u)
         return when (u.kind) {
-            VoiceKind.NONE -> rest(listOf(VoiceEffect.Play(Earcon.CLOSE_SOFT)))
+            // The owner tapped to say this while a task runs: silence would look like it was taken.
+            VoiceKind.NONE -> if (taskLive && open == null) sayClosing(VoiceCopy.NOTHING_CHANGED) else rest(listOf(VoiceEffect.Play(Earcon.CLOSE_SOFT)))
             VoiceKind.CANCEL -> if (open != null) declineMoment(heard) else sayClosing(VoiceCopy.OKAY)
             VoiceKind.UNCLEAR -> unclear(u)
             VoiceKind.TASK, VoiceKind.REPLY -> when {

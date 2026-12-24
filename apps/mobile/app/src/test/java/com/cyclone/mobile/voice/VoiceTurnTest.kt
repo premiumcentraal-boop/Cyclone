@@ -216,6 +216,18 @@ class VoiceTurnTest {
         assertEquals(VoiceCopy.MIC_SILENCED, r.said.last())
     }
 
+    @Test fun `words that change nothing about a running task are answered, and the task goes on`() {
+        val r = working()
+        r.on(VoiceEvent.Tap); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("what a nice day"))
+        r.on(understood(VoiceKind.NONE))
+        assertEquals(VoiceCopy.NOTHING_CHANGED, r.said.last())
+        assertTrue(r.effects.none { it is VoiceEffect.Send })
+        r.on(VoiceEvent.SpeechEnded)
+        assertEquals(VoicePhase.WORKING, r.turn.phase)
+        assertTrue(VoiceUnderstanding.userPrompt("do it better", VoiceContext(taskLive = true)).contains("the goal is that change"))
+        assertFalse(VoiceUnderstanding.userPrompt("do it better").contains("that change"))
+    }
+
     @Test fun `none closes quietly`() {
         val r = Run()
         r.on(VoiceEvent.Tap); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("what a nice day"))

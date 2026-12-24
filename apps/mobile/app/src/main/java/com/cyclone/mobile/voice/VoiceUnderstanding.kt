@@ -103,7 +103,8 @@ confidence: 0 to 1.
             appendLine("OPEN (${it.kind}): \"${it.spoken}\"")
             if (it.choices.isNotEmpty()) appendLine("Options: ${it.choices.joinToString(" | ")}")
         }
-        if (context.taskLive && context.open == null) appendLine("A task is running now.")
+        if (context.taskLive && context.open == null) appendLine("A task is running now. What the owner says about that work (do it " +
+            "differently, better, faster, further; what is wrong with it) is a \"task\": the goal is that change, in one sentence.")
         if (context.recentGoals.isNotEmpty()) appendLine("Recent requests: ${context.recentGoals.takeLast(3).joinToString(" | ")}")
         if (context.language != "auto") appendLine("The owner speaks ${context.language}.")
         append("SPOKEN: \"").append(transcript.take(VoiceRules.MAX_TRANSCRIPT_CHARS)).append('"')
