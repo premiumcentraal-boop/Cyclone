@@ -17,13 +17,15 @@ class Driver96Test {
     @Test fun oneFileOnThreeShelvesIsOneFile() {
         val c = NewFileCount()
         assertEquals(0, c.count())
-        assertTrue("zero is said, with its limit", NewFileCount.line(0).contains(": 0 (an app"))
+        assertTrue("zero is said, with its limit", NewFileCount.line(c.files()).contains(": 0 (an app"))
         c.notice(listOf(2127), inserted = true, deleted = false)   // Downloads
         c.notice(listOf(2127), inserted = true, deleted = false)   // Images
         c.notice(listOf(2127), inserted = false, deleted = false)  // an update of the same file
         c.notice(listOf(90), inserted = false, deleted = false)    // an old file that was only touched
         assertEquals(1, c.count())
-        assertTrue(NewFileCount.line(c.count()).endsWith(": 1"))
+        assertTrue(NewFileCount.line(c.files()).endsWith(": 1 (a file, number 2127)"))
+        c.notice(listOf(2127), inserted = false, deleted = false, shelf = "images")
+        assertEquals("the shelf says what it is, also when it is told later", listOf("a picture, number 2127"), c.files())
         c.notice(listOf(2128), inserted = true, deleted = false)
         c.notice(listOf(2127), inserted = false, deleted = true)
         assertEquals("a file that went away again is not counted", 1, c.count())

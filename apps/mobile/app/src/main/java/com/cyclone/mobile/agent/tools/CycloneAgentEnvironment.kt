@@ -49,6 +49,8 @@ interface CycloneAgentEnvironmentApi {
     fun observeWithImage(goal: String): AgentObservationResult = observe(goal)
     /** Whoever acts will look at the page with its picture right after: the look after a move may bring it along. */
     fun expectPicture(expected: Boolean) {}
+    /** The next action is a key in the middle of a row on a page that stays: one quick look after it is enough. */
+    fun expectGlance(expected: Boolean) {}
     fun locate(goal: String): AgentSearchResult
     fun search(query: String, goal: String = query): AgentSearchResult
     fun inspect(elementId: String): AgentInspectResult
@@ -113,6 +115,8 @@ class CycloneAgentEnvironment internal constructor(
 
     /** Driver 9.3: the next look comes with a picture anyway, so the look after a plain move takes it, and the page is read once. */
     @Volatile private var pictureNext = false
+    @Volatile private var glanceNext = false
+    override fun expectGlance(expected: Boolean) { glanceNext = expected }
     private var afterActionAt = 0L
     override fun expectPicture(expected: Boolean) { pictureNext = expected }
 
@@ -537,7 +541,7 @@ class CycloneAgentEnvironment internal constructor(
             runCatching { com.cyclone.mobile.record.StepClock.time("settle") {
                 val withPicture = pictureNext && androidExecutionOk && fixturePackage == null && before.execution.sessionId == "default-foreground" &&
                     !com.cyclone.mobile.gateway.GatewayV33ActionAdapter.waitsForItsPage(tool)
-                runtime.captureAfter(tool, if (!withPicture) normalizedParams else JSONObject(normalizedParams.toString())
+                runtime.captureAfter(tool, if (glanceNext) JSONObject(normalizedParams.toString()).put("glance", true) else if (!withPicture) normalizedParams else JSONObject(normalizedParams.toString())
                     .put("includeScreenshot", true).put("includeScreenshotBase64", true).put("quickPicture", true), before)
             } }.getOrNull()
                 ?.takeIf { fixtureAllowed(it.page.packageName) }

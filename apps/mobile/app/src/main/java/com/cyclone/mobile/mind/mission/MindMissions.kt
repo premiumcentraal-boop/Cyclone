@@ -847,7 +847,7 @@ object MindMissions {
             if (run.setup != null) com.cyclone.mobile.secrets.SealedDelivery.keepPasswordFor(run.id)
             newFiles = com.cyclone.mobile.mind.NewFiles.start(context)
             val toolbox = PhoneMindToolbox(environment, owner, device, run.mission.goal, run::cancelled, memory = memory, missionId = run.id,
-                newFiles = { newFiles?.count() },
+                newFiles = { newFiles?.files() },
                 fixtureOnly = fixturePackage != null,
                 marker = if (variant?.marks == false) null else AndroidMindImageMarker, trail = trail,
                 learned = if (useMap) learnedHints(context) else null,

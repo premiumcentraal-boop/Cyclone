@@ -38,6 +38,8 @@ class PhoneMindToolboxTest {
         var observations = 0
         var visible: String? = null
         val acts = mutableListOf<Pair<String, JSONObject>>()
+        val glances = mutableListOf<Boolean>()
+        override fun expectGlance(expected: Boolean) { glances += expected }
         var nextFailures = ArrayDeque<AgentFailureClass>()
         var onAct: (String, JSONObject) -> Unit = { _, _ -> }
         var onFail: () -> Unit = {}
@@ -368,12 +370,28 @@ class PhoneMindToolboxTest {
         val all = box.run("tap_sequence", """{"refs":["e1","e2","e1","e3"]}""")
         assertTrue(all.text, all.ok)
         assertEquals("k3 k8 k3 eq ", pressed)
+        assertEquals("the first and the last key are looked at in full", listOf(false, true, true, false), env.glances)
 
         pressed = ""
         env.onAct = { tool, p -> if (tool == "phone.click") { pressed += p.getString("elementId").substringAfterLast(":") + " "
             env.screen = FakeScreen("any.keypad", listOf(Control("k3", "3"), Control("del", "Delete all")), text = listOf(pressed)) } }
         box.run("tap_sequence", """{"refs":["e1","e2","e3"]}""")
         assertEquals("another page: nothing more is tapped", "k3 ", pressed)
+
+        // The page may also change after a key that only got a glance.
+        env.screen = FakeScreen("any.keypad", keys, text = listOf("0"))
+        box.run("screen_read", "{}")
+        pressed = ""
+        env.onAct = { tool, p -> if (tool == "phone.click") { pressed += p.getString("elementId").substringAfterLast(":") + " "
+            env.screen = FakeScreen("any.keypad", if (pressed.length > 4) listOf(Control("del", "Delete all")) else keys, text = listOf(pressed)) } }
+        box.run("tap_sequence", """{"refs":["e1","e2","e1","e3"]}""")
+        assertEquals("the page left after the second key", "k3 k8 ", pressed)
+        env.glances.clear()
+        env.screen = FakeScreen("any.keypad", keys, text = listOf("0"))
+        env.onAct = { _, _ -> }
+        box.run("screen_read", "{}")
+        box.run("tap", """{"ref":"e1"}""")
+        assertEquals("an ordinary tap never gets less than a full look", listOf(false), env.glances)
     }
 
     @Test fun timersAndAlarmsGoDirectAndFallBackToTheClockApp() {
@@ -1184,15 +1202,20 @@ class PhoneMindToolboxTest {
     }
 
     @Test fun aNewFileIsToldOnceAndTheFinishAlwaysHearsTheCount() {
-        var files: Int? = 0
+        var files: List<String>? = emptyList()
         val box = PhoneMindToolbox(FakeEnv(board), FakeOwner(), device, "goal", newFiles = { files })
         box.run("screen_read")
         assertFalse("nothing appeared, nothing told", box.run("tap", """{"ref":"e1"}""").text.contains("new file"))
-        files = 1
-        assertTrue(box.run("tap", """{"ref":"e1"}""").text.contains("1 since the task began"))
+        files = listOf("a picture, number 12")
+        assertTrue(box.run("tap", """{"ref":"e1"}""").text.contains("a picture, number 12. That makes 1 since the task began"))
         assertFalse("told once", box.run("tap", """{"ref":"e1"}""").text.contains("new file"))
-        assertTrue(box.happened().last().endsWith(": 1"))
-        files = 0
+        assertTrue(box.happened().last().endsWith(": 1 (a picture, number 12)"))
+        val log = box.happened()
+        assertEquals("it stands right after the move that brought it", 2, log.indexOfFirst { it.startsWith("The phone saw a new file") })
+        files = listOf("a picture, number 12", "a file, number 13")
+        box.run("screen_look")
+        assertTrue("also when it came while only looking", box.happened().any { "a file, number 13. That makes 2" in it })
+        files = emptyList()
         assertTrue("an older copy is no new file", box.run("task_finish", """{"summary":"Saved one photo","evidence":"in the list"}""").text.contains("since the task began: 0"))
         files = null
         assertFalse("not known is not said", box.happened().any { it.contains("new files") })

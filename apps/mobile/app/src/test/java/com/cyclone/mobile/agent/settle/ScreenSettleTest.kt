@@ -105,6 +105,40 @@ class ScreenSettleTest {
         assertEquals(0L, outcome.waitedMs)
     }
 
+    @Test fun aLoadingSignOnADeadPageDoesNotHoldTheTaskUp() {
+        fun wait(quiet: Boolean, vararg frames: Frame): SettleOutcome<Frame> {
+            var now = 0L
+            val script = Script(*frames)
+            return SettleController.run("home", SettleBudget(), script::capture, { sample(it).copy(detail = it.fp) }, { it.fp != "home" }, requireStable = false,
+                nowMs = { now }, sleepMs = { now += it }, beforeDetail = "home", quietForMs = { if (quiet) now else 100L })
+        }
+        val dead = wait(true, Frame("web", "page", loading = true))
+        assertTrue("${dead.waitedMs}", dead.waitedMs in 3_000..3_400)
+        assertEquals("it still says that it may not be all there", SettleState.LOADING, dead.state)
+        assertTrue("something still happens on it: wait on", wait(false, Frame("web", "page", loading = true)).waitedMs > 9_000)
+        assertTrue("ready as soon as the sign is gone", wait(true, Frame("web", "page", loading = true), Frame("web", "done")).waitedMs < 700)
+    }
+
+    @Test fun onlyWhatAPersonCanSeeIsALoadingSign() {
+        fun seen(json: String) = com.cyclone.mobile.gateway.GatewayV33ActionAdapter.seen(org.json.JSONObject(json))
+        assertTrue(seen("""{"bounds":{"left":0,"top":10,"right":900,"bottom":18}}"""))
+        assertFalse("scrolled away", seen("""{"bounds":{"left":50,"top":2325,"right":1031,"bottom":2325}}"""))
+        assertFalse(seen("""{"visibleToUser":false,"bounds":{"left":0,"top":10,"right":900,"bottom":90}}"""))
+        assertTrue("no place known: believe it", seen("{}"))
+    }
+
+    @Test fun betweenTwoKeysOneGlanceIsEnough() {
+        fun glance(vararg frames: Frame?, detail: String): SettleOutcome<Frame> {
+            var now = 0L
+            val script = Script(*frames)
+            return SettleController.run("page", SettleBudget(), script::capture, { sample(it).copy(detail = it.fp) }, { false }, requireStable = false,
+                nowMs = { now }, sleepMs = { now += it }, beforeDetail = detail, quietForMs = { 0L }, glance = true)
+        }
+        assertEquals("the key showed at once", 0L, glance(Frame("pad", "5"), detail = "0").waitedMs)
+        assertTrue("a key that shows nothing holds nobody up", glance(Frame("pad", "0"), detail = "0").waitedMs in 200..400)
+        assertEquals("no look at all is no answer: keep trying", "pad", glance(null, null, Frame("pad", "5"), detail = "0").value?.pkg)
+    }
+
     @Test fun capturesThatKeepFailingEndWithoutAValueAtTheCeiling() {
         val outcome = run(Script(null)) { true }
         assertEquals(SettleState.MOVING, outcome.state)
@@ -129,6 +163,8 @@ class ScreenSettleTest {
         assertTrue(ev(Triple("text", "", "Even geduld")))
         assertFalse(ev(Triple("text", "", "Loading screens explained: a long article title about apps")))
         assertFalse(ev(Triple("button", "", "Alarms")))
+        listOf("Opening", "Connecting flights", "Preparing the dough", "Laden und Preise").forEach { assertFalse(it, ev(Triple("text", "", it))) }
+        listOf("Opening…", "Connecting...", "Signing in to your account…", "Loading", "Please wait").forEach { assertTrue(it, ev(Triple("text", "", it))) }
         assertTrue("splash on launch", ev(actionable = 0, launch = true))
         assertFalse("empty page after a tap is a real page", ev(actionable = 0, launch = false))
         assertFalse(ScreenStateClassifier.loadingEvidence("com.cyclone.mobile", emptyList(), 0, true))

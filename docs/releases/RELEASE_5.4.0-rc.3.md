@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC2 (526), Driver 9.6
+# Cyclone 5.4.0 RC3 (527), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -17,14 +17,18 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
 ## Faster and surer
 
 - **It acts first and proves after.** The owner's model moves in its first turn and hands routine work to the crew.
-- **It waits for a page to arrive**, takes one look per move, and types a keypad in one go.
+- **It waits for a page to arrive**, takes one look per move, and types a keypad in one go: the
+  first and the last key are checked in full, the ones between with a glance.
+- **It no longer waits for a loading sign nobody can see.** A bar that was scrolled away, or a heading that happened to say
+  "Opening", held a task up for ten seconds. A sign on a page where nothing moves is let go after three.
 - **Taps under Cyclone's own bar arrive**, swipes work while the bar has the keyboard, and your finger goes first.
 - **Long tasks have a clock.** Cyclone knows how long it has been working, reports the last state and not an old one, and
   goes back to work when the final check finds something undone.
 - **The final check judges what was asked and what was forbidden apart.** Finished tasks with a few "don'ts" ended in
   "Couldn't confirm".
 - **The phone counts new files itself.** One run said a photo was saved while nothing was. The final check now gets Android's own
-  count of photos, videos, sound and downloads since the task began, zero included.
+  count of photos, videos, sound and downloads since the task began, zero included, with the kind and Android's own number of each
+  and the move that brought it. No name, no content.
 - **A long task is judged by how it began too**, not only by its last moves.
 - **It remembers a way that worked.** After a checked run the same request starts with that route as advice. No typed text, nothing
   from private pages, and the screen always decides.

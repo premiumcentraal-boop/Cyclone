@@ -326,6 +326,7 @@ internal object GatewayV33ActionAdapter {
             // A launch passes through splash and first layout; a tap is judged on its first changed frame.
             requireStable = launch,
             // A page that was still filling itself changed under Back, and the old page was handed over as where Back led.
+            glance = params.optBoolean("glance"),
             notLeftYet = if (tool != "phone.back" || before == null) null else ({ after -> samePageStill(before, after) }),
         )
         com.cyclone.mobile.agent.settle.SettleRecorder.record(identity.sessionId, outcome)
@@ -365,9 +366,13 @@ internal object GatewayV33ActionAdapter {
     internal fun isBar(evidence: JSONObject, bars: Map<String, String>) =
         evidence.optString("rawNodeId") in bars || evidence.optString("id") in bars
 
+    /** On the screen for a person: a page also lists what is scrolled away, or folded to nothing. */
+    internal fun seen(evidence: JSONObject): Boolean = evidence.optBoolean("visibleToUser", true) &&
+        (evidence.optJSONObject("bounds")?.let { it.optInt("right") - it.optInt("left") > 2 && it.optInt("bottom") - it.optInt("top") > 2 } ?: true)
+
     internal fun settleSample(observation: GatewayObservation, launch: Boolean): com.cyclone.mobile.agent.settle.SettleSample {
         val bars = bars(observation.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes"))
-        val elements = observation.elements.values.filterNot { isBar(it.evidence, bars) }.map { element ->
+        val elements = observation.elements.values.filter { !isBar(it.evidence, bars) && seen(it.evidence) }.map { element ->
             Triple(element.role, element.evidence.optString("resourceId"), element.label)
         }
         val actionable = observation.elements.values.count { element ->

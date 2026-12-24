@@ -50,8 +50,9 @@ data class SettleOutcome<T>(
 
 object ScreenStateClassifier {
     private val LOADING_TEXT = Regex(
-        "(?i)^\\s*(loading|loading\\.\\.\\.|loading…|please wait|one moment|just a moment|even geduld|laden|bezig met laden|" +
-            "signing in|connecting|preparing|opening)\\b",
+        "(?i)^\\s*((loading|please wait|one moment|just a moment|even geduld|bezig met laden)\\b|" +
+            // Everyday words too ("Opening" heads a table of dates): only the dots of a status make them one.
+            "(laden|signing in|connecting|preparing|opening)\\b.*(…|\\.\\.\\.)\\s*$)",
     )
     private val LOADING_ID = Regex("(?i)progress|loading|spinner|shimmer|skeleton|splash")
     private const val CYCLONE_PACKAGE = "com.cyclone.mobile"
@@ -106,8 +107,12 @@ object SettleController {
     internal const val QUIET_MS = 300L
     /** The first sign after a press can be the press itself (a highlight), so a small change is never the answer before this. */
     internal const val FIRST_MS = 450L
+    /** Between two keys nobody waits longer than this for the first one to show. */
+    internal const val GLANCE_MS = 200L
     /** A page that changed but never stands still (a game, a feed, a running clock) isn't waited for any longer than this. */
     internal const val RESTLESS_MS = 1_000L
+    /** Driver 9.6: a page with a loading sign on which nothing at all happened for this long is as good as it gets for now. */
+    internal const val DEAD_SIGN_MS = 3_000L
 
     /**
      * Capture until the expected after-state is ready and stable, the screen stops showing activity, or the budget
@@ -129,6 +134,8 @@ object SettleController {
         quietForMs: (() -> Long)? = null,
         /** Driver 9.3: this is still the page the action leaves (Back), however much of it changed. Looked at again for [RESTLESS_MS]. */
         notLeftYet: ((T) -> Boolean)? = null,
+        /** Driver 9.6: a key in the middle of a row. The page is known to stay, so the first look that shows it is enough. */
+        glance: Boolean = false,
     ): SettleOutcome<T> {
         val started = nowMs()
         var captures = 0
@@ -139,6 +146,8 @@ object SettleController {
         var extended = false
         var bars = ""
         var barsSince = started
+        var detail = ""
+        var detailSince = started
         while (true) {
             val value = runCatching { capture() }.getOrNull()
             captures += 1
@@ -146,6 +155,7 @@ object SettleController {
             val current = value?.let(sample)
             val reached = value != null && runCatching { targetReached(value) }.getOrDefault(false)
             if (current != null && current.bars != bars) { bars = current.bars; barsSince = nowMs() }
+            if (current != null && current.detail != detail) { detail = current.detail; detailSince = nowMs() }
             state = ScreenStateClassifier.classify(beforeFingerprint, lastSample, current, value == null, reached, requireStable,
                 barsMoving = bars.isNotEmpty() && nowMs() - barsSince < STILL_MS)
             val twice = current != null && current.detail.isNotEmpty() && current.detail == lastSample?.detail
@@ -154,6 +164,8 @@ object SettleController {
                 lastSample = current
             }
             val elapsed = nowMs() - started
+            if (glance && value != null && (elapsed >= GLANCE_MS || current != null && current.detail != beforeDetail))
+                return outcome(last, state, elapsed, captures, errors, extended, "a glance between two keys")
             if (value != null && notLeftYet != null && elapsed < minOf(RESTLESS_MS, budget.fastMs) && !cancelled() &&
                 runCatching { notLeftYet(value) }.getOrDefault(false)) { sleepMs(budget.pollMs); continue }
             if (!requireStable && quietForMs != null && !beforeDetail.isNullOrEmpty() && current != null) {
@@ -161,6 +173,9 @@ object SettleController {
                 val waiting = current.loadingEvidence || (bars.isNotEmpty() && nowMs() - barsSince < STILL_MS)
                 // Reached, but still being drawn: one more look instead of handing over a half page.
                 if (state == SettleState.READY && !still && elapsed < RESTLESS_MS) { sleepMs(budget.pollMs); continue }
+                if (state == SettleState.LOADING && current.detail != beforeDetail &&
+                    minOf(nowMs() - detailSince, nowMs() - barsSince, quietForMs()) >= DEAD_SIGN_MS)
+                    return outcome(last, state, elapsed, captures, errors, extended, "shows a loading sign, but nothing moves")
                 if (state != SettleState.READY && !waiting && current.detail != beforeDetail) {
                     if (still && elapsed >= FIRST_MS) return outcome(last, state, elapsed, captures, errors, extended, "changed and stands still")
                     if (elapsed >= RESTLESS_MS) return outcome(last, state, elapsed, captures, errors, extended, "changed, and keeps moving")

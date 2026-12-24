@@ -81,7 +81,7 @@ class PhoneMindToolbox(
     private val runFence: com.cyclone.mobile.mind.mission.RunWorkFence? = null,
     private val beforeEffect: () -> Boolean = { true },
     /** Driver 9.6: the phone's own count of files that appeared during this run; null: not known. */
-    private val newFiles: () -> Int? = { null },
+    private val newFiles: () -> List<String>? = { null },
 ) : MindToolbox {
     /** The phone the Mind acts on; swapped by [rebind] when the mission changes plane. */
     @Volatile private var env: CycloneAgentEnvironmentApi = env
@@ -215,6 +215,8 @@ class PhoneMindToolbox(
         val shown = screen?.let(MindScreen::textLines).orEmpty()
         withFiles(call.name, executeStep(call, arguments)).also { done ->
             keepMove(call.name, done, shown)
+            fileSeen?.let { moves.add("new file", it) }
+            fileSeen = null
             StepClock.say("ok", done.ok)
             StepClock.say("changed", done.changedScreen)
             if (done.ownerWaitMs > 0) StepClock.say("ownerMs", done.ownerWaitMs)
@@ -233,13 +235,16 @@ class PhoneMindToolbox(
     fun happened(): List<String> = moves.lines() + listOfNotNull(filesNow()?.let(NewFileCount::line))
 
     private var filesTold = 0
-    private fun filesNow(): Int? = runCatching(newFiles).getOrNull()
+    /** A file that just appeared, for the diary: it belongs right after the move that brought it. */
+    private var fileSeen: String? = null
+    private fun filesNow(): List<String>? = runCatching(newFiles).getOrNull()
 
     /** A new file is told once, with the first move after it appeared; a finish always gets the count. */
     private fun withFiles(tool: String, done: MindToolResult): MindToolResult {
-        val n = filesNow() ?: return done
-        val line = if (tool == "task_finish") NewFileCount.line(n) else if (n > filesTold) NewFileCount.appeared(n) else null
-        filesTold = n
+        val now = filesNow() ?: return done
+        if (now.size > filesTold) fileSeen = NewFileCount.appeared(now, filesTold)
+        val line = if (tool == "task_finish") NewFileCount.line(now) else fileSeen
+        filesTold = now.size
         return if (line == null) done else done.copy(text = done.text + "\n" + line)
     }
 
@@ -465,7 +470,7 @@ class PhoneMindToolbox(
             "phone.swipe" -> com.cyclone.mobile.gesture.PaceKind.SWIPE
             "phone.double_tap", "phone.drag", "phone.pinch", "phone.draw" -> com.cyclone.mobile.gesture.PaceKind.GESTURE
             in NAVIGATION -> com.cyclone.mobile.gesture.PaceKind.NAVIGATE
-            else -> com.cyclone.mobile.gesture.PaceKind.TAP
+            else -> if (betweenKeys) com.cyclone.mobile.gesture.PaceKind.KEY else com.cyclone.mobile.gesture.PaceKind.TAP
         }
         val pause = com.cyclone.mobile.gesture.Pacing.pauseMs(
             com.cyclone.mobile.gesture.Hands.style,
@@ -1180,6 +1185,8 @@ class PhoneMindToolbox(
      * ordinary tap (same checks, same approvals); the run stops at the first one that doesn't go through. A calculator
      * sum took 16-19 model turns, one per key.
      */
+    @Volatile private var betweenKeys = false
+
     private fun tapSequence(arguments: JSONObject): MindToolResult {
         val list = arguments.optJSONArray("refs") ?: return MindToolResult.error("refs is required: a list like [\"e12\", \"e13\"].")
         if (list.length() !in 1..MAX_SEQUENCE) return MindToolResult.error("refs holds 1 to $MAX_SEQUENCE refs.")
@@ -1189,7 +1196,10 @@ class PhoneMindToolbox(
         val done = mutableListOf<String>()
         val asked = wanted.distinct().map { it to placed(it) }
         for ((index, raw) in wanted.withIndex()) {
-            val result = onElement(JSONObject().put("ref", raw), "phone.click", "Tapped")
+            // Driver 9.6: the first key proved that this page stays the same page (all asked controls still in their place). The
+            // next ones need a glance, not a full wait, and the last one is looked at in full again. A key took 1.5 s, a person's 0.3.
+            betweenKeys = index in 1 until wanted.lastIndex
+            val result = try { onElement(JSONObject().put("ref", raw), "phone.click", "Tapped") } finally { betweenKeys = false }
             last = result
             if (!result.ok) {
                 val head = if (done.isEmpty()) "" else "Tapped ${done.joinToString(", ")}; then "
@@ -1199,7 +1209,7 @@ class PhoneMindToolbox(
             done += raw
             // When the page itself changed, the remaining refs belong to the old one. Driver 9.4: a keypad changes its display
             // with every key and stays the same keypad, so it goes on while each asked control is still itself, in its place.
-            if (index < wanted.lastIndex && result.text.contains("The screen changed") &&
+            if (index < wanted.lastIndex && (index > 0 || result.text.contains("The screen changed")) &&
                 asked.any { (ref, there) -> there == null || placed(ref) != there }) {
                 return result.copy(text = "Tapped ${done.joinToString(", ")}; the screen changed, so the rest " +
                     "(${wanted.drop(index + 1).joinToString(", ")}) was not tapped. Read the screen again.\n" + result.text,
@@ -1468,7 +1478,8 @@ class PhoneMindToolbox(
         fresh = false
         // Read before the tap: what is in the message box now is what a send tap sends.
         val boxBefore = composerDraft()
-        env.expectPicture(pictureTells && !crewAtWork)
+        env.expectPicture(pictureTells && !crewAtWork && !betweenKeys)
+        env.expectGlance(betweenKeys)
         var envelope = admitted<AgentActionEnvelope?>({ null }) { env.act(tool, params, goal) } ?: return notAdmitted()
         var waited = 0L
         // The policy check raises GATE_REQUIRED; Accessibility's own click interceptor reports a refused click as a

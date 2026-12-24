@@ -7,6 +7,8 @@ import kotlin.math.roundToLong
 /** What the next action is, for its pause: a person types right after tapping a field, but reads before a confirm. */
 enum class PaceKind {
     TAP,
+    /** The next key of a row that was already decided on (a number, a code): only the thumb moves. */
+    KEY,
     TYPE,
     SCROLL,
     SWIPE,
@@ -82,6 +84,10 @@ object Pacing {
             PaceKind.SCROLL, PaceKind.SWIPE -> {
                 // A thumb already resting on the list: reading what came into view, no aiming.
                 reachShare = 0.3
+            }
+            PaceKind.KEY -> {
+                reaction *= 0.3
+                readingShare = 0.0
             }
             PaceKind.CONFIRM -> extra = if (relaxed) 400.0 + searchRoll * 500.0 else 200.0 + searchRoll * 300.0
             PaceKind.TAP, PaceKind.GESTURE, PaceKind.NAVIGATE -> Unit
