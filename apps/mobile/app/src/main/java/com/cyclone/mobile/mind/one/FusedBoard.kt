@@ -24,7 +24,8 @@ object FusedBoard {
     const val MAX_HISTORY = 6
     const val MAX_KNOWN = 8
     const val MAX_DONE_CONTROLS = 30
-    const val MAX_HAPPENED = 30
+    /** All of a [com.cyclone.mobile.mind.MoveDiary] with the phone's own counts: how it began is as much a proof as how it ended. */
+    const val MAX_HAPPENED = 44
     /** JEV's fast mode ends at 32,000 bytes of state; text is cut to stay under it. */
     const val MAX_STATE_CHARS = 30_000
     /** At most this many finalists are judged on their own ("does this control carry out the step?"). */
@@ -358,6 +359,17 @@ object FusedBoard {
                 "that count says how many were saved, whatever older copies a list shows.", "shown there", "nothing shows it"),
         )
         return Request(state, questions, emptyMap())
+    }
+
+    /** Which half of the goal is in doubt, for the mind that goes back to look: a bare number says nothing about what to do. */
+    fun doubt(replies: List<DReply>): String? {
+        val worst = replies.mapNotNull { r ->
+            val done = r.noul("done")?.yes ?: return@mapNotNull null
+            val broken = r.noul("broken")?.yes ?: return@mapNotNull null
+            done to 1.0 - broken
+        }.minByOrNull { minOf(it.first, it.second) } ?: return null
+        return if (worst.first <= worst.second) "It isn't clear that everything asked for is there"
+        else "It looks as if something was done that the goal forbids, or more often than asked"
     }
 
     /**

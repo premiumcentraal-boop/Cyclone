@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC1 (525), Driver 9.5
+# Cyclone 5.4.0 RC2 (526), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -9,6 +9,9 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   that takes the colour of the app behind it, blurs what would mix with the words, and lights up softly when you speak.
 - **No picture of the previous app stays behind in the glass** when another app comes to the front.
 - **Classic keeps its Cyclone blue**, Lite and High contrast keep their solid panels.
+- **The card says what is happening**: "Opening Chrome", "Typing", "Scrolling" instead of "No step details yet". Never what is typed
+  or read.
+- **"Please check" instead of "Couldn't finish"** when the work was done but could not be proved.
 - **Sharing the screen puts nothing of Cyclone on the screen.**
 
 ## Faster and surer
@@ -20,6 +23,11 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   goes back to work when the final check finds something undone.
 - **The final check judges what was asked and what was forbidden apart.** Finished tasks with a few "don'ts" ended in
   "Couldn't confirm".
+- **The phone counts new files itself.** One run said a photo was saved while nothing was. The final check now gets Android's own
+  count of photos, videos, sound and downloads since the task began, zero included.
+- **A long task is judged by how it began too**, not only by its last moves.
+- **It remembers a way that worked.** After a checked run the same request starts with that route as advice. No typed text, nothing
+  from private pages, and the screen always decides.
 - **Fewer questions.** Looking something up in a search or address bar asks nothing. Send, Pay, Post and Delete still do.
 
 ## Your voice during a task

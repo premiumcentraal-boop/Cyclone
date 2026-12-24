@@ -26,6 +26,8 @@ interface Crew {
     fun check(expect: Expect, score: Score): Verdict
     /** The DONE question: the careful yes across providers, or null when nobody answered. */
     fun done(score: Score, screen: StepScreen?): Double?
+    /** What the last [done] was unsure about, in words. */
+    fun doubt(): String? = null
     /** What the owner is about to be told, for the next [done]: a goal can ask to be told something. */
     fun telling(answer: String?) = Unit
     /** Driver 9.5: how long the task has been going, for a goal with a time in it. */
@@ -83,6 +85,8 @@ class EngineCrew(
         look(false)?.let { ExpectCheck.check(expect, it, null, score.facts, settings) } ?: Verdict.UNKNOWN
 
     @Volatile private var told: String? = null
+    @Volatile private var inDoubt: String? = null
+    override fun doubt(): String? = inDoubt
     override fun telling(answer: String?) { told = answer }
 
     override fun done(score: Score, screen: StepScreen?): Double? {
@@ -100,6 +104,7 @@ class EngineCrew(
                 }
             }
         }
+        inDoubt = FusedBoard.doubt(replies)
         return FusedBoard.doneRead(replies)
     }
 

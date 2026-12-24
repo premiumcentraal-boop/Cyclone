@@ -184,6 +184,9 @@ class Conductor(
      * seen yet; long routine work still goes to the crew, and a crew that is stuck gives the wheel back.
      */
     private val wheelFirst: Boolean = false,
+    /** Writes down the way through the apps while OneMind steers itself, as advice for the same request later. */
+    private val recorder: RouteRecorder? = null,
+    private val route: Route? = null,
 ) {
     private var profile = profile
     var score: Score = (start ?: Score.start(runId, profile.difficulty, goalText, clock())).copy(difficulty = profile.difficulty)
@@ -912,7 +915,7 @@ class Conductor(
             }
             val why = when {
                 code == Verdict.MISSED -> "The goal's own check doesn't hold: ${ExpectCheck.describe(score.plan!!.done!!)}"
-                yes != null -> "The done check isn't sure the goal holds (%.2f)".format(yes)
+                yes != null -> "The done check isn't sure the goal holds (%.2f)".format(yes) + crew.doubt()?.let { ". $it" }.orEmpty()
                 else -> "Nothing could confirm that the goal holds"
             }
             score = score.event("done_doubt", why, clock())
@@ -945,9 +948,20 @@ class Conductor(
     /** True when this run's mind acts itself and uses the crew as its hands for routine work. */
     private fun driving(): Boolean = wheelFirst && wheel != null && profile.difficulty == Difficulty.MIND
 
+    private val routeEvent = "Used a route as advice in the first briefing"
+    var usedRoute = resuming && score.events.any { it.kind == "recipe" && it.line == routeEvent }
+        private set
+
     private fun startAtWheel(trigger: String, reason: String, notes: List<String> = emptyList()) {
         // The wheel looks for itself, so this briefing carries the task and not a screen that is read again right away.
-        val brief = brief(WakeKind.WHEEL, trigger, reason, screen = false, notes = notes)
+        val advice = route?.takeIf {
+            trigger == "start" && !usedRoute && score.goals.size == 1 && it.key == Recipes.key(score.goal.text)
+        }
+        val brief = brief(WakeKind.WHEEL, trigger, reason, screen = false, notes = notes + listOfNotNull(advice?.note()))
+        if (advice != null) {
+            usedRoute = true
+            score = score.event("recipe", routeEvent, clock())
+        }
         conversation.add(MindMessage.User(brief.text, brief.imageDataUrl, MindMessage.User.Origin.HARNESS))
         driveWheel(reason, briefed = true)
     }
@@ -960,8 +974,17 @@ class Conductor(
         override fun leftMs(): Long? = workingMs?.let { (it - (workedMs() - spentMs)).coerceAtLeast(0L) }
         override fun sinceStartMs(): Long = sinceStart()
         override fun waited(ms: Long) { waitedMs += ms.coerceAtLeast(0L) }
-        override fun spent(model: MindModel, reply: MindModelReply?, ms: Long) = record(WakeKind.WHEEL, model, reply, ms, reply != null)
-        override fun moved(line: String, ok: Boolean) { score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock()) }
+        override fun spent(model: MindModel, reply: MindModelReply?, ms: Long) {
+            record(WakeKind.WHEEL, model, reply, ms, reply != null)
+            recorder?.beginTurn()
+        }
+        override fun moved(line: String, ok: Boolean) {
+            score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock())
+            // MindLoop appends the matching tool message immediately before this callback.
+            val tool = (conversation.all().lastOrNull() as? MindMessage.Tool)?.name.orEmpty()
+            runCatching { recorder?.moved(tool, line, ok) }
+            publish()
+        }
         override fun turnEnded() { publish(); checkpoint() }
     }
 

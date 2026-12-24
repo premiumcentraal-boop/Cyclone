@@ -1,5 +1,6 @@
 package com.cyclone.mobile.mind.one
 
+import com.cyclone.mobile.mind.MoveDiary
 import com.cyclone.mobile.mind.NewFileCount
 import com.cyclone.mobile.decisions.DPart
 import com.cyclone.mobile.runtime.background.DoingNow
@@ -33,6 +34,22 @@ class Driver96Test {
         assertTrue(r.state.filterIsInstance<DPart.Text>().any { "since the task began: 1" in it.text })
         assertTrue("own count of new files" in r.questions.getValue("broken").toString())
         assertTrue("a copy that was already there" in r.questions.getValue("done").toString())
+    }
+
+    @Test fun aLongTaskIsJudgedByHowItBeganToo() {
+        val d = MoveDiary()
+        d.add("tap", "Tapped \"New tab\"")
+        repeat(300) { d.add("swipe", "Swiped $it") }
+        d.add("tap", "Tapped an odd spot")
+        repeat(30) { d.add("swipe", "Swiped again $it") }
+        val lines = d.lines()
+        assertEquals("Tapped \"New tab\"", lines.first())
+        assertEquals("Swiped again 29", lines.last())
+        assertEquals("(292 more moves in between, not written out: swipe 291x, tap 1x)", lines[14])
+        val asked = FusedBoard.doneRequest("Work for 20 minutes in a new tab", emptyList(), emptyList(), null, lines + "count: 0", null, 1_200_000)
+        val log = asked.state.filterIsInstance<DPart.Text>().single { it.text.startsWith("What was done") }.text
+        assertTrue("New tab" in log && "count: 0" in log)
+        assertEquals(3, MoveDiary().apply { repeat(3) { add("tap", "t$it") } }.lines().size)
     }
 
     @Test fun theCardNamesTheActionAndNeverWhatWasTypedOrShown() {

@@ -224,13 +224,13 @@ class PhoneMindToolbox(
 
     // ---- driver 9.3: what happened, as the phone saw it ----------------------------------------------------------------
 
-    private val moves = ArrayDeque<String>()
+    private val moves = MoveDiary()
 
     /**
      * The moves of this run and what each one brought on screen, oldest first. A message that shows for three seconds is as
      * good a proof as a page that stays, but only if somebody wrote it down.
      */
-    fun happened(): List<String> = synchronized(moves) { moves.toList() } + listOfNotNull(filesNow()?.let(NewFileCount::line))
+    fun happened(): List<String> = moves.lines() + listOfNotNull(filesNow()?.let(NewFileCount::line))
 
     private var filesTold = 0
     private fun filesNow(): Int? = runCatching(newFiles).getOrNull()
@@ -254,10 +254,7 @@ class PhoneMindToolbox(
         val appeared = if (private || !done.ok) emptyList() else MindScreen.textLines(page!!).filter { it !in before }.take(NEW_LINES).map { it.take(70) }
         val what = done.brief.substringBefore(" — ").take(140) + (if (done.ok) "" else " (not done)") +
             page?.let { " [${appLabel(it.packageName) ?: it.packageName}]" }.orEmpty()
-        synchronized(moves) {
-            moves.addLast(what + if (appeared.isEmpty()) "" else "; new on screen: " + appeared.joinToString(" / "))
-            while (moves.size > MAX_MOVES) moves.removeFirst()
-        }
+        moves.add(tool, what + if (appeared.isEmpty()) "" else "; new on screen: " + appeared.joinToString(" / "))
     }
 
     /** True while the crew carries out a step: it asks for its own look and picture, so the tools don't take one for it. */
@@ -2479,7 +2476,6 @@ class PhoneMindToolbox(
         private const val POINT_HOLD_MS = 700L
         /** How long the look a tool ended with still counts as the look that follows it. */
         private const val SHARED_LOOK_MS = 250L
-        private const val MAX_MOVES = 40
         private const val NEW_LINES = 4
         /** What a run did, as far as it matters for whether it is done. */
         private val KEPT_MOVES = setOf("tap", "tap_sequence", "tap_point", "long_press", "double_tap", "drag", "draw", "zoom", "swipe", "scroll",
