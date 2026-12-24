@@ -26,6 +26,17 @@ class WorkingAppTest {
         assertEquals("com.spotify.music", WorkingApp.foreground.value)
     }
 
+    @Test fun `a task that says where it works keeps that app, whatever is opened later`() {
+        WorkingApp.seen("com.browser", setOf("launcher"))
+        WorkingApp.worked("t-told", "com.browser")
+        WorkingApp.worked("t-told", "com.clock")
+        WorkingApp.worked("t-told", "launcher")
+        assertEquals("com.clock", WorkingApp.forTask("t-told", "com.browser"))
+        assertEquals(listOf("com.browser", "com.clock"), TaskAppTrail.record("t-told", "com.later"))
+        WorkingApp.worked("t-told", "com.browser")
+        assertEquals("com.browser", WorkingApp.forTask("t-told", null))
+    }
+
     @Test fun `a task shows the app it works in, not cyclone`() {
         assertNull(WorkingApp.forTask("t-new", "com.cyclone.mobile"))
         assertNull(WorkingApp.forTask("t-none", null))

@@ -272,6 +272,13 @@ class DrawnPathTest {
             listOf(box, box.copy(id = "two", bounds = UiBounds(0, 900, 500, 990), focused = false)))) assertFalse("$now", MutationGrounding.sameBox(target, now))
         assertFalse("a box without a name is only known by its place", MutationGrounding.sameBox(org.json.JSONObject().put("bounds", box.bounds.toJson()), listOf(box.copy(resourceId = ""))))
         assertFalse(MutationGrounding.sameBox(null, listOf(box)))
+        fun seen(vararg n: UiNodeSnapshot) = JSONArray(n.map { it.toJson() })
+        // "Type into the box with the cursor" names no box: it is the one that had the cursor in the picture.
+        val cursor = MutationGrounding.cursorBox(seen(page, box, file))
+        assertTrue(MutationGrounding.sameBox(cursor, listOf(page, box.copy(bounds = UiBounds(200, 132, 905, 307)))))
+        assertNull(MutationGrounding.cursorBox(seen(page, box.copy(focused = false))))
+        assertNull(MutationGrounding.cursorBox(seen(box, box.copy(id = "two", resourceId = "app:id/other"))))
+        assertNull(MutationGrounding.cursorBox(null))
     }
 
     @Test fun `a sideways swipe never lands on another mail that took the same place`() {

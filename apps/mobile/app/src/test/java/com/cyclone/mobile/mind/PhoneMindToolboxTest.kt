@@ -359,6 +359,22 @@ class PhoneMindToolboxTest {
         assertTrue(env.acts.isEmpty())
     }
 
+    @Test fun noKeyIsPressedInFrontOfTextThatCameBack() {
+        val keys = listOf(Control("k3", "3"), Control("eq", "equals"), Control("sum", "Sum", "text_field", editable = true))
+        fun shown(sum: String) = FakeScreen("any.keypad", keys, values = mapOf("sum" to sum))
+        val env = FakeEnv(shown(""))
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read", "{}")
+        env.screen = shown("384x27")
+        val stopped = box.run("tap_sequence", """{"refs":["e1","e2"]}""")
+        assertFalse(stopped.text, stopped.ok)
+        assertTrue(stopped.text, stopped.text.contains("Nothing was tapped") && stopped.text.contains("384x27"))
+        assertTrue(env.acts.isEmpty())
+        // It has been seen now; the same keys go on.
+        assertTrue(box.run("tap_sequence", """{"refs":["e1","e2"]}""").ok)
+        assertEquals(2, env.acts.size)
+    }
+
     @Test fun aKeypadIsTypedInOneGoWhileItsKeysStay() {
         val keys = listOf(Control("k3", "3"), Control("k8", "8"), Control("eq", "equals"))
         val env = FakeEnv(FakeScreen("any.keypad", keys, text = listOf("0")))

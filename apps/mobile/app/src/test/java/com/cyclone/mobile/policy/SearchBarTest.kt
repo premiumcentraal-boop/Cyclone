@@ -60,6 +60,25 @@ class SearchBarTest {
         listOf("data: meeting (10 am)", "javascript: the good parts (a book)", "javascript:").forEach { assertFalse(it, SearchBar.writesCode(it)) }
     }
 
+    @Test fun enterInABoxThatSaysSearchLooksSomethingUp() {
+        // A box in a web page has no name of its own; the browser's address bar stands above it.
+        fun box(hint: String) = node("words", editable = true, hint = hint)
+        listOf("Search Wikipedia", "Zoeken in de winkel", "Search or type URL", "Search messages").forEach { hint ->
+            val one = box(hint)
+            assertTrue(hint, SearchBar.looksUp(listOf(bar, one), one))
+        }
+        listOf("", "Message", "Aa", "Search or send a message", "Search, ask or chat", "Type to search or reply", "E-mail").forEach { hint ->
+            val one = box(hint)
+            assertFalse(hint, SearchBar.looksUp(listOf(bar, one), one))
+        }
+        val search = box("Search a city")
+        assertFalse("beside another box it is a form", SearchBar.looksUp(listOf(bar, search, node("Anna", editable = true, hint = "Name")), search))
+        assertFalse("what somebody typed says nothing", node("search for me", editable = true).let { SearchBar.looksUp(listOf(it), it) })
+        val go = node("Go")
+        assertTrue("the page's own arrow too, under the address bar", SearchBar.owns(listOf(bar, search, go), go))
+        assertFalse(node("Send").let { SearchBar.owns(listOf(bar, search, it), it) })
+    }
+
     @Test fun theCrossOnAQuestionIsTheOwnersNo() {
         assertTrue(OverlayChromeMachine.saysNo(OverlayUserAction.EXIT, OverlayChromeState.GATE, null))
         assertFalse(OverlayChromeMachine.saysNo(OverlayUserAction.GATE_CONFIRM, OverlayChromeState.GATE, null))

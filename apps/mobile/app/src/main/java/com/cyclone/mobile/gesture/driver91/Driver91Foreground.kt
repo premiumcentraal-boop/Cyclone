@@ -30,7 +30,11 @@ internal object Driver91Foreground {
     private const val SESSION = "default-foreground"
     private const val TOOL = "phone.swipe"
     private const val LEASE_MS = 500L
-    private const val MAX_CAPTURE_MS = 250L
+    /**
+     * How long the look before a gesture may take. It was 250 ms, and a long article takes 300 to 700: no swipe ever got
+     * through there, however often it was tried. The windows are compared again right before the finger goes down.
+     */
+    internal const val MAX_CAPTURE_MS = 1_800L
     private const val CONTACT_MARGIN_PX = 8
 
     private class Ticket(val observation: GatewayObservation, val epoch: Long, val issuedAt: Long, val stopped: () -> Boolean) {
@@ -204,7 +208,7 @@ internal object Driver91Foreground {
         service.guardPointFromCurrentCapture(TOOL, startPoint.x().toFloat(), startPoint.y().toFloat(), snap)
         if (ticket.stopped() || !stillOwned(ticket.epoch) || !sameWindows(surface(service), window))
             reject(PhoneToolErrorCode.STALE_ELEMENT, "The app changed while checking the gesture; no movement sent.")
-        return Prepared(draft, window, ticket.epoch, start, ticket.stopped)
+        return Prepared(draft, window, ticket.epoch, captured.endMs, ticket.stopped)
     }
 
     private fun footprint(p: Driver91Paths.Plan) = Driver91Paths.Rect(

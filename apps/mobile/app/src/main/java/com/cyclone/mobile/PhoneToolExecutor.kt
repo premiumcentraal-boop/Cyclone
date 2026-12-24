@@ -704,7 +704,10 @@ object PhoneToolExecutor {
         val target = p.optString("elementId").takeIf(String::isNotBlank)?.let { observation.elements[it]?.evidence }
         return when (request.tool) {
             "phone.click", "phone.long_press", "phone.double_tap", "phone.drag" -> ground.sameTarget(target, seen, live.nodes, words = true)
-            "phone.type", "phone.replace_text" -> ground.sameTarget(target, seen, live.nodes, words = false) || ground.sameBox(target, live.nodes)
+            "phone.type", "phone.replace_text" -> {
+                val box = target ?: if (p.optBoolean("focused")) ground.cursorBox(seen) else null
+                ground.sameTarget(box, seen, live.nodes, words = false) || ground.sameBox(box, live.nodes)
+            }
             // Back presses nothing on the page: with the same windows open it closes what it would have closed.
             "phone.back" -> true
             // The keyboard's own key: the box it belongs to must still be there, whatever has been typed.

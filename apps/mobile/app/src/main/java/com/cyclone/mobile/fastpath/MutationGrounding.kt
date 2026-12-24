@@ -109,6 +109,15 @@ object MutationGrounding {
         return box.focused && !box.password && box.enabled
     }
 
+    /**
+     * The box that had the cursor in the picture: what "type into the box with the cursor" means. Such a text names no box,
+     * so nothing could be compared and it only went through on a page that stood entirely still.
+     */
+    fun cursorBox(observed: JSONArray?): JSONObject? = observed?.let { all ->
+        (0 until all.length()).mapNotNull { all.optJSONObject(it) }
+            .singleOrNull { it.optBoolean("visibleToUser") && it.optBoolean("editable") && it.optBoolean("focused") }
+    }
+
     /** The same for a place on the screen: everything that lies over that point is what was seen there. */
     fun sameAt(observed: JSONArray?, live: List<UiNodeSnapshot>, x: Int, y: Int): Boolean =
         sameThings(observed, live, words = true) { b -> x >= b[0] && x < b[2] && y >= b[1] && y < b[3] }

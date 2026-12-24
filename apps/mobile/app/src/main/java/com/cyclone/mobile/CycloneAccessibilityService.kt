@@ -651,8 +651,9 @@ class CycloneAccessibilityService : AccessibilityService() {
      * Done key says nothing of the kind (a web form has one too), so those keep asking.
      */
     fun enterSearches(selector: ElementSelector): Boolean {
-        val (_, node) = resolveLiveTarget(selector) ?: return false
+        val (seen, node) = resolveLiveTarget(selector) ?: return false
         if (!node.isEditable || node.isPassword || !node.isFocused) return false
+        if (com.cyclone.mobile.policy.SearchBar.looksUp(observe(markFresh = false).nodes, seen)) return true
         val method = runCatching { inputMethod }.getOrNull()?.takeIf { it.currentInputStarted } ?: return false
         val info = method.currentInputEditorInfo ?: return false
         return info.packageName == node.packageName?.toString() &&

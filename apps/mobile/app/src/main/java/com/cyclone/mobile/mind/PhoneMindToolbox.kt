@@ -509,6 +509,7 @@ class PhoneMindToolbox(
         screen = page
         shades = null
         runCatching { trail?.screen(page.legacyPage) }
+        missionId?.let { com.cyclone.mobile.ui.overlay.WorkingApp.worked(com.cyclone.mobile.task.TaskEngines.MIND_TASK_PREFIX + it, page.packageName) }
         // The page card is a shortlist; the Mind reads every control of the observation when the environment has them.
         val controls = env.allControls().ifEmpty { page.controls }
         controlsById = controls.associateBy { it.elementId }
@@ -1212,6 +1213,16 @@ class PhoneMindToolbox(
         var last: MindToolResult? = null
         val done = mutableListOf<String>()
         val asked = wanted.distinct().map { it to placed(it) }
+        // An app can put back what was in a box a moment after it opened: seven keys were then pressed in front of the old
+        // sum. A person sees that before the first key, so the boxes are looked at once more.
+        val stood = inBoxes()
+        if (stood.isNotEmpty()) {
+            StepClock.time("look") { env.observe(goal) }.page?.let(::bind)
+            val now = inBoxes()
+            if (now != stood && now.keys == stood.keys) return observeAndRender(
+                "Nothing was tapped: what stands in a text box changed since you looked. Read it below, clear it if it is in the way, then tap.")
+                .copy(ok = false, brief = "tap_sequence: a text box changed first", changedScreen = true)
+        }
         for ((index, raw) in wanted.withIndex()) {
             // Driver 9.6: the first key proved that this page stays the same page (all asked controls still in their place). The
             // next ones need a glance, not a full wait, and the last one is looked at in full again. A key took 1.5 s, a person's 0.3.
@@ -1237,6 +1248,10 @@ class PhoneMindToolbox(
         return final.copy(text = "Tapped ${done.joinToString(", ")} in order.\n" + final.text, brief = "tap_sequence ${done.size} taps",
             changedScreen = true)
     }
+
+    /** What stands in the ordinary text boxes on this screen, by box. */
+    private fun inBoxes(): Map<String, String> = refs.all().filter { it.editable && !it.password }
+        .associate { it.identity to fieldValues[it.elementId]?.trim().orEmpty() }
 
     /** What [raw] names now and where it is: app, control, words and place. Null when it isn't there or its place isn't known. */
     private fun placed(raw: String): List<String>? {

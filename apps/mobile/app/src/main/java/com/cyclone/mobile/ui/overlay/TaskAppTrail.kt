@@ -8,12 +8,28 @@ package com.cyclone.mobile.ui.overlay
 object TaskAppTrail {
     const val LIMIT = 12
     private val trails = LinkedHashMap<String, List<String>>()
+    /** Tasks that say themselves where they work; nothing else adds to their trail. */
+    private val told = mutableSetOf<String>()
 
     internal fun recent(old:List<String>,pkg:String,limit:Int)=(old.filter{it!=pkg}+pkg).takeLast(limit)
+
+    /**
+     * The task looked at this app itself. Guessed from the app in front, a finished answer about the clock carried the
+     * browser's icon: opening an app does not always tell in time, and later the owner opens something else.
+     */
+    @Synchronized
+    fun worked(taskId: String, packageName: String?): List<String> {
+        told -= taskId
+        val next = record(taskId, packageName)
+        if (next.isNotEmpty()) told += taskId
+        told.retainAll(trails.keys)
+        return next
+    }
 
     @Synchronized
     fun record(taskId: String, packageName: String?): List<String> {
         val current = trails[taskId].orEmpty()
+        if (taskId in told) return current
         if (packageName.isNullOrBlank() || packageName == "com.cyclone.mobile") return current
         val next = recent(current,packageName,LIMIT)
         trails[taskId] = next

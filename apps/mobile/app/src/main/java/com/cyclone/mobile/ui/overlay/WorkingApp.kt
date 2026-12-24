@@ -23,8 +23,16 @@ object WorkingApp {
     fun shows(packageName: String?, home: Set<String> = emptySet()): Boolean =
         !packageName.isNullOrBlank() && packageName != CYCLONE && packageName !in SYSTEM && packageName !in home
 
+    @Volatile private var homes: Set<String> = emptySet()
+
+    /** A task looked at [packageName] itself: its card shows that app, also when it is done. */
+    fun worked(taskId: String, packageName: String?) {
+        if (shows(packageName, homes)) TaskAppTrail.worked(taskId, packageName)
+    }
+
     /** The main screen changed to [packageName]; kept only when it is a real app. */
     fun seen(packageName: String?, home: Set<String> = emptySet()) {
+        if (home.isNotEmpty()) homes = home
         if (shows(packageName, home)) _foreground.value = packageName
     }
 

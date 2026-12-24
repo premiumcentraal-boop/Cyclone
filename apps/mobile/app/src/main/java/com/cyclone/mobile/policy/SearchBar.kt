@@ -18,6 +18,24 @@ object SearchBar {
     fun named(resourceId: String, hint: String = ""): Boolean =
         names.containsMatchIn(resourceId.lowercase().substringAfterLast('/').replace('-', '_')) || asks.containsMatchIn(hint.lowercase())
 
+    private val lookUp = Regex("^(search|zoek)")
+    /** "Search messages" looks up; "Search or send a message" may send one. */
+    private val talks = Regex("(\\b(or|and|of|en)\\b|[/,&|]).*(messag|bericht|chat|ask|vraag|comment|reactie|reply|post|send|stuur|tell|say|write|schrijf)")
+    private val addressBar = Regex("(^|_)(url|address|location)_?bar$|omnibox")
+
+    /**
+     * Enter in this box only looks something up: the app or the page itself wrote "Search …" in it. A box in a web page has no
+     * other name, so a search there asked the owner to approve a message nobody was sending. Not when it takes messages too,
+     * and not beside another box to fill in, for then Enter sends a form. A browser's own address bar is no such box.
+     */
+    fun looksUp(nodes: List<UiNodeSnapshot>, box: UiNodeSnapshot): Boolean {
+        val hint = box.hint.trim().lowercase()
+        if (!box.editable || box.password || !lookUp.containsMatchIn(hint) || talks.containsMatchIn(hint)) return false
+        return nodes.none { it.windowId == box.windowId && it.visibleToUser && it.editable && it.path != box.path && !isAddressBar(it) }
+    }
+
+    private fun isAddressBar(node: UiNodeSnapshot) = addressBar.containsMatchIn(node.resourceId.lowercase().substringAfterLast('/'))
+
     /** An address that is not a place but a program to run in the page. */
     fun runsCode(text: String): Boolean = Regex("""^\s*(javascript|data|vbscript)\s*:.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matches(text)
 
@@ -29,7 +47,9 @@ object SearchBar {
         if (control.editable) return false
         val words = listOf(control.text, control.contentDescription).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         if (words.isEmpty() || words.any { it !in starts && it !in clears }) return false
-        val box = nodes.filter { it.windowId == control.windowId && it.visibleToUser && it.editable }.singleOrNull() ?: return false
+        val boxes = nodes.filter { it.windowId == control.windowId && it.visibleToUser && it.editable }
+        // A page's own search box stands under the browser's address bar.
+        val box = boxes.singleOrNull() ?: boxes.filterNot(::isAddressBar).singleOrNull() ?: return false
         if (box.password || !named(box.resourceId, box.hint)) return false
         if (runsCode(box.text) && words.any { it in starts }) return false // emptying it is always fine
         // Beside the box or right under it, not a button further down the page.
