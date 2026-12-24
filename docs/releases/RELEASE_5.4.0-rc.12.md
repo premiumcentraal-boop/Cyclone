@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC11 (535), Driver 9.6
+# Cyclone 5.4.0 RC12 (536), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -22,6 +22,8 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
 - **One movement without an answer no longer ends a task.** Android sometimes never says whether a swipe was made, for example when
   you touch the screen in the same second. Cyclone stopped the whole task then and its card vanished. It now looks at the screen
   and goes on; it never repeats that movement blindly, and two in a row still stop it, with a card that says so.
+- **The Ask bar keeps its glass under a card that waits for you.** It turned blue there, under a grey card. And a finished task no
+  longer says "Working" under "Done".
 - **A task you paused says "Paused" and "Resume".** Its card said "Needs you" and "I'm done", and that button did nothing.
 - **White on white is gone.** While the picture of the app below was not there yet, the glass was so thin that the choice between
   Steer, Queue and Parallel could not be read over a white page.

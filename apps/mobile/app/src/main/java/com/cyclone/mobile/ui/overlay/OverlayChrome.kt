@@ -655,9 +655,10 @@ private fun ComposerPanel(
                     OverlayAppleComposerBar(
                         text = snapshot.composerText,
                         // The owner's material holds while a run works or is paused too (it used to drop to Classic
-                        // the moment a task started); only an owner question or a card keep the original. Sharing the
-                        // screen changes nothing here: Android's own icon and notification say that it is on.
-                        premiumIdle = controlBoundary && !needsYou,
+                        // the moment a task started), and under a card that waits for the owner, where the bar turned blue
+                        // under a grey card. Sharing the screen changes nothing here: Android's own icon and notification
+                        // say that it is on.
+                        premiumIdle = controlBoundary,
                         onTextChanged = onComposerChanged,
                         focusRequester = focusRequester,
                         onFocusChanged = { focused -> if (focused) askOptions = null },

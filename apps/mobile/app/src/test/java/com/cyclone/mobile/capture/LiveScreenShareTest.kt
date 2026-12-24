@@ -35,7 +35,7 @@ class LiveScreenShareTest {
             assertFalse(text.contains("ScreenSharePill"))
         }
         assertFalse("no window of its own", controller.contains("LiveCaptureSessionManager"))
-        assertTrue("the Ask bar keeps its look", overlay.contains("premiumIdle = controlBoundary && !needsYou,"))
+        assertTrue("the Ask bar keeps its look", overlay.contains("premiumIdle = controlBoundary,"))
         assertFalse(source("ui/overlay/GlassWorkingMaterial.kt").contains("ScreenSharePhase"))
         // The owner can still see that it is on, and stop it.
         val service = source("capture/LiveCaptureService.kt")

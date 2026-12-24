@@ -49,6 +49,7 @@ class WorkIslandHold {
             End.FAILED -> "Couldn't finish"
             End.UNSURE -> "Please check"
             End.STOPPED -> "Stopped"
-        } to finished.title.ifBlank { "Cyclone" }
+        // "Working" stands in for a task without a title; under "Done" it says the opposite.
+        } to finished.title.takeUnless { it.isBlank() || it == "Working" }.orEmpty().ifEmpty { "Cyclone" }
     }
 }
