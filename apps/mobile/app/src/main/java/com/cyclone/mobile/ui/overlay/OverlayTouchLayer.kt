@@ -22,7 +22,7 @@ internal class OverlayTouchLayer(context: Context, private val target: () -> Vie
         val card = target()?.takeIf { it.isAttachedToWindow && it.visibility == VISIBLE }
         if (OverlayGesturePassthrough.hidden()) {
             if (OverlayTouchForward.stray(true, event.actionMasked == MotionEvent.ACTION_DOWN)) {
-                val n = OverlayGesturePassthrough.stray()
+                val n = OverlayGesturePassthrough.stray(event.rawX, event.rawY)
                 android.util.Log.w("CycloneOverlay", "a touch reached the touch layer before it stepped aside ($n)")
             }
             // A touch of the owner's that was already on the card ends cleanly instead of pressing a button.
@@ -38,6 +38,12 @@ internal class OverlayTouchLayer(context: Context, private val target: () -> Vie
     }
 
     private var forwarding = false
+        set(value) { field = value; OverlayGesturePassthrough.ownerTouches = value }
+
+    override fun onDetachedFromWindow() {
+        forwarding = false
+        super.onDetachedFromWindow()
+    }
 
     private fun forward(card: View, event: MotionEvent, cancel: Boolean): Boolean {
         getLocationOnScreen(from)

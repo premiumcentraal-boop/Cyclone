@@ -402,7 +402,7 @@ object HumanGestureDispatch {
         fun play(): Pair<GestureDispatchOutcome, Boolean> =
             if (chained) dispatchChain(service, motion, displayId) to true
             else dispatchQueued(service, description(polylinePath(motion), motion.durationMs, displayId), motion.durationMs) to false
-        return if (displayId > 0) play() else OverlayGesturePassthrough.withHostStroke(motionBounds(listOf(motion))) { play() }
+        return if (displayId > 0) play() else OverlayGesturePassthrough.withOneStroke(motionBounds(listOf(motion))) { play() }
     }
 
     /**
@@ -719,8 +719,10 @@ object HumanGestureDispatch {
                 GestureDispatchOutcome(false, "driver91_stale_or_owner_changed", platformAccepted = false)
             else dispatchQueued(service, gesture, durationMs)
         }
-        return if (displayId > 0) submit() else OverlayGesturePassthrough.withHostStroke(gestureBounds(gesture)) {
-            submit()
+        return when {
+            displayId > 0 -> submit()
+            gesture.strokeCount == 1 -> OverlayGesturePassthrough.withOneStroke(gestureBounds(gesture)) { submit() }
+            else -> OverlayGesturePassthrough.withHostStroke(gestureBounds(gesture)) { submit() }
         }
     }
 

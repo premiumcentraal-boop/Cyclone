@@ -39,6 +39,12 @@ class SearchBarTest {
         val submit = node("Submit")
         assertFalse("a form", SearchBar.owns(listOf(bar, node("Anna", "app:id/name", editable = true), submit), submit))
         assertFalse("a message that talks about finding", SearchBar.owns(listOf(node("can you find it", "app:id/entry", editable = true), submit), submit))
+        listOf("app:id/email_address", "app:id/delivery_address", "app:id/profile_url", "app:id/find_friend").forEach { id ->
+            assertFalse(id, SearchBar.owns(listOf(node("", id, editable = true), submit), submit))
+        }
+        listOf("any.browser:id/url_bar", "x:id/search_src_text", "x:id/addressbar", "x:id/mozac_browser_toolbar_url_view", "x:id/omnibox_text").forEach { id ->
+            assertTrue(id, SearchBar.named(id))
+        }
         val far = node("Submit", top = 1800, bottom = 1920)
         assertFalse("a button at the bottom of the page", SearchBar.owns(listOf(bar, far), far))
         listOf("Send", "Delete", "Delete all", "Pay", "Submit order", "Post").forEach { word ->
@@ -47,7 +53,11 @@ class SearchBarTest {
         }
         val code = node("javascript:go(1)", "any.browser:id/url_bar", editable = true)
         assertFalse("a program is no address", SearchBar.owns(listOf(code, submit), submit))
+        val cross = node("Clear input")
+        assertTrue("emptying the bar is fine whatever it holds", SearchBar.owns(listOf(code, cross), cross))
         assertFalse(SearchBar.runsCode("how does javascript: work"))
+        assertTrue(SearchBar.writesCode("javascript:go(1)"))
+        listOf("data: meeting (10 am)", "javascript: the good parts (a book)", "javascript:").forEach { assertFalse(it, SearchBar.writesCode(it)) }
     }
 
     @Test fun theCrossOnAQuestionIsTheOwnersNo() {

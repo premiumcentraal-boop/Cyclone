@@ -77,7 +77,22 @@ object OverlayGesturePassthrough {
      */
     private val strays = AtomicInteger(0)
 
-    fun stray(): Int = strays.incrementAndGet()
+    /** Where the last stray touch began, in screen pixels; null when it is not known. */
+    @Volatile private var strayAt: FloatArray? = null
+
+    fun stray(x: Float? = null, y: Float? = null): Int {
+        strayAt = if (x != null && y != null) floatArrayOf(x, y) else null
+        return strays.incrementAndGet()
+    }
+
+    /** The owner's finger can be on the glass at that very moment: only a touch where the stroke went is the stroke. */
+    private fun strayWithin(bounds: FloatArray?): Boolean {
+        val at = strayAt ?: return false
+        return bounds != null && bounds.size == 4 && at[0] >= bounds[0] - SAME_PLACE_PX && at[0] <= bounds[2] + SAME_PLACE_PX &&
+            at[1] >= bounds[1] - SAME_PLACE_PX && at[1] <= bounds[3] + SAME_PLACE_PX
+    }
+
+    private const val SAME_PLACE_PX = 6f
 
     fun strayCount(): Int = strays.get()
 
@@ -114,6 +129,37 @@ object OverlayGesturePassthrough {
 
     /** A stroke over [bounds] (screen pixels: left, top, right, bottom): hidden only when it touches the overlay. */
     fun <T> withHostStroke(bounds: FloatArray?, block: () -> T): T = yielding(hide = overlaps(bounds), block)
+
+    /**
+     * Driver 9.4: a stroke of one finger that lands on Cyclone's own touch layer, because Android had not taken it away yet,
+     * is played once more. Android gives a whole touch to the window it began on, so the app has seen nothing of the first.
+     * On the owner's phone nine keys of one calculator sum got lost this way and nothing said so. Never for a gesture of
+     * several strokes: part of it may have arrived.
+     */
+    fun <T> withOneStroke(bounds: FloatArray?, pause: (Long) -> Unit = { Thread.sleep(it) }, block: () -> T): T {
+        val onGlass = overlaps(bounds)
+        // The owner goes first: a held Stop was let go when Cyclone tapped under its bar in the same second.
+        var waited = 0L
+        while (onGlass && ownerTouches && waited < OWNER_FIRST_MS) { pause(OWNER_LOOK_MS); waited += OWNER_LOOK_MS }
+        return yielding(hide = onGlass) {
+            val before = strays.get()
+            val first = block()
+            if (!onGlass) return@yielding first
+            pause(STRAY_NOTICE_MS) // the layer hears of the touch on the main thread, a moment after Android says it is done
+            if (strays.get() != before + 1 || !strayWithin(bounds)) return@yielding first
+            pause(STEP_ASIDE_MS)
+            straysAtHide = strays.get() // only a second miss is worth telling
+            block().also { pause(STRAY_NOTICE_MS) }
+        }
+    }
+
+    /** The owner's finger is on Cyclone's card right now (told by the touch layer). */
+    @Volatile var ownerTouches = false
+
+    private const val OWNER_FIRST_MS = 3_000L
+    private const val OWNER_LOOK_MS = 25L
+    private const val STRAY_NOTICE_MS = 30L
+    private const val STEP_ASIDE_MS = 60L
 
     private fun <T> yielding(hide: Boolean, block: () -> T): T {
         val entered = depth.getAndIncrement() == 0
@@ -154,6 +200,7 @@ object OverlayGesturePassthrough {
         strays.set(0)
         straysAtHide = 0
         strayed = false
+        ownerTouches = false
         enabled = false
         applyFlags = null
         followers.clear()

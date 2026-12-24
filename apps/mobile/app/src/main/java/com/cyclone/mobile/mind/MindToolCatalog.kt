@@ -48,7 +48,7 @@ internal object MindToolCatalog {
                 required = listOf("query"))),
         MindToolSpec("tap", "Tap an element.", objectSchema("ref" to REF, required = listOf("ref"))),
         MindToolSpec("tap_sequence", "Tap several elements of the current screen in order, in one call: keys of a keypad or " +
-            "calculator, a row of options. Stops at the first tap that doesn't go through. Use refs from the latest screen.",
+            "calculator, a row of options. Goes on while those elements stay where they are; stops at the first tap that doesn't go through or when the page changes. Use refs from the latest screen.",
             objectSchema("refs" to array("The refs to tap, in order (1 to $MAX_SEQUENCE), e.g. [\"e12\", \"e13\", \"e20\"].", string("A ref like e12.")),
                 required = listOf("refs"))),
         MindToolSpec("signup_page", "Sign-up mapping: record the sign-up page on screen before you continue from it. List every field " +

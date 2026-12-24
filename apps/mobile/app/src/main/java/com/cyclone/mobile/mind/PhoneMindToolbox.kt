@@ -1037,7 +1037,7 @@ class PhoneMindToolbox(
     }
 
     private fun typeText(arguments: JSONObject): MindToolResult {
-        if (com.cyclone.mobile.policy.SearchBar.runsCode(arguments.optString("text")) && arguments.optString("text").contains('(')) return MindToolResult.error(
+        if (com.cyclone.mobile.policy.SearchBar.writesCode(arguments.optString("text"))) return MindToolResult.error(
             "Cyclone doesn't run code in a page. Use the page as a person would: tap, type or swipe on it. If that doesn't work, say so.")
         if (arguments.optBoolean("focused") && arguments.optString("ref").isBlank()) return typeFocused(arguments)
         val (ref, error) = target(arguments)
@@ -1151,6 +1151,7 @@ class PhoneMindToolbox(
         if (wanted.any { it.isBlank() }) return MindToolResult.error("Every item in refs must be a ref like e12.")
         var last: MindToolResult? = null
         val done = mutableListOf<String>()
+        val asked = wanted.distinct().map { it to placed(it) }
         for ((index, raw) in wanted.withIndex()) {
             val result = onElement(JSONObject().put("ref", raw), "phone.click", "Tapped")
             last = result
@@ -1160,8 +1161,10 @@ class PhoneMindToolbox(
                     brief = "tap_sequence stopped at $raw")
             }
             done += raw
-            // One screen-changing tap per call: when the page itself changed, the remaining refs belong to the old one.
-            if (index < wanted.lastIndex && result.text.contains("The screen changed")) {
+            // When the page itself changed, the remaining refs belong to the old one. Driver 9.4: a keypad changes its display
+            // with every key and stays the same keypad, so it goes on while each asked control is still itself, in its place.
+            if (index < wanted.lastIndex && result.text.contains("The screen changed") &&
+                asked.any { (ref, there) -> there == null || placed(ref) != there }) {
                 return result.copy(text = "Tapped ${done.joinToString(", ")}; the screen changed, so the rest " +
                     "(${wanted.drop(index + 1).joinToString(", ")}) was not tapped. Read the screen again.\n" + result.text,
                     brief = "tap_sequence stopped after $raw: screen changed", changedScreen = true)
@@ -1170,6 +1173,13 @@ class PhoneMindToolbox(
         val final = last ?: return MindToolResult.error("Nothing was tapped.")
         return final.copy(text = "Tapped ${done.joinToString(", ")} in order.\n" + final.text, brief = "tap_sequence ${done.size} taps",
             changedScreen = true)
+    }
+
+    /** What [raw] names now and where it is: app, control, words and place. Null when it isn't there or its place isn't known. */
+    private fun placed(raw: String): List<String>? {
+        val ref = refs.resolve(raw) ?: return null
+        val bounds = controlsById[ref.elementId]?.evidence?.optJSONObject("bounds")?.toString() ?: return null
+        return listOf(screen?.packageName.orEmpty(), ref.identity, ref.label, bounds)
     }
 
     private fun scroll(arguments: JSONObject): MindToolResult {

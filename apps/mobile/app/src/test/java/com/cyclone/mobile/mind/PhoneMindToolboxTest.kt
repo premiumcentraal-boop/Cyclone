@@ -356,6 +356,25 @@ class PhoneMindToolboxTest {
         assertTrue(env.acts.isEmpty())
     }
 
+    @Test fun aKeypadIsTypedInOneGoWhileItsKeysStay() {
+        val keys = listOf(Control("k3", "3"), Control("k8", "8"), Control("eq", "equals"))
+        val env = FakeEnv(FakeScreen("any.keypad", keys, text = listOf("0")))
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read", "{}")
+        var pressed = ""
+        env.onAct = { tool, p -> if (tool == "phone.click") { pressed += p.getString("elementId").substringAfterLast(":") + " "
+            env.screen = FakeScreen("any.keypad", keys, text = listOf(pressed)) } }
+        val all = box.run("tap_sequence", """{"refs":["e1","e2","e1","e3"]}""")
+        assertTrue(all.text, all.ok)
+        assertEquals("k3 k8 k3 eq ", pressed)
+
+        pressed = ""
+        env.onAct = { tool, p -> if (tool == "phone.click") { pressed += p.getString("elementId").substringAfterLast(":") + " "
+            env.screen = FakeScreen("any.keypad", listOf(Control("k3", "3"), Control("del", "Delete all")), text = listOf(pressed)) } }
+        box.run("tap_sequence", """{"refs":["e1","e2","e3"]}""")
+        assertEquals("another page: nothing more is tapped", "k3 ", pressed)
+    }
+
     @Test fun timersAndAlarmsGoDirectAndFallBackToTheClockApp() {
         val env = FakeEnv(login)
         val direct = mutableListOf<String>()

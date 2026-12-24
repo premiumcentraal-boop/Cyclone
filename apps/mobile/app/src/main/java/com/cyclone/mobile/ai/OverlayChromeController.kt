@@ -1045,9 +1045,9 @@ class OverlayChromeController(
                 if (root != null) applyLayout(latest)
                 val attached = sequenceOf(root, haloRoot).firstOrNull { it?.isAttachedToWindow == true }
                 if (attached != null && entering && windowsTouched) {
-                    Choreographer.getInstance().postFrameCallback {
-                        Choreographer.getInstance().postFrameCallback { latch.countDown() }
-                    }
+                    // Driver 9.4: two frames is when Android has drawn it; its touch side follows a little later, and a
+                    // stroke on the glass came too early most of the time.
+                    afterFrames(if (OverlayGesturePassthrough.hidden()) 4 else 2) { latch.countDown() }
                 } else {
                     latch.countDown()
                 }
@@ -1069,6 +1069,10 @@ class OverlayChromeController(
         }
         // Alpha 91: a busy main thread (0.5 s stalls were measured) must not let a stroke land on Cyclone's own card.
         latch.await(1_200, TimeUnit.MILLISECONDS)
+    }
+
+    private fun afterFrames(count: Int, then: () -> Unit) {
+        if (count <= 0) then() else Choreographer.getInstance().postFrameCallback { afterFrames(count - 1, then) }
     }
 
     private fun recordIdleTap() {
