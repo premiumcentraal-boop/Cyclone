@@ -26,7 +26,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhoneMindToolboxTest {
-    data class Control(val key: String, val label: String, val role: String = "button", val editable: Boolean = false, val password: Boolean = false)
+    data class Control(val key: String, val label: String, val role: String = "button", val editable: Boolean = false, val password: Boolean = false,
+        val id: String = "", val focused: Boolean = false)
 
     class FakeScreen(val packageName: String, val controls: List<Control>, val text: List<String> = emptyList(),
         val values: Map<String, String> = emptyMap(), val treeUseful: Boolean = true, val shortlist: Int = 36,
@@ -55,6 +56,7 @@ class PhoneMindToolboxTest {
             val all = screen.controls.map { c ->
                 AgentElementCandidate("semantic:$id:${c.key}", id, c.label, c.label.lowercase(), c.role, "semantic", 0.0,
                     JSONObject().put("controlKey", c.key).put("editable", c.editable).put("password", c.password)
+                        .put("resourceId", c.id).put("focused", c.focused)
                         .put("bounds", JSONObject().put("left", 10).put("top", 10).put("right", 200).put("bottom", 80)))
             }
             lastAll = all
@@ -388,6 +390,35 @@ class PhoneMindToolboxTest {
         assertTrue(tap.changedScreen)
         assertEquals("phone.click", env.acts.last().first)
         assertTrue(env.acts.last().second.getString("elementId").endsWith(":login"))
+    }
+
+    /** Typing in [before] brings up a list; gives back what was done after the typing, and what the model is told. */
+    private fun typeAndEnter(before: List<Control>, after: List<Control>): Pair<List<Pair<String, JSONObject>>, String> {
+        val env = FakeEnv(FakeScreen("com.example.any", before))
+        env.onAct = { tool, _ -> if (tool == "phone.type") env.screen = FakeScreen("com.example.any", after) }
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read")
+        val said = box.run("type_text", """{"ref":"e1","text":"example.org/page","press_enter":true}""")
+        return env.acts.filter { it.first != "phone.type" } to said.text
+    }
+
+    private val suggestions = (1..6).map { Control("s$it", "Suggestion $it") }
+
+    @Test fun enterGoesToTheBoxThatWasTypedInWhenSuggestionsRenumberTheScreen() {
+        val (byId, _) = typeAndEnter(listOf(Control("empty", "Address", editable = true, id = "app:id/bar"), Control("m", "Menu")),
+            suggestions + Control("filled", "example.org/page", editable = true, id = "app:id/bar"))
+        assertEquals(listOf("phone.submit_text"), byId.map { it.first })
+        assertTrue(byId.single().second.getString("elementId").endsWith(":filled"))
+        // A web page's own search box often has no id: then the box with the focus is the one that was typed in.
+        val (byFocus, _) = typeAndEnter(listOf(Control("empty", "Find", editable = true), Control("m", "Menu")),
+            suggestions + Control("other", "Your name", editable = true) + Control("filled", "example.org/page", editable = true, focused = true))
+        assertTrue(byFocus.single().second.getString("elementId").endsWith(":filled"))
+    }
+
+    @Test fun enterIsNotPressedWhenTheBoxIsGone() {
+        val (acts, said) = typeAndEnter(listOf(Control("empty", "Find", editable = true), Control("m", "Menu")), suggestions)
+        assertTrue("a suggestion never gets Enter", acts.isEmpty())
+        assertTrue(said.contains("Enter was not pressed"))
     }
 
     @Test fun secretFieldsAreNeverTypedAndGoToTheVault() {

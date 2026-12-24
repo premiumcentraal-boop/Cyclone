@@ -435,6 +435,8 @@ object OverlayChromeRuntime {
         if (action == OverlayUserAction.STOP_TASK || action == OverlayUserAction.EXIT) {
             val mission = missionHooks
             if (mission != null) {
+                // Driver 9.4: the cross on a question names no task, so it did nothing: the owner could only say yes.
+                if (OverlayChromeMachine.saysNo(action, before.state, expectedTaskId)) { declineGateForMission(); return }
                 if (expectedTaskId != mission.taskId) return
                 if (mission.stopInstant()) {
                     mutate { if (missionHooks === mission) it.dispatch(action) }

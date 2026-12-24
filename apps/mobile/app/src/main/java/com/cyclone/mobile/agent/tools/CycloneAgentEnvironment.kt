@@ -398,6 +398,13 @@ class CycloneAgentEnvironment internal constructor(
                     visibleGeneration,
                 )
             }
+            // Driver 9.4: Enter belongs to a text box. Aimed at anything else it is a mistake, never a question for the owner.
+            if (tool == "phone.submit_text" && !evidence.optBoolean("editable")) {
+                return@synchronized failureEnvelope(tool, effectiveGoal,
+                    AgentFailure(AgentFailureClass.TARGET_NOT_FOUND, AgentFailureLayer.OBSERVATION, false,
+                        "Enter was not pressed: that is not a text box. Look at the screen and choose the text box.", "NOT_A_TEXT_BOX"),
+                    before, visibleGeneration)
+            }
             if (normalizedParams.optJSONObject("selector") == null ||
                 normalizedParams.optJSONObject("selector")?.length() == 0
             ) {
@@ -1364,11 +1371,22 @@ private class AndroidCycloneAgentRuntimePort(
         return runtime.reclaim(execution.sessionId) && runtime.ownsInput(execution.sessionId)
     }
 
+    private fun onlySearches(tool: String, params: JSONObject): Boolean = !background && runCatching {
+        val service = CycloneAccessibilityService.instance ?: return false
+        val selector = com.cyclone.mobile.ElementSelector.fromJson(params.optJSONObject("selector") ?: return false)
+        when (tool) {
+            "phone.submit_text" -> service.enterSearches(selector)
+            "phone.click" -> service.pressesSearchBar(selector)
+            else -> false
+        }
+    }.getOrDefault(false)
+
     override fun policyFailure(tool: String, params: JSONObject): AgentFailure? {
         val decision = CycloneAiAccessPolicy.evaluate(
             CycloneAiAccessProfileStore.read(context),
             tool,
             params,
+            onlySearches = onlySearches(tool, params),
         )
         if (decision.allowed) return null
         val localConfirmation = decision.reasonCode == "LOCAL_CONFIRMATION_REQUIRED"

@@ -1037,6 +1037,8 @@ class PhoneMindToolbox(
     }
 
     private fun typeText(arguments: JSONObject): MindToolResult {
+        if (com.cyclone.mobile.policy.SearchBar.runsCode(arguments.optString("text")) && arguments.optString("text").contains('(')) return MindToolResult.error(
+            "Cyclone doesn't run code in a page. Use the page as a person would: tap, type or swipe on it. If that doesn't work, say so.")
         if (arguments.optBoolean("focused") && arguments.optString("ref").isBlank()) return typeFocused(arguments)
         val (ref, error) = target(arguments)
         if (ref == null) return error!!
@@ -1044,11 +1046,26 @@ class PhoneMindToolbox(
         if (ref.password || sensitive(ref.label)) return MindToolResult.error(
             "${ref.ref} \"${ref.label}\" is a secret field. Use vault_fill so the owner fills it through the Secrets Card.")
         val text = arguments.optString("text")
+        val fieldId = controlsById[ref.elementId]?.evidence?.optString("resourceId").orEmpty()
         val typed = noteTyped(text, delivered(ref.identity, text, act("phone.type", JSONObject().put("elementId", ref.elementId).put("value", text),
             "Typed ${text.length} characters into ${ref.ref} \"${ref.label}\"", ref, changesScreen = false)))
         if (!typed.ok || !arguments.optBoolean("press_enter")) return typed
-        val again = refs.resolve(ref.ref) ?: return typed.copy(text = typed.text + "\n\nEnter was not pressed: the field is gone.")
+        val again = typedInto(ref, fieldId) ?: return typed.copy(text = typed.text + "\n\nEnter was not pressed: that text box is not on the screen any more.")
         return act("phone.submit_text", JSONObject().put("elementId", again.elementId), "Typed into ${ref.ref} and pressed Enter", again)
+    }
+
+    /**
+     * Driver 9.4: the text box that was just typed in, on the screen as it is now. Typing can bring up a list of
+     * suggestions, which renumbers the screen: the old number then names a suggestion, and Enter there asked the owner
+     * to approve a message nobody was sending. Only a text box can be the answer: the same one, else the one with the
+     * same id, else the one that has the focus. Null when that is not certain.
+     */
+    private fun typedInto(before: MindRef, resourceId: String): MindRef? {
+        val boxes = refs.all().filter { it.editable && !it.password }
+        fun evidence(ref: MindRef) = controlsById[ref.elementId]?.evidence
+        return boxes.firstOrNull { it.identity == before.identity }
+            ?: resourceId.takeIf { it.isNotBlank() }?.let { id -> boxes.singleOrNull { evidence(it)?.optString("resourceId") == id } }
+            ?: boxes.singleOrNull { evidence(it)?.optBoolean("focused") == true }
     }
 
     private val typing = TypingTracker()

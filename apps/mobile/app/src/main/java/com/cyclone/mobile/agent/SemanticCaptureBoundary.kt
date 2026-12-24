@@ -37,7 +37,23 @@ object SemanticCaptureBoundary {
     /** Smaller than one part in so many of the largest window. */
     private const val SPECK = 200
 
-    fun windowSignature(windows: List<com.cyclone.mobile.UiWindowSnapshot>): String = windows
+    /**
+     * Driver 9.4: Cyclone's own bar holds the keyboard after the owner typed a task in it. Android then says that no app is
+     * in use, and says so until a moment after the bar has stepped back, so every movement over a page was refused by
+     * Cyclone itself. The bar lies over the page; the page under it is the one in use. A panel, a keyboard or anything else
+     * of Android's that is in use stays what it is. [windows] must still hold the overlay windows (type 4).
+     */
+    fun pageInUse(windows: List<com.cyclone.mobile.UiWindowSnapshot>): List<com.cyclone.mobile.UiWindowSnapshot> {
+        val pages = windows.filter { it.type == 1 }
+        if (windows.none { it.type == 4 } || pages.any { it.active && it.focused } ||
+            windows.any { it.type != 1 && it.type != 4 && (it.active || it.focused) }) return windows
+        val screen = windows.maxOf(::area)
+        val page = pages.singleOrNull { it.active || it.focused } ?: pages.filterNot { speck(it, screen) }
+            .maxWithOrNull(compareBy(::area, com.cyclone.mobile.UiWindowSnapshot::layer)) ?: return windows
+        return windows.map { if (it.id == page.id) it.copy(active = true, focused = true) else it }
+    }
+
+    fun windowSignature(windows: List<com.cyclone.mobile.UiWindowSnapshot>): String = pageInUse(windows)
         .filter { it.type != 4 && it.id != 0x0C4C0E }
         .let { shown -> val screen = shown.maxOfOrNull(::area) ?: 0L; shown.filterNot { speck(it, screen) } }.sortedBy { it.id }.joinToString("|") {
             "${it.id}:${it.type}:${it.layer}:${it.active}:${it.focused}:${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}"

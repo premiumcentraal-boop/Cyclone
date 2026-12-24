@@ -874,6 +874,7 @@ class Conductor(
             holdWhilePaused()
             val g = generation()
             val predicate = score.plan?.done
+            crew.telling(answer)
             val (code, yes, again) = scoped(g) {
                 val screen = runCatching { crew.look(false) }.getOrNull()
                 val code = predicate?.let { e -> runCatching { crew.check(e, score) }.getOrDefault(Verdict.UNKNOWN) } ?: Verdict.UNKNOWN

@@ -226,6 +226,25 @@ class SemanticCaptureBoundaryTest {
             SemanticCaptureBoundary.windowSignature(listOf(window(346, 0, 1080, active = false), window(350, 100, 980, t = 800, b = 1600)))))
     }
 
+    @Test fun thePageUnderCyclonesOwnBarIsTheOneInUse() {
+        fun window(id: Int, type: Int, layer: Int, used: Boolean, t: Int = 0, b: Int = 2400) =
+            com.cyclone.mobile.UiWindowSnapshot(id, "", type, layer, used, used, com.cyclone.mobile.UiBounds(0, t, 1080, b))
+        fun app(used: Boolean) = window(41, 1, 0, used)
+        fun bar(used: Boolean) = window(70, 4, 2, used, t = 1909, b = 2319)
+        val ordinary = SemanticCaptureBoundary.windowSignature(listOf(app(true), bar(false)))
+        assertEquals("the bar has the keyboard", ordinary, SemanticCaptureBoundary.windowSignature(listOf(app(false), bar(true))))
+        assertEquals("the moment between the two", ordinary, SemanticCaptureBoundary.windowSignature(listOf(app(false), bar(false))))
+        assertEquals(41, SemanticCaptureBoundary.pageInUse(listOf(window(40, 1, 0, false), window(41, 1, 1, false), bar(true))).single { it.type == 1 && it.active && it.focused }.id)
+
+        val menu = listOf(app(false), window(44, 1, 3, false, t = 472, b = 622), bar(true))
+        assertEquals("the page, not the small menu over it", 41, SemanticCaptureBoundary.pageInUse(menu).single { it.type == 1 && it.active }.id)
+        val shade = listOf(app(false), bar(false), window(7, 3, 5, true))
+        assertEquals("Android's own panel is in use, not the page", shade, SemanticCaptureBoundary.pageInUse(shade))
+        val changing = listOf(app(false))
+        assertEquals("without the bar nothing is guessed", changing, SemanticCaptureBoundary.pageInUse(changing))
+        assertNotEquals("another page is another page", ordinary, SemanticCaptureBoundary.windowSignature(listOf(window(42, 1, 0, false), bar(true))))
+    }
+
     @Test fun theGripsOfSelectedWordsAreNotAnotherPage() {
         fun window(id: Int, l: Int, t: Int, r: Int, b: Int, active: Boolean = false) =
             com.cyclone.mobile.UiWindowSnapshot(id, "", 1, if (active) 0 else 1, active, active, com.cyclone.mobile.UiBounds(l, t, r, b))

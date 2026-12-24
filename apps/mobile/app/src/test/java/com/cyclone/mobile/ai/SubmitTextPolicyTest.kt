@@ -26,8 +26,25 @@ class SubmitTextPolicyTest {
         assertEquals("LOCAL_CONFIRMATION_REQUIRED", decision.reasonCode)
     }
 
+    @Test fun whatSomebodyTypedDoesNotMakeAMessageBoxASearchField() {
+        assertFalse(CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.FULL, "phone.submit_text",
+            field("com.whatsapp:id/entry", "Can you find the address?")).allowed)
+        assertFalse("a program in the address bar is no address", CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.FULL, "phone.submit_text",
+            field("com.android.chrome:id/url_bar", "javascript:alert(1)"), onlySearches = true).allowed)
+    }
+
     @Test fun guidedProfileNeverPressesEnter() {
         assertFalse(CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.GUIDED, "phone.submit_text", field("app:id/search")).allowed)
+    }
+
+    @Test fun enterOnASearchKeyIsFreeWhateverTheFieldIsCalled() {
+        val nameless = field("", "nijlpaard")
+        assertFalse(CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.BALANCED, "phone.submit_text", nameless).allowed)
+        assertTrue(CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.BALANCED, "phone.submit_text", nameless, onlySearches = true).allowed)
+        assertFalse("guided access still never presses Enter",
+            CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.GUIDED, "phone.submit_text", nameless, onlySearches = true).allowed)
+        assertFalse("the model can't say so itself", CycloneAiAccessPolicy.evaluate(CycloneAiAccessProfile.BALANCED, "phone.submit_text",
+            field("com.whatsapp:id/entry").put("onlySearches", true)).allowed)
     }
 
     @Test fun newToolsAreRegisteredAsMutating() {

@@ -131,8 +131,10 @@ object ClickGateIntercept {
         labels: List<String>,
         overlayState: OverlayChromeState,
         useRuntimeApproval: Boolean = true,
+        /** The phone saw that this is a search bar's own arrow or cross. */
+        onlySearches: Boolean = false,
     ): Decision {
-        val classified = GateClassifier.classify(action, labels) ?: return Decision(
+        val classified = GateClassifier.classify(action, labels).takeUnless { onlySearches } ?: return Decision(
             performClick = true,
             enterGate = false,
             gateClass = null,

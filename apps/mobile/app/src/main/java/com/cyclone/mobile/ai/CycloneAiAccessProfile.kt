@@ -128,12 +128,12 @@ object CycloneAiAccessPolicy {
         "card number",
     )
 
-    private val searchFieldWords = setOf("search", "zoek", "query", "url", "address", "omnibox", "location_bar", "find")
-
     fun evaluate(
         profile: CycloneAiAccessProfile,
         tool: String,
         params: JSONObject,
+        /** This Enter or button only looks something up ([com.cyclone.mobile.policy.SearchBar], or the app's own Search key). Told by the phone, never by the model. */
+        onlySearches: Boolean = false,
     ): CycloneAiAccessDecision {
         val target = semanticTarget(params)
         if (tool in setOf("phone.type", "phone.replace_text") && sensitiveFieldWords.any(target::contains)) {
@@ -142,7 +142,7 @@ object CycloneAiAccessPolicy {
                 "Cyclone stopped at a sensitive text field. Enter credentials or verification codes yourself.",
             )
         }
-        if (tool in setOf("phone.click", "phone.long_press", "phone.tap", "phone.double_tap", "phone.drag") && consequentialTargetWords.any(target::contains)) {
+        if (tool in setOf("phone.click", "phone.long_press", "phone.tap", "phone.double_tap", "phone.drag") && !onlySearches && consequentialTargetWords.any(target::contains)) {
             if (params.optBoolean("autofill_authorized") && LoginAutofillPolicy.isLoginSubmitLabel(target)) {
                 return CycloneAiAccessDecision(true, "LOGIN_AUTOFILL_AUTHORIZED", "User authorized login autofill.")
             }
@@ -152,7 +152,7 @@ object CycloneAiAccessPolicy {
             )
         }
         // The keyboard action key can send a message or submit a form. Only search and address fields submit freely.
-        if (tool == "phone.submit_text" && searchFieldWords.none(target::contains)) {
+        if (tool == "phone.submit_text" && (!onlySearches && !searchField(params) || com.cyclone.mobile.policy.SearchBar.runsCode(typed(params)))) {
             return denied(
                 "LOCAL_CONFIRMATION_REQUIRED",
                 "Cyclone stopped before pressing Enter in a field that may send or submit something.",
@@ -181,6 +181,11 @@ object CycloneAiAccessPolicy {
         }
         return CycloneAiAccessDecision(true, "PROFILE_ALLOWED", "Allowed by ${profile.displayName} access.")
     }
+
+    private fun typed(params: JSONObject): String = (params.optJSONObject("selector") ?: params).optString("text")
+
+    private fun searchField(params: JSONObject): Boolean =
+        com.cyclone.mobile.policy.SearchBar.named((params.optJSONObject("selector") ?: params).optString("resourceId"))
 
     private fun semanticTarget(params: JSONObject): String {
         val selector = params.optJSONObject("selector") ?: params

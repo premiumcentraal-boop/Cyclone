@@ -8,6 +8,12 @@ class OverlayChromeMachine(
     private val emit: (OverlayChromeEvent) -> Unit = OverlayChromeBus::publish,
     private val cycloneState: OverlayCycloneStateEffects = OverlayCycloneStateEffects.NoOp,
 ) {
+    companion object {
+        /** The owner's no to the question on screen: its cross. A stale tap that names a task is not one. */
+        fun saysNo(action: OverlayUserAction, state: OverlayChromeState, taskId: String?): Boolean =
+            action == OverlayUserAction.EXIT && state == OverlayChromeState.GATE && taskId == null
+    }
+
     @Volatile
     private var snapshot: OverlayChromeSnapshot = OverlayChromeSnapshot()
 

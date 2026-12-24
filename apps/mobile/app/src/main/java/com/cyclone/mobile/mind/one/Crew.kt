@@ -22,6 +22,8 @@ interface Crew {
     fun check(expect: Expect, score: Score): Verdict
     /** The DONE question: the careful yes across providers, or null when nobody answered. */
     fun done(score: Score, screen: StepScreen?): Double?
+    /** What the owner is about to be told, for the next [done]: a goal can ask to be told something. */
+    fun telling(answer: String?) = Unit
     /** Driver 9.3: what the phone itself logged of this run: each move and what it brought on screen, oldest first. */
     fun happened(): List<String> = emptyList()
     /** Takes back [moves] easy-to-undo moves (Back). */
@@ -70,11 +72,14 @@ class EngineCrew(
     override fun check(expect: Expect, score: Score): Verdict =
         look(false)?.let { ExpectCheck.check(expect, it, null, score.facts, settings) } ?: Verdict.UNKNOWN
 
+    @Volatile private var told: String? = null
+    override fun telling(answer: String?) { told = answer }
+
     override fun done(score: Score, screen: StepScreen?): Double? {
         val finished = score.plan?.milestones?.filter { it.state == MilestoneState.DONE }?.map { it.title }.orEmpty()
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
-        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened())
+        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told)
         return FusedBoard.doneRead(runCatching { doneBoard.ask(request) }.getOrDefault(emptyList()))
     }
 

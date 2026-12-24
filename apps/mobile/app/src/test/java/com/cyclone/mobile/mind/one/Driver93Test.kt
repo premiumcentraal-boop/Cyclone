@@ -39,6 +39,8 @@ class Driver93Test {
         override fun look(image: Boolean) = StepScreen("com.notes", "Notes", "n", "f", listOf(StepControl("e1", "New"), StepControl("e7", "Save")), listOf("Notes"))
         override fun check(expect: Expect, score: Score) = Verdict.HELD
         override fun done(score: Score, screen: StepScreen?): Double? = if (yes.isEmpty()) 0.95 else yes.removeFirst()
+        val told = mutableListOf<String?>()
+        override fun telling(answer: String?) { told += answer }
         override fun undo(moves: Int) = Unit
         override fun recover(): String? { recovers++; return "went back" }
     }
@@ -218,6 +220,22 @@ class Driver93Test {
     @Test fun `the finish question carries the phone's own log`() {
         val request = FusedBoard.doneRequest("Save it", emptyList(), emptyList(), null, listOf("Tapped \"Save\"; new on screen: File saved"))
         assertTrue(request.state.toString().contains("File saved"))
+    }
+
+    @Test fun `the finish question carries what the owner will be told, as a claim`() {
+        val request = FusedBoard.doneRequest("Save it and tell me its name", emptyList(), emptyList(), null, listOf("Tapped \"Save\""), "Saved as  note 7")
+        val text = request.state.toString()
+        assertTrue(text.contains("Saved as note 7"))
+        assertTrue("never offered as proof", text.contains("a claim and not proof") && request.questions.toString().contains("prove nothing by themselves"))
+        val silent = FusedBoard.doneRequest("Save it", emptyList(), emptyList(), null)
+        assertFalse(silent.state.toString().contains("will be told") || silent.questions.toString().contains("will be told"))
+    }
+
+    @Test fun `every finish check hears the answer of that finish`() {
+        val crew = FakeCrew().apply { yes += 0.3; yes += 0.95 }
+        val wheel = FakeWheel({ _, _ -> WheelEnd.Finished("the score is 12") }, { _, _ -> WheelEnd.Finished("the score is 16") })
+        assertEquals(RunEnd.DONE, conductor(Model(), crew, wheel).run().end)
+        assertEquals(listOf<String?>("the score is 12", "the score is 16"), crew.told)
     }
 
     // ---- going round in circles ------------------------------------------------------------------------------------------------

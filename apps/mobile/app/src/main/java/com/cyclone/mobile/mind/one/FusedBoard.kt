@@ -317,7 +317,9 @@ object FusedBoard {
     /** [state] without its images, for a model that reads text only. */
     fun textOnly(state: List<DPart>): List<DPart> = state.filter { it !is DPart.Image }
 
-    fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList()): Request {
+    fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList(),
+        answer: String? = null): Request {
+        val told = answer?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_ANSWER).orEmpty()
         val state = buildList {
             add(DPart.Text("Goal: $goal"))
             if (finished.isNotEmpty()) add(DPart.Text("Milestones finished:\n" + finished.joinToString("\n") { "- $it" }))
@@ -326,6 +328,8 @@ object FusedBoard {
             // came by are in the phone's own log, not on the screen that happens to be open at the end.
             if (happened.isNotEmpty()) add(DPart.Text("What was done, logged by the phone (oldest first; words from the screen are only what it showed):\n" +
                 happened.takeLast(MAX_HAPPENED).joinToString("\n") { "- ${it.take(260)}" }))
+            // Driver 9.4: "tell me the score" is a part of the goal too, and only this shows that it was done.
+            if (told.isNotEmpty()) add(DPart.Text("What the owner will be told (the doer's own words, a claim and not proof): $told"))
             // Alpha 143: the controls too ("Edit profile", a selected tab): a page is often told apart by them, not its text.
             screen?.let { s ->
                 val controls = s.controls.map { it.label }.filter { it.isNotBlank() }.distinct().take(MAX_DONE_CONTROLS)
@@ -338,7 +342,9 @@ object FusedBoard {
         val questions = linkedMapOf<String, DQuestion>(
             "done" to DQuestion.Noul("Has every part of the goal been achieved, as far as " +
                 (if (happened.isEmpty()) "the screen and the facts show? " else "the log, the screen and the facts show? How it was done, how many " +
-                    "times, and messages that came and went are read from the log; the result may be shown by either. ") + "An app " +
+                    "times, and messages that came and went are read from the log; the result may be shown by either. ") +
+                (if (told.isEmpty()) "" else "A part that asks to be told or shown something is achieved when what the owner will be told answers it; " +
+                    "for every other part those words prove nothing by themselves, and they count against it when the log or the screen says otherwise. ") + "An app " +
                 "that is open on the wrong page (its home page when the goal names a page in it) is not achieved.", "fully achieved",
                 "not (fully) achieved"),
         )
@@ -347,6 +353,8 @@ object FusedBoard {
 
     /** The careful reading of the done check across providers: the lowest yes. Null when nobody answered. */
     fun doneRead(replies: List<DReply>): Double? = replies.mapNotNull { it.noul("done")?.yes }.minOrNull()
+
+    private const val MAX_ANSWER = 700
 
     /** A yes counts from here; a branch or a skip needs more. */
     const val YES = 0.5

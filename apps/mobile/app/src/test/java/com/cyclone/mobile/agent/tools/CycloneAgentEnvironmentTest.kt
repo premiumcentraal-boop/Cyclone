@@ -249,6 +249,24 @@ class CycloneAgentEnvironmentTest {
         assertNotNull(com.cyclone.mobile.ai.CookieInterruptionPolicy().next(page, "open reddit.com and login for me"))
     }
 
+    @Test fun enterOnSomethingThatIsNoTextBoxIsRefusedWithoutAskingAnybody() {
+        val before = observation("obs-1", "home", "fp-1", "A suggestion")
+        val runtime = object : CycloneAgentRuntimePort by FakeRuntime(before, null) {
+            var asked = 0
+            override fun policyFailure(tool: String, params: JSONObject): AgentFailure? { asked += 1; return null }
+        }
+        val env = CycloneAgentEnvironment(runtime)
+        env.observe("open the page")
+        val result = env.act("phone.submit_text", JSONObject().put("elementId", elementId(before)), "open the page")
+        assertFalse(result.executorInvoked)
+        assertEquals(AgentFailureClass.TARGET_NOT_FOUND, result.errorClass)
+        assertEquals("the owner's approval is never reached", 0, runtime.asked)
+        before.elements.values.single().evidence.put("editable", true)
+        env.observe("open the page")
+        env.act("phone.submit_text", JSONObject().put("elementId", elementId(before)), "open the page")
+        assertEquals("a text box still goes through the check", 1, runtime.asked)
+    }
+
     @Test fun executorSuccessWithoutSemanticChangeRemainsUnverifiedAndUnlearned() {
         val before = observation("obs-1", "home", "fp-1")
         val runtime = FakeRuntime(before, observation("obs-2", "home", "fp-1"))
