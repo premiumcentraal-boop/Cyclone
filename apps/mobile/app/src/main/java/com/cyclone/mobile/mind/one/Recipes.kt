@@ -78,10 +78,13 @@ class RouteRecorder(private val screen: () -> AgentPageCard?, private val appLab
         val inputs = conversation.all().filterIsInstance<MindMessage.Assistant>()
             .flatMap { it.toolCalls }.filter { it.name == "type_text" }
             .mapNotNull { it.argumentsJson()?.optString("text")?.trim()?.takeIf(String::isNotEmpty) }
+        // A control's name is kept with single spaces, so what was typed is compared that way too.
         return saved.filterNot { move ->
-            inputs.any { value -> move.name.contains(value, ignoreCase = true) }
+            inputs.any { value -> plain(move.name).contains(plain(value), ignoreCase = true) }
         }
     }
+
+    private fun plain(text: String) = text.replace(Regex("\\s+"), " ").trim()
 
     private fun privatePage(page: AgentPageCard): Boolean =
         page.packageName.isBlank() || Pilot.keepOff(page.packageName, app(page)) ||
@@ -146,6 +149,15 @@ object Recipes {
      */
     fun key(goal: String): String = Replay.keyOf(goal).split(' ').filter { it.isNotBlank() && it !in FILLER }.joinToString(" ")
 
+    /**
+     * Driver 9.7: a route is found by a fingerprint of the request. The request often holds what is typed ("search for ..."),
+     * and a route promises to keep none of that; the fingerprint finds it again and can't be read.
+     */
+    fun routeKey(goal: String): String = routed(key(goal))
+    private fun routed(key: String): String = if (key.isBlank() || key.startsWith(ROUTE)) key else ROUTE +
+        java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+    private const val ROUTE = "route:"
+
     private val FILLER = setOf("my", "mijn", "the", "het", "de", "a", "an", "een", "please", "alstublieft", "to", "naar", "for", "voor",
         "on", "op", "in", "of", "van", "me", "mij")
 
@@ -170,17 +182,19 @@ object Recipes {
               moves: List<RouteMove> = emptyList()): Map<String, BookEntry> {
         if (score.goals.size != 1) return book
         val goal = score.goals.single().text
-        val k = key(goal)
-        val old = book[k]
-        val next = if (moves.isNotEmpty() || score.events.any { it.kind == "wheel" }) {
+        val plain = key(goal)
+        val wheel = moves.isNotEmpty() || score.events.any { it.kind == "wheel" }
+        val old = book[plain] ?: book[routeKey(goal)]
+        val k = if (old is Route || old == null && wheel) routeKey(goal) else plain
+        val next = if (wheel) {
             // Do not persist the original request in a route or normalize contact details into an unredacted key.
-            if (end == RunEnd.DONE && moves.isNotEmpty() && k.isNotBlank() && MindRedaction.scrubText(k) == k &&
+            if (end == RunEnd.DONE && moves.isNotEmpty() && plain.isNotBlank() && MindRedaction.scrubText(plain) == plain &&
                 MindRedaction.scrubText(goal) == goal && '@' !in goal && !phone.containsMatchIn(goal))
-                Route(k, moves.take(RouteMove.LIMIT), (old?.runs ?: 0) + 1, atMs)
+                Route(routeKey(goal), moves.take(RouteMove.LIMIT), (old?.runs ?: 0) + 1, atMs)
             else null
         } else compile(score, end, atMs, old as? Recipe)
         return when {
-            next != null -> (book + (k to next)).entries.sortedByDescending { it.value.updatedAtMs }
+            next != null -> (book - k + (next.key to next)).entries.sortedByDescending { it.value.updatedAtMs }
                 .take(MAX).associate { it.key to it.value }
             old is Route -> if (usedRecipe && (end == RunEnd.FAILED || end == RunEnd.UNCONFIRMED)) book - k else book
             usedRecipe || end == RunEnd.FAILED || end == RunEnd.UNCONFIRMED -> book - k
@@ -215,8 +229,9 @@ object Recipes {
                     RouteMove.of(m.optString("tool"), m.optString("app"), m.optString("name"),
                         m.optString("role"), m.optString("direction"))
                 }
-                if (moves.isEmpty() || MindRedaction.scrubText(k) != k || '@' in k || phone.containsMatchIn(k)) null
-                else k to Route(k, moves, runs, at)
+                if (moves.isEmpty() || !k.startsWith(ROUTE) && (MindRedaction.scrubText(k) != k || '@' in k || phone.containsMatchIn(k))) null
+                // One saved with the request in plain words (5.4.0-rc.2 to rc.6) gets its fingerprint here.
+                else routed(k).let { it to Route(it, moves, runs, at) }
             }
             else -> null
         }

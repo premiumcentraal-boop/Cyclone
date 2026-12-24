@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC6 (530), Driver 9.6
+# Cyclone 5.4.0 RC7 (531), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -16,6 +16,12 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   mountains, looked up on three pages, was doubted, done over and reported as "please check". The phone now says of every
   figure and name in the answer on which page it stood, and also when a figure stood nowhere.
 - **Type a change while a task runs.** The mark on the working card opens the Ask bar over any app; there it could only be spoken.
+- **A floating video is no longer mistaken for the page.** With a small YouTube window over the Play Store, two of three screens
+  were read as YouTube's, and moves on the store page were refused. The app that fills the screen is the page.
+- **The same answer is not looked up over and over.** When the final check stays in doubt and Cyclone comes back with the same
+  figures, it says so after two more looks. One task went on for four minutes with an answer it already had.
+- **A remembered route keeps no words of the request.** An independent review found that the request itself, with what was
+  typed in it, stood in the route file. It is now a fingerprint, also for routes that were saved before.
 - **A limit is not a refusal.** "See how long the drive takes. Do not start navigation." was read as "do nothing", because a "not"
   and a "start" stood somewhere in it, and the request vanished. Only a request that is a "don't" from start to end is left alone.
 - **A short answer is always shown.** An answer the phone knows at once was ready before the Ask bar had opened, and was then skipped.

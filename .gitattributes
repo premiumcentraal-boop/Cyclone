@@ -1,0 +1,2 @@
+# Its bytes are checked before the native library is built.
+apps/mobile/app/src/main/cpp/cactus/cactus.h text eol=lf

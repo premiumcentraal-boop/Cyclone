@@ -102,6 +102,25 @@ class Driver93Test {
         assertEquals(listOf("", "Directions"), recorder.forBook(talk).map { it.name })
     }
 
+    @Test fun `the route book keeps neither the request nor what was typed`() {
+        val page = routePage("Cedar Trail", "Directions")
+        val recorder = RouteRecorder({ page }, { "Maps" })
+        val talk = MindConversation(listOf(MindMessage.Assistant("", listOf(
+            MindToolCall("c", "type_text", JSONObject().put("text", "cedar  trail ").toString())))))
+        recorder.beginTurn()
+        recorder.moved("tap", "Tapped e1 \"Cedar Trail\"", true)
+        recorder.moved("tap", "Tapped e2 \"Directions\"", true)
+        val score = Score("r", Difficulty.MIND, listOf(GoalVersion(1, "Search for cedar trail", 0, true))).event("wheel", "x", 1)
+        val book = Recipes.after(emptyMap(), score, RunEnd.DONE, 1, false, recorder.forBook(talk))
+        val file = Recipes.encode(book).toString()
+        assertEquals(file, false, file.contains("cedar", ignoreCase = true))
+        assertEquals("Directions", (Recipes.decode(JSONArray(file)).getValue(Recipes.routeKey("search for the cedar trail")) as Route).moves.single().name)
+        // A file from an earlier build loses the words the first time it is read, and is still found.
+        val old = JSONArray(file).also { it.getJSONObject(0).put("key", "search cedar trail") }
+        assertEquals(book, Recipes.decode(old))
+        assertEquals("a missed route is dropped", emptyMap<String, BookEntry>(), Recipes.after(book, score, RunEnd.UNCONFIRMED, 2, true, emptyList()))
+    }
+
     private fun routePage(vararg names: String) = AgentPageCard("obs", 1, true, 1, "sample.notes", null,
         "page", "structure", "content", "fingerprint", JSONObject(), JSONObject().put("text", "hidden page"),
         JSONObject(), names.mapIndexed { i, name ->
@@ -122,7 +141,7 @@ class Driver93Test {
             wheelFirst = true, recorder = recorder).run()
         assertEquals(RunEnd.DONE, first.end)
         val book = Recipes.after(emptyMap(), first.score, first.end, 1, false, recorder.moves)
-        val route = Recipes.decode(Recipes.encode(book)).getValue(Recipes.key("Write a note")) as Route
+        val route = Recipes.decode(Recipes.encode(book)).getValue(Recipes.routeKey("Write a note")) as Route
         assertEquals("New", route.moves.single().name)
         assertEquals("button", route.moves.single().role)
         for (end in listOf(RunEnd.UNCONFIRMED, RunEnd.FAILED, RunEnd.STOPPED, RunEnd.GAVE_UP, RunEnd.CANCELLED, RunEnd.PAUSED)) {

@@ -31,6 +31,21 @@ class SeenTextTest {
         assertEquals("a part of a longer number is not that number", listOf("967: ${SeenText.NOWHERE}"), three().proof("It is 967 m."))
     }
 
+    @Test fun oneFigureOfTwoThingsIsShownForBoth() {
+        val seen = SeenText().apply {
+            read("Store", emptyList(), listOf("Red Browser", "Average rating 4.8 stars"))
+            read("Store", emptyList(), listOf("Blue Browser", "Star rating: 4,8"))
+        }
+        val said = seen.proof("Red and Blue Browser are both rated 4.8.").first { it.startsWith("4.8") }
+        assertTrue(said, "Red Browser" in said && "Blue Browser" in said)
+    }
+
+    @Test fun theSameFiguresToldAgainAreTheSameAnswer() {
+        assertTrue(SeenText.sameFigures("A is 4.7, B is 4.8", "Highest: B with 4,8; A has 4.7."))
+        assertFalse(SeenText.sameFigures("A is 4.7", "A is 4.7, B is 4.8"))
+        assertFalse("words alone say nothing", SeenText.sameFigures("Saved the note", "Saved the note"))
+    }
+
     @Test fun oneFigureHasManySpellings() {
         listOf("4,805.59", "4.805,59", "4805.59", "4805,59").forEach { assertEquals(it, "4805.59", SeenText.plain(it)) }
         listOf("10,368", "10.368", "10\u202f368", "10368").forEach { assertEquals(it, "10368", SeenText.plain(it)) }

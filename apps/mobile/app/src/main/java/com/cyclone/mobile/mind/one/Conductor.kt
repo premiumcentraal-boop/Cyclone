@@ -219,6 +219,7 @@ class Conductor(
     private var doubtedFinishes = 0
     /** The moves made when a finish was last doubted. */
     private var movesAtDoubt = 0
+    private var doubtedAnswer: String? = null
     /** The controls the mind was shown last, so a ref it answers with is tied to the words it saw there. */
     private var shown: Map<String, String> = emptyMap()
     private var replans = 0
@@ -933,7 +934,10 @@ class Conductor(
             }
             score = score.event("done_doubt", why, clock())
             // Driver 9.5: two doubts about an early finish ended a run that had gone back to work and was still at it.
-            if (doubtedFinishes > 0 && crew.movesDone() - movesAtDoubt >= WORKED_ON) breaker.workedOn()
+            // Driver 9.7: but the same figures told again are the same finish. A right answer was looked up anew for four minutes.
+            if (doubtedFinishes > 0 && crew.movesDone() - movesAtDoubt >= WORKED_ON &&
+                !com.cyclone.mobile.mind.SeenText.sameFigures(answer, doubtedAnswer)) breaker.workedOn()
+            doubtedAnswer = answer
             movesAtDoubt = crew.movesDone()
             doubtedFinishes++
             if (!breaker.doneDoubt()) {
@@ -968,7 +972,7 @@ class Conductor(
     private fun startAtWheel(trigger: String, reason: String, notes: List<String> = emptyList()) {
         // The wheel looks for itself, so this briefing carries the task and not a screen that is read again right away.
         val advice = route?.takeIf {
-            trigger == "start" && !usedRoute && score.goals.size == 1 && it.key == Recipes.key(score.goal.text)
+            trigger == "start" && !usedRoute && score.goals.size == 1 && it.key == Recipes.routeKey(score.goal.text)
         }
         val brief = brief(WakeKind.WHEEL, trigger, reason, screen = false, notes = notes + listOfNotNull(advice?.note()))
         if (advice != null) {

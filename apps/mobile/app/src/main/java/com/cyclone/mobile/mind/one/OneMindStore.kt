@@ -25,7 +25,7 @@ object OneMindStore {
 
     /** Plan 75 alpha 148: recipes saved under the old key (the exact words) still replay. */
     fun recipe(context: Context, goal: String): BookEntry? = recipes(context).let { book ->
-        book[Recipes.key(goal)] ?: book[com.cyclone.mobile.mind.decide.Replay.keyOf(goal)]
+        book[Recipes.key(goal)] ?: book[Recipes.routeKey(goal)] ?: book[com.cyclone.mobile.mind.decide.Replay.keyOf(goal)]
     }
 
     /** A finished run updates the book: a verified run writes its recipe, a miss on one drops it. */
@@ -34,11 +34,13 @@ object OneMindStore {
         runCatching {
             val before = recipes(context)
             val after = Recipes.after(before, score, end, System.currentTimeMillis(), usedRecipe, moves)
-            if (after != before) {
-                val f = file(context)
+            val f = file(context)
+            val text = Recipes.encode(after).toString()
+            // Also when only the way it is written changed: an older file can hold a request in plain words.
+            if (after != before || f.isFile && f.readText() != text) {
                 f.parentFile?.mkdirs()
                 val temp = File(f.parentFile, f.name + ".tmp")
-                temp.writeText(Recipes.encode(after).toString())
+                temp.writeText(text)
                 if (!temp.renameTo(f)) { f.delete(); temp.renameTo(f) }
             }
         }

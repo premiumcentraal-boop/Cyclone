@@ -93,6 +93,8 @@ class CycloneAccessibilityService : AccessibilityService() {
         val owner = (0 until listed.size()).firstOrNull { i -> listed.valueAt(i).any { it.id == event.windowId } }
         val window = owner?.let { listed.valueAt(it).first { window -> window.id == event.windowId } }
         if (window?.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return
+        // A floating video plays on all the time; where it stands is part of the window signature.
+        if (window?.isInPictureInPictureMode == true) return
         if (window != null && owner != null) {
             // Alpha 109: the status bar and the closed notification shade tick all the time; they are not the task's screen.
             val siblings = listed.valueAt(owner)
@@ -599,7 +601,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         val roots = listed.associate { it.id to it.root }
         val ordered = TaskSurfaceWindows.ordered(listed.map { window ->
             TaskSurfaceWindows.Window(window.id, window.type, roots[window.id]?.packageName?.toString().orEmpty(),
-                window.layer, window.isActive, window.isFocused)
+                window.layer, window.isActive, window.isFocused, window.isInPictureInPictureMode)
         }, active?.windowId)
         ordered.firstNotNullOfOrNull { roots[it.id] }?.let { return it }
         // OEM fallback only when enumeration is unavailable. Never use Cyclone's untyped overlay root.

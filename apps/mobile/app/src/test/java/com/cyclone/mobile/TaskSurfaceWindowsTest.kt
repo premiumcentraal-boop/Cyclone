@@ -60,6 +60,12 @@ class TaskSurfaceWindowsTest {
         assertFalse(TaskSurfaceWindows.includeSibling(2, "keyboard", chrome.packageName))
     }
 
+    @Test fun aFloatingVideoIsNeverTheTasksPage() {
+        val video = TaskSurfaceWindows.Window(5, 1, "video.app", 40, active = true, focused = true, floating = true)
+        assertEquals("even when Android calls it the active one", chrome, TaskSurfaceWindows.primary(listOf(video, chrome), video.id))
+        assertEquals("over the home screen of one that can't be read, there is nothing else", video, TaskSurfaceWindows.primary(listOf(video), video.id))
+    }
+
     @Test
     fun aDialogAboveItsActivityComesFirstEvenWhileCyclonesOverlayHasFocus() {
         // Settings › Screen timeout: the radio dialog (layer 22) over Display settings (layer 21); Cyclone's overlay

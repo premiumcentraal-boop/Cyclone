@@ -14,7 +14,9 @@ object TaskSurfaceWindows {
         return NodePath(windowId, children)
     }
     data class Window(val id: Int, val type: Int, val packageName: String, val layer: Int,
-        val active: Boolean = false, val focused: Boolean = false)
+        val active: Boolean = false, val focused: Boolean = false,
+        /** A small floating video (picture in picture): it lies over the task's page and is never that page. */
+        val floating: Boolean = false)
 
     fun primary(windows: List<Window>, activeRootId: Int?): Window? = ordered(windows, activeRootId).firstOrNull()
 
@@ -26,9 +28,10 @@ object TaskSurfaceWindows {
      */
     fun ordered(windows: List<Window>, activeRootId: Int?): List<Window> {
         val applications = windows.filter { it.type == 1 && it.packageName.isNotBlank() && it.packageName != "com.android.systemui" }
-        val active = applications.filter { it.id == activeRootId }
-        return active + applications.filter { it.id != activeRootId }
-            .sortedWith(compareByDescending<Window> { it.active || it.focused }.thenByDescending { it.layer })
+        // Driver 9.7: Android can call a floating video the active window while another app fills the screen. Two of three
+        // screens of a store page were then read, named and touched as the video app's.
+        return applications.sortedWith(compareBy<Window> { it.floating }.thenByDescending { it.id == activeRootId }
+            .thenByDescending { it.active || it.focused }.thenByDescending { it.layer })
     }
 
     fun includeSibling(type: Int, packageName: String, hostPackage: String): Boolean =

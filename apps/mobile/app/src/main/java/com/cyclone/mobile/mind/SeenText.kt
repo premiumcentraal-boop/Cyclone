@@ -11,7 +11,8 @@ package com.cyclone.mobile.mind
 class SeenText {
     private data class Line(val where: String, val text: String, val before: String)
 
-    private val lines = LinkedHashSet<Line>()
+    private val lines = mutableListOf<Line>()
+    private val known = HashSet<String>()
     private val figures = HashMap<String, MutableList<Line>>()
     private var address: Pair<String, String>? = null
 
@@ -19,13 +20,16 @@ class SeenText {
     @Synchronized fun read(app: String, fields: Collection<String>, texts: List<String>) {
         (fields + texts).firstOrNull { ADDRESS.matches(it.trim()) }?.let { address = app to it.trim().removePrefix("https://").removePrefix("www.").take(90) }
         // A browser hides its address while the page scrolls: the last one seen still holds there.
-        val where = address?.takeIf { it.first == app }?.let { "$app, ${it.second}" } ?: app
+        val page = address?.takeIf { it.first == app }?.second
+        // Without an address the first words on the page tell best which one it is.
+        val where = app + (page ?: texts.firstOrNull { t -> t.count(Char::isLetter) >= 3 }?.take(60)?.let { "page with \"$it\"" })?.let { ", $it" }.orEmpty()
         var before = ""
         for (text in texts) {
             if (lines.size >= MAX_LINES) return
             val line = Line(where, text.take(MAX_LINE), before.take(60))
             before = text
-            if (!lines.add(line)) continue
+            if (!known.add("$app\n$page\n${line.text}")) continue
+            lines += line
             for (figure in figuresIn(line.text)) figures.getOrPut(figure.second) { mutableListOf() }.let { if (it.size < 12 && line !in it) it += line }
         }
     }
@@ -33,29 +37,33 @@ class SeenText {
     /** What of [answer] the phone read, one line for each figure and name; empty when there is nothing in it to check. */
     @Synchronized fun proof(answer: String): List<String> {
         val about = words(answer)
-        fun best(found: List<Line>): Line? = found.maxByOrNull { l -> words(l.where + " " + l.before + " " + l.text).count { it in about } }
+        // One figure can belong to two things (both rated 4.8), so the two places that fit the answer best are named.
+        fun best(found: List<Line>): List<Line> = found.sortedByDescending { l -> words(l.where + " " + l.before + " " + l.text).count { it in about } }
+            .distinctBy { it.where }.take(2)
         val out = LinkedHashMap<String, String>()
         for ((shown, key) in figuresIn(answer).take(MAX_CHECKED)) out.getOrPut(shown) { say(shown, best(figures[key].orEmpty())) }
         for (name in namesIn(answer)) {
             if (out.size >= MAX_CHECKED) break
             val whole = Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(name) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
             // Only a name that was found is worth a line: the answer may well call something by another word than the page did.
-            best(lines.filter { whole.containsMatchIn(it.text) || whole.containsMatchIn(it.where.replace('_', ' ')) })?.let { out.getOrPut(name) { say(name, it) } }
+            best(lines.filter { whole.containsMatchIn(it.text) || whole.containsMatchIn(it.where.replace('_', ' ')) }).take(1).takeIf { it.isNotEmpty() }?.let { out.getOrPut(name) { say(name, it) } }
         }
         return out.values.toList()
     }
 
-    private fun say(what: String, line: Line?): String {
-        if (line == null) return "$what: $NOWHERE"
+    private fun say(what: String, found: List<Line>): String =
+        "$what: " + if (found.isEmpty()) NOWHERE else found.joinToString("; also ") { place(what, it) }
+
+    private fun place(what: String, line: Line): String {
         val at = line.text.indexOf(what, ignoreCase = true).coerceAtLeast(0)
         val part = line.text.substring((at - 50).coerceAtLeast(0), (at + what.length + 50).coerceAtMost(line.text.length)).trim()
         // In a table the name of a value is the line before it.
-        return "$what: ${line.where}: \"" + (if (part.length < 40 && line.before.isNotBlank()) "${line.before} / " else "") + "$part\""
+        return "${line.where}: \"" + (if (part.length < 40 && line.before.isNotBlank()) "${line.before} / " else "") + "$part\""
     }
 
     companion object {
         const val NOWHERE = "on no screen the phone read as text (it can be worked out, rounded, or seen in a picture)"
-        private const val MAX_LINES = 6_000
+        private const val MAX_LINES = 8_000
         private const val MAX_LINE = 600
         private const val MAX_CHECKED = 14
         private val ADDRESS = Regex("(?i)(?:https?://)?(?:[\\w-]+\\.)+[a-z]{2,}(?:/\\S*)?")
@@ -77,6 +85,12 @@ class SeenText {
             // Three digits after the only kind of separator: thousands. Otherwise the last one is the decimal point.
             val decimal = if (kinds == 1 && f.length - last - 1 == 3) -1 else last
             return buildString { f.forEachIndexed { i, c -> if (c.isDigit()) append(c) else if (i == decimal) append('.') } }
+        }
+
+        /** The same figures, and some: two answers that say the same. */
+        fun sameFigures(one: String?, other: String?): Boolean {
+            val a = figuresIn(one.orEmpty()).map { it.second }.toSet()
+            return a.isNotEmpty() && a == figuresIn(other.orEmpty()).map { it.second }.toSet()
         }
 
         /** Words with a capital, but not a lone one that only begins a sentence. */
