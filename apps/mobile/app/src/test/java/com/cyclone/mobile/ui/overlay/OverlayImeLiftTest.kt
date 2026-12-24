@@ -66,6 +66,8 @@ class OverlayImeLiftTest {
         assertEquals(158, OverlayImeLift.windowY(true, 0, closed, 80, 78, 24))
         // Keyboards that end above the navigation bar use the same screen-space origin.
         assertEquals(900, OverlayImeLift.dockedHeight(1080, 2400, 0, 1500, 1080, 2320, 80))
+        // Read on a phone that tells this window nothing about its strip (height 0): the keyboard is 1580-2337 of 2400.
+        assertEquals(820, OverlayImeLift.dockedHeight(1080, 2400, 0, 1580, 1080, 2337, 0))
     }
 
     @Test fun floatingAndUndockedKeyboardsDoNotLiftComposer() {

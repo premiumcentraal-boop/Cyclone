@@ -117,6 +117,19 @@ data class Profile(
         val MIND = Profile(Difficulty.MIND, null, null, null, reviews = true, compacts = true, streams = false)
         val FLASH = Profile(Difficulty.FLASH, maxReplans = 3, maxSteps = 12, maxSurprises = 2, reviews = false, compacts = false, streams = true,
             barrierReview = true, glances = true)
+
+        /**
+         * 5.4: a light request drives itself from the first turn too, with the model the owner chose. It used to be planned by
+         * another model and carried out by the small ones: a look-up lost 25 of its 63 seconds to steps they doubted, while the
+         * same kind of question at the wheel lost none. Only a Lab arm that measures that way still runs it.
+         */
+        fun of(light: Boolean, lab: Boolean): Profile = if (light && lab) FLASH else MIND
+
+        /** A light run starts folded. It opens its card when it was handed over, or turns out not to be that light. */
+        fun opensCard(profile: Profile, now: Difficulty, workedMs: Long): Boolean =
+            if (profile.difficulty == Difficulty.FLASH) now == Difficulty.MIND else workedMs >= LIGHT_MS
+
+        private const val LIGHT_MS = 8_000L
     }
 }
 

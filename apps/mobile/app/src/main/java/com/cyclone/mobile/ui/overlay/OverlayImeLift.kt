@@ -12,10 +12,14 @@ internal object OverlayImeLift {
     /** How long the Ask bar takes to glide to its new height when the keyboard opens or closes (the keyboard's own). */
     const val GLIDE_MS = 280L
 
+    // A docked keyboard ends above Android's own strip. That strip's height is not always told to an overlay window (0 on some
+    // phones), and the bar then stayed behind the keyboard: any strip Android has fits in this share of the screen.
+    private const val STRIP_SHARE = .08f
+
     /** Only docked IME windows can occlude the full bottom composer; floating IMEs do not lift it. */
     fun dockedHeight(screenWidth: Int, screenBottom: Int, left: Int, top: Int, right: Int,
         bottom: Int, navigationBottom: Int): Int =
-        if (right - left >= screenWidth * .8f && bottom >= screenBottom - navigationBottom - 2 &&
+        if (right - left >= screenWidth * .8f && bottom >= screenBottom - maxOf(navigationBottom + 2, (screenBottom * STRIP_SHARE).toInt()) &&
             top in 1 until screenBottom) (screenBottom - top).coerceAtLeast(0) else 0
 
     fun resolvedHeight(insetHeight: Int, dockedHeight: Int): Int = maxOf(0, insetHeight, dockedHeight)

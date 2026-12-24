@@ -1036,7 +1036,7 @@ object MindMissions {
         val line = com.cyclone.mobile.mind.one.AndroidMinds.owner(owner, run::cancelled,
             steers = { buildList { while (true) add(run.steers.poll() ?: break) } },
             messages = { drainOwnerMessages(run) }, paused = { run.paused })
-        val profile = if (run.flash) com.cyclone.mobile.mind.one.Profile.FLASH else com.cyclone.mobile.mind.one.Profile.MIND
+        val profile = com.cyclone.mobile.mind.one.Profile.of(light = run.flash, lab = run.mission.lab != null)
         // Plan 42 → 69: the Instant run's baton becomes the Score itself, so a promotion keeps the same run.
         val start = savedScore ?: run.handover?.let { baton ->
             com.cyclone.mobile.mind.one.Score.start(run.id, profile.difficulty, run.mission.goal, started).event("instant", baton.take(240), started)
@@ -1054,7 +1054,7 @@ object MindMissions {
         val listener = object : com.cyclone.mobile.mind.one.ConductorListener {
             override fun onScore(score: com.cyclone.mobile.mind.one.Score) {
                 // Plan 70: a Flash run handed to the Mind grows into its card (once; the owner can fold it again).
-                if (run.flash && run.front && !grown && score.difficulty == com.cyclone.mobile.mind.one.Difficulty.MIND) {
+                if (run.flash && run.front && !grown && com.cyclone.mobile.mind.one.Profile.opensCard(profile, score.difficulty, worked())) {
                     grown = true
                     OverlayChromeRuntime.missionGrow(run.taskId)
                 }
@@ -1106,7 +1106,7 @@ object MindMissions {
         }
         // Plan 75 alpha 147: a Flash run's first officer is the fast model (DeepSeek Flash by default); it plans, consults and
         // checks barriers, and the captain re-plans. A Mind run has none.
-        val officer = if (run.flash) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),
+        val officer = if (profile.difficulty == com.cyclone.mobile.mind.one.Difficulty.FLASH) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),
             "First officer", false, "low", trace, run.cancellation, run.fence, cancelled = run::cancelled) else null
         val conductor = com.cyclone.mobile.mind.one.Conductor(run.id, run.mission.goal, profile, crew, brain, line, wheel, compactor, breaker,
             ledger, listener, situation = { situation }, start = start, resumed = resume?.conversation, opening = opening,

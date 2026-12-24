@@ -430,7 +430,7 @@ private fun ComposerPanel(
     // The whisper's last moment (a hop, or a few words), held for its own time, then the Ask bar again.
     val latestEnding by RunPresentation.ending.collectAsState()
     var shownEnding by remember { mutableStateOf<RunPresentation.Ending?>(null) }
-    var seenEnding by remember { mutableStateOf(RunPresentation.ending.value?.seq ?: 0L) }
+    var seenEnding by remember { mutableStateOf(RunPresentation.seenBefore(RunPresentation.ending.value, RunPresentation.nowMs())) }
     LaunchedEffect(latestEnding?.seq) {
         val e = latestEnding ?: return@LaunchedEffect
         if (e.seq == seenEnding) return@LaunchedEffect

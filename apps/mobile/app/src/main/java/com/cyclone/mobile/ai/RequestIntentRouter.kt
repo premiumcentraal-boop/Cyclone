@@ -78,9 +78,6 @@ object RequestIntentRouter {
             "messages|inbox|downloads?|apps?|wi[- ]?fi|bluetooth)\\b|\\bon\\s+(?:my|this)\\s+(?:phone|device)\\b",
     )
 
-    /** "Don't open the camera": something not to do is no assignment. "Find X, and don't buy it" starts with one. */
-    private val notToDo = Regex("^(?:please\\s+)?(?:don'?t|don’t|do\\s+not|never|niet|nooit)\\b")
-
     /** "Make it shorter", "and in Dutch?": it only means something after what was just said. */
     private val refersBack = Regex("\\b(?:it|that|this|those|these|them|again|instead|shorter|longer|simpler)\\b")
 
@@ -255,7 +252,7 @@ object RequestIntentRouter {
         // 5.4: a request of its own goes where the floating bar sends it. The router there answers or acts, with the same questions
         // before Send, Pay and Delete. This page used to talk about "find a picture of X and save it" and never do it.
         val words = normalized.split(" ").size
-        if (!hasAttachment && words >= 3 && !notToDo.containsMatchIn(normalized) && !(talking && (words <= 4 || words <= 8 && refersBack.containsMatchIn(normalized)))) {
+        if (!hasAttachment && words >= 3 && !com.cyclone.mobile.mind.local.LocalInstantPlan.asksForNothing(text) && !(talking && (words <= 4 || words <= 8 && refersBack.containsMatchIn(normalized)))) {
             return phone(
                 confidence = RequestIntentConfidence.MEDIUM,
                 reason = "A request of its own: Cyclone's own router decides whether to answer or to act.",

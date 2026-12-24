@@ -79,6 +79,14 @@ class RunPresentationTest {
     }
 
     @Test
+    fun aBarThatOpensOutOfItsBallStillSaysTheAnswer() {
+        val answer = RunPresentation.Ending(7, true, "It's 14:05.", atMs = 10_000)
+        assertEquals("nothing was said yet", 0L, RunPresentation.seenBefore(null, 10_000))
+        assertEquals("said just before the bar was drawn: still to be shown", 6L, RunPresentation.seenBefore(answer, 10_300))
+        assertEquals("an old one never comes back", 7L, RunPresentation.seenBefore(answer, 60_000))
+    }
+
+    @Test
     fun aDiversionWithNothingToUnfoldIsQuiet() {
         val bare = PlanDiversion(2, steered = false, reason = null, earlier = emptyList(), dropped = emptyList(),
             next = listOf(MindPlanStep("Open Gmail", "doing")), done = 1)

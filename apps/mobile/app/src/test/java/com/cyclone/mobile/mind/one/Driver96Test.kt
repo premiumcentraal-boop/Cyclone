@@ -14,6 +14,16 @@ import org.junit.Test
 
 /** Driver 9.6: a hard count of new files, a card that says what is being done, and an honest word for "done, not proved". */
 class Driver96Test {
+    @Test fun aLightRequestDrivesItselfToo() {
+        assertEquals(Profile.MIND, Profile.of(light = true, lab = false))
+        assertEquals(Profile.MIND, Profile.of(light = false, lab = true))
+        assertEquals("only the Lab still measures the old way", Profile.FLASH, Profile.of(light = true, lab = true))
+        assertFalse("done in a few seconds: it stays small", Profile.opensCard(Profile.MIND, Difficulty.MIND, 5_000))
+        assertTrue("longer than that: the owner sees what it does", Profile.opensCard(Profile.MIND, Difficulty.MIND, 9_000))
+        assertFalse(Profile.opensCard(Profile.FLASH, Difficulty.FLASH, 60_000))
+        assertTrue(Profile.opensCard(Profile.FLASH, Difficulty.MIND, 2_000))
+    }
+
     @Test fun oneFileOnThreeShelvesIsOneFile() {
         val c = NewFileCount()
         assertEquals(0, c.count())

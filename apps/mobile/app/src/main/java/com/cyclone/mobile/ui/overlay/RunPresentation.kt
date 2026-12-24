@@ -35,7 +35,7 @@ object RunPresentation {
     fun grow(from: Size, to: Size): Size = if (to.ordinal > from.ordinal) to else from
 
     /** How an Instant run ended, for the whisper's last moment: done, or what didn't happen, in a few words. */
-    data class Ending(val seq: Long, val done: Boolean, val words: String?)
+    data class Ending(val seq: Long, val done: Boolean, val words: String?, val atMs: Long = 0L)
 
     /** How long the ending stays: a hop for a plain done, longer when there are words to read (capped). */
     fun endMs(ending: Ending): Long {
@@ -53,8 +53,22 @@ object RunPresentation {
 
     private var seq = 0L
 
+    /**
+     * The last ending a bar that is only now being drawn must not show. The Ask bar is drawn anew when it opens out of its
+     * ball, and an answer the phone knows at once is there before it: that bar still has to say it.
+     */
+    fun seenBefore(ending: Ending?, nowMs: Long): Long = when {
+        ending == null -> 0L
+        nowMs - ending.atMs in 0..FRESH_MS -> ending.seq - 1
+        else -> ending.seq
+    }
+
+    const val FRESH_MS = 1_500L
+
+    fun nowMs(): Long = System.nanoTime() / 1_000_000
+
     fun ended(done: Boolean, words: String?) {
-        synchronized(this) { seq++; _ending.value = Ending(seq, done, words?.trim()?.takeIf { it.isNotEmpty() }?.take(160)) }
+        synchronized(this) { seq++; _ending.value = Ending(seq, done, words?.trim()?.takeIf { it.isNotEmpty() }?.take(160), nowMs()) }
     }
 
     internal fun resetForTests() {

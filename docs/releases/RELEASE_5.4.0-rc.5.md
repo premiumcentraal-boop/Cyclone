@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC4 (528), Driver 9.6
+# Cyclone 5.4.0 RC5 (529), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -12,6 +12,12 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   steps aside there while nothing is going on, and comes back for a task, a question or a draft.
 - **The Ask bar inside the app starts tasks too.** It only knew a list of verbs, so "find a photo of a hippo and save it" was
   talked about and never done. A request of its own now goes where the floating bar sends it; a conversation stays one.
+- **A limit is not a refusal.** "See how long the drive takes. Do not start navigation." was read as "do nothing", because a "not"
+  and a "start" stood somewhere in it, and the request vanished. Only a request that is a "don't" from start to end is left alone.
+- **A short answer is always shown.** An answer the phone knows at once was ready before the Ask bar had opened, and was then skipped.
+- **Light tasks drive themselves too.** They were planned by a second model and carried out by the small ones: a look-up lost
+  25 of its 63 seconds, and another 35 of its 79, to steps those doubted. Every task now starts the same way, with your model.
+- **The Ask bar never hides behind the keyboard**, also on phones that don't tell it how tall Android's own bottom strip is.
 - **Classic keeps its Cyclone blue**, Lite and High contrast keep their solid panels.
 - **The card says what is happening**: "Opening Chrome", "Typing", "Scrolling" instead of "No step details yet". Never what is typed
   or read.

@@ -32,9 +32,25 @@ internal object LocalInstantPlan {
         "open_app" to "Launch exactly one installed app whose name is stated, without entering anything in it.",
     )
 
+    private val clauseEnd = Regex("[.,;:!?\\n]+|\\b(?:and|but|just|only|instead|en|maar|gewoon|alleen)\\b")
+    private val leadIn = Regex("^(?:(?:please|hey|cyclone|ok|okay|i said|i|we|you|so|well|alsjeblieft|ik zei|ik|je)\\s+)+")
+    private val startsNegative = Regex("^(?:no|not|never|don't|dont|do not|geen|niet|nooit)\\b")
+    private val endsNegative = Regex("\\b(?:not|niet)$")
+
+    /**
+     * Every part of the request says what not to do. "Don't open the camera" asks for nothing. "Find the way home, and don't
+     * start navigation" is a task with a limit: it used to be dropped, because a "not" and a "start" stood somewhere in it.
+     */
+    fun asksForNothing(raw: String): Boolean {
+        val parts = raw.lowercase().replace('\u2019', '\'').split(clauseEnd).map { InstantGrammar.normalize(it).replace(leadIn, "") }.filter { it.isNotBlank() }
+        fun no(part: String) = startsNegative.containsMatchIn(part) || endsNegative.containsMatchIn(part)
+        // A loose word or two belongs to the part before it ("the camera and the microphone").
+        return parts.any(::no) && parts.all { no(it) || it.split(' ').size <= 2 }
+    }
+
     fun explicitNegation(raw: String): Boolean {
         val text = InstantGrammar.normalize(raw)
-        return negative.containsMatchIn(text) &&
+        return asksForNothing(raw) &&
             cues("camera|flashlight|torch|zaklamp|volume|geluid|back|terug|home|beginscherm|open|launch|start|scroll|swipe", text)
     }
 

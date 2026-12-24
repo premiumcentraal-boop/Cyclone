@@ -55,6 +55,20 @@ class LocalInstantPlanTest {
         assertEquals(chat, ui.route("Don't open the camera").intent)
     }
 
+    @Test fun aTaskWithALimitIsStillATask() {
+        listOf("Use Maps to see how long the drive to the coast takes. Do not start navigation.",
+            "Find a flight home with no stopovers", "Look up the rating in the store. Install nothing and don't open anything else.",
+            "Don't start navigation, tell me how far it is to the station", "Open my notes without the keyboard",
+            "Turn the volume down but not all the way to zero", "Zoek een trein naar huis zonder overstap").forEach {
+            assertEquals(it, false, LocalInstantPlan.explicitNegation(it))
+            val route = ModeRouter.route(it, world, LocalFacts(), Speed.AUTO, null, 0.8, local = { _, _, _ -> null })
+            assertEquals(it, false, route.mode == Mode.IGNORE)
+        }
+        listOf("Don't open the camera", "Please do not start anything", "No, don't open the camera!", "I don't want you to open the camera",
+            "Don't open the camera and the microphone", "Never scroll, and don't go back", "Doe de zaklamp niet", "Open de camera niet",
+            "Don’t open it").forEach { assertEquals(it, true, LocalInstantPlan.explicitNegation(it)) }
+    }
+
     @Test fun grammarWinsAndNegationIsNotSentToAnyEngine() {
         var localCalls = 0
         val local = { _: String, _: GrammarWorld, _: Double -> localCalls++; null }
