@@ -319,7 +319,7 @@ object FusedBoard {
     fun textOnly(state: List<DPart>): List<DPart> = state.filter { it !is DPart.Image }
 
     fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList(),
-        answer: String? = null, ranMs: Long = 0): Request {
+        answer: String? = null, ranMs: Long = 0, proof: List<String> = emptyList()): Request {
         val told = answer?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_ANSWER).orEmpty()
         val state = buildList {
             add(DPart.Text("Goal: $goal"))
@@ -333,6 +333,9 @@ object FusedBoard {
             if (ranMs >= 60_000) add(DPart.Text("Time since the task began, by the phone's clock: ${ranMs / 60_000} min ${ranMs / 1_000 % 60} s"))
             // Driver 9.4: "tell me the score" is a part of the goal too, and only this shows that it was done.
             if (told.isNotEmpty()) add(DPart.Text("What the owner will be told (the doer's own words, a claim and not proof): $told"))
+            // Driver 9.7: the last page shows one of three things that were looked up. The phone read the other two as well.
+            if (proof.isNotEmpty()) add(DPart.Text("Checked by the phone itself: where the figures and names in those words stood on a screen during this task:\n" +
+                proof.joinToString("\n") { "- $it" }))
             // Alpha 143: the controls too ("Edit profile", a selected tab): a page is often told apart by them, not its text.
             screen?.let { s ->
                 val controls = s.controls.map { it.label }.filter { it.isNotBlank() }.distinct().take(MAX_DONE_CONTROLS)
@@ -348,6 +351,8 @@ object FusedBoard {
                     "times, and messages that came and went are read from the log; the result may be shown by either. ") +
                 (if (told.isEmpty()) "" else "A part that asks to be told or shown something is achieved when what the owner will be told answers it; " +
                     "for every other part those words prove nothing by themselves, and they count against it when the log or the screen says otherwise. ") +
+                (if (proof.isEmpty()) "" else "What was looked up on an earlier page is proven when the phone's own check found it there, on a page and " +
+                    "beside words that fit; that page need not be open any more. ") +
                 "Something that had to be saved or made in this task is not achieved by a copy that was already there. An app " +
                 "that is open on the wrong page (its home page when the goal names a page in it) is not achieved. What the goal forbids or wants " +
                 "left alone is asked separately: no screen can show that something never happened, so that is no reason for doubt here.",

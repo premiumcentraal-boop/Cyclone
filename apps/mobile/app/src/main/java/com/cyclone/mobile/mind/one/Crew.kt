@@ -60,6 +60,7 @@ class EngineCrew(
     driverActive: () -> Boolean = { !Thread.currentThread().isInterrupted },
     settlePause: () -> Unit = { Thread.sleep(65) },
     private val log: () -> List<String> = { emptyList() },
+    private val proof: (String) -> List<String> = { emptyList() },
 ) : Crew {
     override fun happened(): List<String> = runCatching(log).getOrDefault(emptyList())
 
@@ -93,11 +94,14 @@ class EngineCrew(
         val finished = score.plan?.milestones?.filter { it.state == MilestoneState.DONE }?.map { it.title }.orEmpty()
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
-        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs)
+        val proven = told?.let { t -> runCatching { proof(t) }.getOrNull() }.orEmpty()
+        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs, proven)
         val replies = runCatching { doneBoard.ask(request) }.getOrDefault(emptyList())
         // Which of the two questions held a finish back is the first thing to know when a good run ends in doubt.
         StepClock.event("finish") {
             org.json.JSONObject().put("name", "readings").also { out ->
+                // Counts only: how much of the answer the phone had read itself.
+                out.put("told", proven.size).put("read", proven.count { com.cyclone.mobile.mind.SeenText.NOWHERE !in it })
                 replies.forEachIndexed { i, reply ->
                     reply.noul("done")?.yes?.let { out.put("done$i", it) }
                     reply.noul("broken")?.yes?.let { out.put("broken$i", it) }

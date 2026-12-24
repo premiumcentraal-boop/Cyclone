@@ -234,6 +234,11 @@ class PhoneMindToolbox(
      */
     fun happened(): List<String> = moves.lines() + listOfNotNull(filesNow()?.let(NewFileCount::line))
 
+    private val seen = SeenText()
+
+    /** Where the figures and names of [answer] stood on this run's screens, read by the phone itself. */
+    fun proofOf(answer: String): List<String> = seen.proof(answer)
+
     private var filesTold = 0
     /** A file that just appeared, for the diary: it belongs right after the move that brought it. */
     private var fileSeen: String? = null
@@ -507,6 +512,9 @@ class PhoneMindToolbox(
         pageTextChars = bound.sumOf { it.label.length }
         fieldValues = bound.filter { it.editable && !it.password }
             .mapNotNull { ref -> env.fieldValue(ref.elementId)?.let { ref.elementId to it } }.toMap()
+        if (bound.none { it.password } && controls.none { it.evidence.optBoolean("password") }) runCatching {
+            seen.read(appLabel(page.packageName) ?: page.packageName, fieldValues.values, MindScreen.textLines(page))
+        }
         workspace?.let { ws -> runCatching { ws.observe(facts(page, bound)) } }
         if (codes != null && bound.any { it.editable && !it.password && CODE_FIELD.containsMatchIn(it.label) }) {
             codePageSince.putIfAbsent(page.packageName, System.currentTimeMillis())

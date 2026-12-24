@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -581,6 +582,7 @@ private fun ComposerPanel(
                             }
                         } else if (runCard != null && runRoute != null) {
                             var cardFolded by remember(runCard.taskId) { mutableStateOf(false) }
+                            CompositionLocalProvider(LocalWriteChange provides ::openComposer) {
                             ActiveSideCard(runCard, runRoute, cardFolded, { cardFolded = !cardFolded }, overlay = true,
                                 current = {
                                     controlBoundary && face == shown && compactWorking &&
@@ -588,6 +590,7 @@ private fun ComposerPanel(
                                         com.cyclone.mobile.owner.OwnerMomentsRuntime.current() == null &&
                                         com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible != true
                                 })
+                            }
                         } else
                         WhisperCapsule(
                             appPackage = task?.let { WorkingApp.forTask(it.taskId, it.packageName) } ?: foregroundApp,

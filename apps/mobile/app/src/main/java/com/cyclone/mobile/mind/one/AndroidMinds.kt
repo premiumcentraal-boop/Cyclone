@@ -154,5 +154,5 @@ object AndroidMinds {
         EngineCrew(AndroidCrew.eyes(toolbox), AndroidCrew.board(key, ledger, zdr, runFence = runFence),
             AndroidCrew.doneBoard(key, ledger, zdr, runFence = runFence), object : MindToolbox by toolbox {
                 override fun execute(call: MindToolCall, arguments: JSONObject): MindToolResult = toolbox.executeForCrew(call, arguments)
-            }, breaker, memory = memory, now = android.os.SystemClock::uptimeMillis, driverActive = driverActive, log = toolbox::happened)
+            }, breaker, memory = memory, now = android.os.SystemClock::uptimeMillis, driverActive = driverActive, log = toolbox::happened, proof = toolbox::proofOf)
 }

@@ -259,6 +259,9 @@ internal fun DockPauseFace(inlay: WaterDecor?, paused: Boolean, held: Boolean, s
     }
 }
 
+/** Opens the Ask bar to write a change for the running task; null where the card stands beside a bar already. */
+internal val LocalWriteChange = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
+
 @Composable internal fun DockWorkingPanel(book:LedgerRead,r:SideRoute,id:Any?,enabled:Boolean,allowed:()->Boolean,
     cy:Boolean,quiet:Boolean,cut:WaterCut,route:WaterRoute,decor:WaterDecor?,held:Boolean,setHeld:(Boolean)->Unit,
     tap:()->Boolean,stop:()->Boolean,fold:()->Unit,captureEpoch:Long) {
@@ -312,7 +315,13 @@ internal fun DockPauseFace(inlay: WaterDecor?, paused: Boolean, held: Boolean, s
         val mic=@Composable{
             if(canTalk!=null)Mic(true,inlay,enabled,still,"Say a change","Talk to Cyclone. Say how this task should change"){if(allowed())canTalk()}
             else Mic(canVoice!=null,inlay,enabled,still){if(allowed())setVoice(DockNotes.begin(r,canVoice))}}
-        val face=@Composable{Character(cy,r.paused,quiet||!enabled||route==WaterRoute.OPAQUE,wave)}
+        val write=LocalWriteChange.current
+        val face=@Composable{
+            if(write==null)Character(cy,r.paused,quiet||!enabled||route==WaterRoute.OPAQUE,wave)
+            // The same mark opens the Ask bar on the small capsule; on this card it did nothing, and a change could only be spoken.
+            else Box(Modifier.clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClickLabel="Write a change"){if(allowed())write()}
+                .semantics{contentDescription="Write a change to this task"}){Character(cy,r.paused,quiet||!enabled||route==WaterRoute.OPAQUE,wave)}
+        }
         if(voice!=DockVoice.Quiet&&enabled){
             Column(Modifier.fillMaxWidth().padding(end=7.dp)){
                 Row(Modifier.fillMaxWidth().padding(start=13.dp),verticalAlignment=Alignment.CenterVertically){face();Spacer(Modifier.weight(1f));grip();pause()}
