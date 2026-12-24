@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC14 (538), Driver 9.6
+# Cyclone 5.4.0 RC15 (539), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -35,6 +35,8 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   to approve "Send a message" there. A box that also takes messages, or one in a form, still asks.
 - **An empty page is read again.** Android keeps a copy of a page until the app reports a change; a page that was read while it was
   still empty could stay empty for Cyclone, though you saw a search box with a cursor.
+- **Correcting a digit asks nothing.** The backspace key of a keypad is called "Delete", so Cyclone asked the owner to approve that
+  something was deleted. A key of the pad itself, with the cursor in an ordinary box, is backspace; every other Delete still asks.
 - **Swipes work on long pages.** Reading the page just before a swipe had a limit of a quarter second and a long article takes
   longer, so no swipe ever got through there.
 - **No keys in front of an old sum.** An app can put back what stood in a box a moment after it opened. That is looked at once

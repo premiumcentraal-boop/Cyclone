@@ -465,7 +465,8 @@ class CycloneAccessibilityService : AccessibilityService() {
             val activation = AccessibilityRoles.resolveActivationTarget(snapshot.nodes, snapshotNode)
             val labels = ClickGateIntercept.labelsFor(snapshotNode, activation, selector, packageName = snapshot.packageName)
             val decision = ClickGateIntercept.decide("phone.click", labels, OverlayChromeRuntime.snapshot().state,
-                onlySearches = com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, snapshotNode))
+                onlySearches = com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, snapshotNode) ||
+                    com.cyclone.mobile.policy.KeyPad.erases(snapshot.nodes, snapshotNode))
             if (!decision.performClick) {
                 if (decision.enterGate && decision.gateClass != null) {
                     OverlayChromeRuntime.enterGate(decision.gateClass)
@@ -673,7 +674,7 @@ class CycloneAccessibilityService : AccessibilityService() {
     fun pressesSearchBar(selector: ElementSelector): Boolean {
         val snapshot = observe(markFresh = false)
         val node = SelectorEngine.resolve(snapshot, selector, 1).firstOrNull()?.node ?: return false
-        return com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, node)
+        return com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, node) || com.cyclone.mobile.policy.KeyPad.erases(snapshot.nodes, node)
     }
 
     /** Presses the keyboard action key (Enter, Search, Go) on the grounded editable field. */
@@ -1061,7 +1062,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         val labels = ClickGateIntercept.labelsAtPoint(snapshot.nodes, x.toInt(), y.toInt(), snapshot.windows)
         val touched = ClickGateIntercept.touchAt(snapshot.nodes, x.toInt(), y.toInt(), snapshot.windows)?.control
         val decision = ClickGateIntercept.decide(action, labels, OverlayChromeRuntime.snapshot().state,
-            onlySearches = touched != null && com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, touched))
+            onlySearches = touched != null && (com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, touched) || com.cyclone.mobile.policy.KeyPad.erases(snapshot.nodes, touched)))
         if (!decision.performClick) {
             if (decision.enterGate && decision.gateClass != null) OverlayChromeRuntime.enterGate(decision.gateClass)
             throw GateBlockedException(decision.gateClass)
