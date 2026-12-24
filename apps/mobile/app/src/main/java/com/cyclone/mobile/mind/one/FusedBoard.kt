@@ -340,19 +340,31 @@ object FusedBoard {
             screen?.imageDataUrl?.let { add(DPart.Image(it)) }
         }
         val questions = linkedMapOf<String, DQuestion>(
-            "done" to DQuestion.Noul("Has every part of the goal been achieved, as far as " +
+            "done" to DQuestion.Noul("Has everything the goal asks for been achieved, as far as " +
                 (if (happened.isEmpty()) "the screen and the facts show? " else "the log, the screen and the facts show? How it was done, how many " +
                     "times, and messages that came and went are read from the log; the result may be shown by either. ") +
                 (if (told.isEmpty()) "" else "A part that asks to be told or shown something is achieved when what the owner will be told answers it; " +
                     "for every other part those words prove nothing by themselves, and they count against it when the log or the screen says otherwise. ") + "An app " +
-                "that is open on the wrong page (its home page when the goal names a page in it) is not achieved.", "fully achieved",
-                "not (fully) achieved"),
+                "that is open on the wrong page (its home page when the goal names a page in it) is not achieved. What the goal forbids or wants " +
+                "left alone is asked separately: no screen can show that something never happened, so that is no reason for doubt here.",
+                "fully achieved", "not (fully) achieved"),
+            // Driver 9.5: one question about everything made a finished task with a few don'ts in it look undone.
+            "broken" to DQuestion.Noul("Does the log or the screen show that something was done that the goal forbids, or that something was " +
+                "done more often than the goal allows (a second copy, a second message)? Only what is shown there counts; what was there " +
+                "before this task, or was asked and then cancelled, does not.", "shown there", "nothing shows it"),
         )
         return Request(state, questions, emptyMap())
     }
 
-    /** The careful reading of the done check across providers: the lowest yes. Null when nobody answered. */
-    fun doneRead(replies: List<DReply>): Double? = replies.mapNotNull { it.noul("done")?.yes }.minOrNull()
+    /**
+     * The careful reading of the done check across providers: the lowest yes, where a goal that was shown to be broken is no
+     * yes. An answer to only one of the two questions is no answer. Null when nobody answered.
+     */
+    fun doneRead(replies: List<DReply>): Double? = replies.mapNotNull { reply ->
+        val done = reply.noul("done")?.yes ?: return@mapNotNull null
+        val broken = reply.noul("broken")?.yes ?: return@mapNotNull null
+        minOf(done, 1.0 - broken)
+    }.minOrNull()
 
     private const val MAX_ANSWER = 700
 

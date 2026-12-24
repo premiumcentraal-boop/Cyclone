@@ -231,6 +231,19 @@ class Driver93Test {
         assertFalse(silent.state.toString().contains("will be told") || silent.questions.toString().contains("will be told"))
     }
 
+    @Test fun `what a goal forbids is judged by what was shown, apart from the result`() {
+        fun reply(done: Double?, broken: Double?) = com.cyclone.mobile.decisions.DReply(buildMap {
+            done?.let { put("done", com.cyclone.mobile.decisions.DAnswer.Noul(it)) }
+            broken?.let { put("broken", com.cyclone.mobile.decisions.DAnswer.Noul(it)) }
+        })
+        val questions = FusedBoard.doneRequest("Save one, don't sign in", emptyList(), emptyList(), null, listOf("Tapped \"Save\"")).questions
+        assertEquals(setOf("done", "broken"), questions.keys)
+        assertEquals(0.9, FusedBoard.doneRead(listOf(reply(0.9, 0.05)))!!, 1e-9)
+        assertEquals("a second copy was made", 0.1, FusedBoard.doneRead(listOf(reply(0.95, 0.9)))!!, 1e-9)
+        assertEquals("the careful one counts", 0.4, FusedBoard.doneRead(listOf(reply(0.95, 0.05), reply(0.4, 0.05)))!!, 1e-9)
+        assertEquals("half an answer is none", null, FusedBoard.doneRead(listOf(reply(0.99, null), reply(null, 0.0))))
+    }
+
     @Test fun `every finish check hears the answer of that finish`() {
         val crew = FakeCrew().apply { yes += 0.3; yes += 0.95 }
         val wheel = FakeWheel({ _, _ -> WheelEnd.Finished("the score is 12") }, { _, _ -> WheelEnd.Finished("the score is 16") })

@@ -158,7 +158,7 @@ class OneCallTest {
     @Test fun `the one proving call sees the page`() {
         val seq = Seq(profile.copy(imageDataUrl = "data:image/png;base64,BBBB"))
         var request: FusedBoard.Request? = null
-        val crew = EngineCrew(seq.eyes, { _, _ -> emptyList() }, { r -> request = r; listOf(DReply(mapOf("done" to DAnswer.Noul(0.9)))) }, Hands(), Breaker())
+        val crew = EngineCrew(seq.eyes, { _, _ -> emptyList() }, { r -> request = r; listOf(DReply(mapOf("done" to DAnswer.Noul(0.9), "broken" to DAnswer.Noul(0.02)))) }, Hands(), Breaker())
         assertEquals(0.9, crew.done(score(step), null)!!, 1e-9)
         assertNotNull(request)
         assertTrue(request!!.state.any { it is DPart.Image })
