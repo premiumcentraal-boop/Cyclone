@@ -53,6 +53,10 @@ object SemanticCaptureBoundary {
         return windows.map { if (it.id == page.id) it.copy(active = true, focused = true) else it }
     }
 
+    /** A page with no words and nothing to press, type in or scroll: a picture, a game, or a page that was not there yet. */
+    fun tellsNothing(nodes: List<com.cyclone.mobile.UiNodeSnapshot>): Boolean = nodes.none { it.text.isNotBlank() || it.contentDescription.isNotBlank() ||
+        it.clickable || it.editable || it.scrollable }
+
     fun windowSignature(windows: List<com.cyclone.mobile.UiWindowSnapshot>): String = pageInUse(windows)
         .filter { it.type != 4 && it.id != 0x0C4C0E }
         .let { shown -> val screen = shown.maxOfOrNull(::area) ?: 0L; shown.filterNot { speck(it, screen) } }.sortedBy { it.id }.joinToString("|") {

@@ -245,6 +245,17 @@ class SemanticCaptureBoundaryTest {
         assertNotEquals("another page is another page", ordinary, SemanticCaptureBoundary.windowSignature(listOf(window(42, 1, 0, false), bar(true))))
     }
 
+    @Test fun onlyAPageThatSaysAndOffersNothingIsReadAgain() {
+        fun node(text: String = "", clickable: Boolean = false, scrollable: Boolean = false, description: String = "") = com.cyclone.mobile.UiNodeSnapshot(
+            "n", "0", null, emptyList(), 0, 1, "android.widget.FrameLayout", "container", text, description, "app:id/content",
+            com.cyclone.mobile.UiBounds(0, 0, 1080, 2400), clickable = clickable, longClickable = false, editable = false, scrollable = scrollable,
+            enabled = true, selected = false, checked = false, checkable = false, focused = false, focusable = false, visibleToUser = true)
+        assertTrue(SemanticCaptureBoundary.tellsNothing(emptyList()))
+        assertTrue(SemanticCaptureBoundary.tellsNothing(listOf(node(), node())))
+        for (one in listOf(node("Home"), node(clickable = true), node(scrollable = true), node(description = "Back")))
+            assertFalse("$one", SemanticCaptureBoundary.tellsNothing(listOf(node(), one)))
+    }
+
     @Test fun theGripsOfSelectedWordsAreNotAnotherPage() {
         fun window(id: Int, l: Int, t: Int, r: Int, b: Int, active: Boolean = false) =
             com.cyclone.mobile.UiWindowSnapshot(id, "", 1, if (active) 0 else 1, active, active, com.cyclone.mobile.UiBounds(l, t, r, b))

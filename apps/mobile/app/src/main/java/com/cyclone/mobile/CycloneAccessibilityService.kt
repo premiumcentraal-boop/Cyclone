@@ -335,7 +335,7 @@ class CycloneAccessibilityService : AccessibilityService() {
 
     fun observe(markFresh: Boolean = true): UiSnapshot {
         if (markFresh) waitForUiQuiet()
-        val root = preferredForegroundRoot()
+        var root = preferredForegroundRoot()
         // A focused Ask window can make Android's permission-dialog root unreadable. Yield only
         // when the ordinary host read is empty; never hide the owner's secure input card.
         if (root == null && !com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough.active() &&
@@ -349,9 +349,18 @@ class CycloneAccessibilityService : AccessibilityService() {
         val metrics = resources.displayMetrics
         val nodes = mutableListOf<UiNodeSnapshot>()
         val consumedWindows = mutableSetOf<Int>()
-        if (root != null) {
-            collectNode(root, "0", null, 0, nodes)
-            consumedWindows += root.windowId
+        root?.let { first ->
+            collectNode(first, "0", null, 0, nodes)
+            // Android hands out its stored copy of a page until the app reports a change. A page that was read in the moment it
+            // was still empty, of an app that reports nothing, stayed empty for as long as it was open. Then the copy is dropped.
+            if (com.cyclone.mobile.agent.SemanticCaptureBoundary.tellsNothing(nodes) && clearCache()) preferredForegroundRoot()?.let { again ->
+                val had = nodes.size
+                nodes.clear()
+                collectNode(again, "0", null, 0, nodes)
+                root = again
+                com.cyclone.mobile.record.StepClock.say("reread", "$had -> ${nodes.size}")
+            }
+            consumedWindows += (root ?: first).windowId
         }
         includeSiblingApplicationWindows(nodes, consumedWindows, root?.packageName?.toString().orEmpty())
         val folded = AccessibilityRoles.foldTalkBackHosts(nodes)

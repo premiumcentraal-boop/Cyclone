@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC12 (536), Driver 9.6
+# Cyclone 5.4.0 RC13 (537), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -33,6 +33,8 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   The same for text that goes "to the box with the cursor" without naming one.
 - **Enter in a page's own search box asks nothing.** Such a box has no name but does say "Search ..."; Cyclone asked the owner
   to approve "Send a message" there. A box that also takes messages, or one in a form, still asks.
+- **An empty page is read again.** Android keeps a copy of a page until the app reports a change; a page that was read while it was
+  still empty could stay empty for Cyclone, though you saw a search box with a cursor.
 - **Swipes work on long pages.** Reading the page just before a swipe had a limit of a quarter second and a long article takes
   longer, so no swipe ever got through there.
 - **No keys in front of an old sum.** An app can put back what stood in a box a moment after it opened. That is looked at once
