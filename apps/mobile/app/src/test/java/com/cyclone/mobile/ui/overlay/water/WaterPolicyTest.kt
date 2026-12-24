@@ -21,7 +21,9 @@ class WaterPolicyTest{
      val dense=WaterSmoke.alpha(0f,compact,true);val frosted=WaterSmoke.alpha(1f,compact,true)
      assertTrue(frosted<dense);assertTrue(dense>=.9f)
      // Source-lit: the backdrop supplies most of the light; the controls row keeps a little more tint than the top.
-     assertTrue(frosted<=.35f);assertTrue(WaterSmoke.alpha(1f,compact,false)>frosted)
+     // Over a white page nobody measured, white type still has 4.5:1.
+     val left=1f-frosted+frosted*.09f;val linear=Math.pow((left+.055)/1.055,2.4);assertTrue("$left",1.05/(linear+.05)>=4.5)
+     assertTrue(frosted<=.7f);assertTrue(WaterSmoke.alpha(1f,compact,false)>frosted)
      assertTrue(WaterSmoke.alpha(1f,compact,false)<=1f)
    }
  }

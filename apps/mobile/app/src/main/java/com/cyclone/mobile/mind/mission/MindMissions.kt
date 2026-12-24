@@ -575,6 +575,8 @@ object MindMissions {
             }
         }
         OverlayChromeRuntime.missionHandBack()
+        // A task the owner paused goes on too: the button on its card said so and did nothing.
+        if (front.paused) unpause(front.id)
         return true
     }
 

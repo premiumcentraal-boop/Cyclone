@@ -362,6 +362,12 @@ class Driver93Test {
         val text = request.state.toString()
         assertTrue(text.contains("Saved as note 7"))
         assertTrue("never offered as proof", text.contains("a claim and not proof") && request.questions.toString().contains("prove nothing by themselves"))
+        // What the owner changed on the way is part of what is judged, with the last word last.
+        val steered = FusedBoard.doneRequest("Tell me four years", emptyList(), emptyList(), null, listOf("Opened a page"), "1932, 1996, 1997",
+            changes = listOf("Skip the last one", "Dutch, please")).state.toString()
+        assertTrue(steered.indexOf("Tell me four years") < steered.indexOf("Skip the last one") && steered.indexOf("Skip the last one") < steered.indexOf("Dutch, please"))
+        assertTrue("The goal is what is left after these" in steered)
+        assertFalse("Changed by the owner" in FusedBoard.doneRequest("Save it", emptyList(), emptyList(), null).state.toString())
         val silent = FusedBoard.doneRequest("Save it", emptyList(), emptyList(), null)
         assertFalse(silent.state.toString().contains("will be told") || silent.questions.toString().contains("will be told"))
     }

@@ -406,11 +406,13 @@ private fun ComposerPanel(
     // Keep details for decisions and results, never a large automatic card during ordinary cross-app work.
     val detailTask = task?.takeIf { it.taskVisualState() != CycloneTaskVisualState.WORKING }
     val needsYou = detailTask?.taskVisualState() == CycloneTaskVisualState.ACTION_NEEDED
-    var explicitComposer by remember(task?.taskId, snapshot.sessionId, activeWork) { mutableStateOf(false) }
+    val openedByHand = remember { OpenedByHand() }
+    openedByHand.run = listOf(task?.taskId, snapshot.sessionId, activeWork)
+    val explicitComposer = openedByHand.isOpen
     val compactWorking = activeWork && !needsYou && !explicitComposer && snapshot.composerText.isBlank()
     val upperVisible = !minimized && (detailTask != null || queued.isNotEmpty() || attached)
     fun openComposer() {
-        explicitComposer = true
+        openedByHand.open()
         onAction(OverlayUserAction.ASK_CYCLONE)
     }
     // A folded terminal state still shows the existing finished island until it is dismissed.
@@ -504,7 +506,7 @@ private fun ComposerPanel(
             focusManager.clearFocus(force = true)
             keyboard?.hide()
             OverlayToolsSheetState.close()
-            explicitComposer = false
+            openedByHand.close()
             onAction(OverlayUserAction.MINIMIZE)
         },
         onExpand = ::openComposer,

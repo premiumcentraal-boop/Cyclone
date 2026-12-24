@@ -319,10 +319,15 @@ object FusedBoard {
     fun textOnly(state: List<DPart>): List<DPart> = state.filter { it !is DPart.Image }
 
     fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList(),
-        answer: String? = null, ranMs: Long = 0, proof: List<String> = emptyList()): Request {
+        answer: String? = null, ranMs: Long = 0, proof: List<String> = emptyList(), changes: List<String> = emptyList()): Request {
         val told = answer?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_ANSWER).orEmpty()
         val state = buildList {
             add(DPart.Text("Goal: $goal"))
+            // Four were asked for, "three is enough" was said on the way, and three were told: judged by the first words
+            // alone that is one short.
+            if (changes.isNotEmpty()) add(DPart.Text("Changed by the owner while the task ran (oldest first). The goal is what is left after these: " +
+                "a later one goes before an earlier one and before the first words, and what was done before a change was right at that time:\n" +
+                changes.takeLast(8).joinToString("\n") { "- ${it.take(400)}" }))
             if (finished.isNotEmpty()) add(DPart.Text("Milestones finished:\n" + finished.joinToString("\n") { "- $it" }))
             if (facts.isNotEmpty()) add(DPart.Text("Facts found:\n" + facts.takeLast(20).joinToString("\n") { "- ${it.name} = ${it.value.take(80)}" }))
             // Driver 9.3: a goal is more than its last page. What was opened, how often something was done and which message

@@ -159,9 +159,11 @@ internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{
 }
 /** How dense the no-source smoke is. clarity 0: no blur behind (dense, readable over any app). clarity 1: Android's
  * window blur is behind the panel and the glass is source-lit (B2): the blurred app behind supplies its colour and
- * light, the tint only keeps white type readable, a little denser under the controls. Pure, so it is unit tested. */
+ * light, the tint only keeps white type readable, a little denser under the controls. Nobody knows here how bright that
+ * app is (its picture is not there yet, or never comes), so the tint is enough for a white page: at .16 the choice between
+ * Steer, Queue and Parallel was white on white. Pure, so it is unit tested. */
 internal object WaterSmoke{
-    const val DENSE=.93f;const val FROSTED=.16f;const val COMPACT_DENSE=.94f;const val COMPACT_FROSTED=.20f
+    const val DENSE=.93f;const val FROSTED=.60f;const val COMPACT_DENSE=.94f;const val COMPACT_FROSTED=.62f
     /** The lower part (the controls row) keeps this much more tint than the top. */
     const val FLOOR=.14f
     /** The white shoulder: a 1 px rim at the top edge (was a soft band over the top 45%), none outside the glass. */

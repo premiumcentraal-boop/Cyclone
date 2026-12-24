@@ -141,6 +141,8 @@ class PhoneMindToolbox(
     override fun onSteer(text: String): Int {
         ownerSaid(text)
         val next = planVersions.steer(text)
+        // In its place between the moves: what was done before a change is not held against it.
+        moves.add("change", "The owner changed the task here: ${text.trim().take(200)}")
         owner.status("You changed the task: ${text.take(120)}")
         return next.number
     }
@@ -232,6 +234,9 @@ class PhoneMindToolbox(
      * The moves of this run and what each one brought on screen, oldest first. A message that shows for three seconds is as
      * good a proof as a page that stays, but only if somebody wrote it down.
      */
+    /** What the owner changed while this task ran, oldest first. */
+    fun changes(): List<String> = planVersions.goalHistory.drop(1).map { it.text }
+
     fun happened(): List<String> = moves.lines() + listOfNotNull(filesNow()?.let(NewFileCount::line))
 
     private val seen = SeenText()
@@ -1603,7 +1608,10 @@ class PhoneMindToolbox(
      * retrying a refusal it can never pass.
      */
     private fun refusal(message: String?): String = when (REVALIDATION.find(message.orEmpty())?.groupValues?.get(1)) {
-        "AMBIGUOUS" -> "Not done: Cyclone could not tell that control apart from other controls that overlap or match it " +
+        "AMBIGUOUS" -> COVERED_BY.find(message.orEmpty())?.groupValues?.get(1)?.let {
+            "Not done: \"$it\" lies over that control, so the press would land there (nothing was pressed). If that is what you want, use " +
+                "its own ref. Otherwise scroll the control clear of it or close it, or tap_point on a part it leaves free."
+        } ?: "Not done: Cyclone could not tell that control apart from other controls that overlap or match it " +
             "(a safety check, nothing was pressed). For a text box: tap_point on it, then type_text with focused=true. " +
             "Otherwise use screen_find with more specific words, or tap_point."
         "DISAPPEARED" -> "Not done: that control is no longer on the screen. Here is the screen now."
@@ -2541,7 +2549,7 @@ class PhoneMindToolbox(
         const val SIGNUP_NO = "Not now"
         private val TAP_TOOLS = setOf("phone.click", "phone.tap", "phone.tap_point")
         private val REVALIDATION = Regex("Target revalidation: ([A-Z_]+)")
-        private val COVERED_BY = Regex("\"([^\"]{1,60})\" lies over it")
+        private val COVERED_BY = Regex("\"([^\"]{1,60})\" lies over it", RegexOption.DOT_MATCHES_ALL)
         private const val STOOD_STILL = "The large area looks exactly as before: nothing moved there."
         /** Moves whose effect on a board or a picture shows in its picture. */
         private val SHOWS_IN_PICTURE = setOf("phone.swipe", "phone.tap_point", "phone.scroll", "phone.draw_path", "phone.drag", "phone.pinch")

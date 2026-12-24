@@ -70,7 +70,7 @@ fun CycloneAskOptions(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val alpha = if (option.enabled) 1f else .40f
+                val alpha = if (option.enabled) 1f else .56f
                 Box(
                     Modifier.size(12.dp).clip(CircleShape)
                         .background(if (option.suggested && option.enabled) accent else Color.Transparent)
@@ -78,7 +78,7 @@ fun CycloneAskOptions(
                 )
                 Text(option.title, color = ink.copy(alpha = alpha), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(.36f))
-                Text(option.subtitle, color = ink.copy(alpha = .66f * alpha), fontSize = 14.sp, maxLines = 2,
+                Text(option.subtitle, color = ink.copy(alpha = .82f * alpha), fontSize = 14.sp, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(.64f))
             }
         }

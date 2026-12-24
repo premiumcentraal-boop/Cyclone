@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC8 (532), Driver 9.6
+# Cyclone 5.4.0 RC9 (533), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -16,9 +16,15 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   mountains, looked up on three pages, was doubted, done over and reported as "please check". The phone now says of every
   figure and name in the answer on which page it stood, and also when a figure stood nowhere.
 - **Type a change while a task runs.** The mark on the working card opens the Ask bar over any app; there it could only be spoken.
+  The final check knows about the change: "three is enough" is judged as three, not as one of the four missing.
+- **A task you paused says "Paused" and "Resume".** Its card said "Needs you" and "I'm done", and that button did nothing.
+- **White on white is gone.** While the picture of the app below was not there yet, the glass was so thin that the choice between
+  Steer, Queue and Parallel could not be read over a white page.
 - **Typing works at the first try far more often.** In 46 recorded runs half of the typing steps failed (36 of 71). A search bar
   that opens another box is now typed into there, as a person does; before, Cyclone touched the same place again and pressed an old
   search. And a box that has the cursor stays the same box while suggestions load around it.
+- **A row and its own title are one thing.** Suggestions under an address bar were refused because the title line inside can be
+  pressed too; that was half of all refused taps. When something really lies on top, Cyclone now says what.
 - **No look while an app is still opening.** The page was seen beside its place, and the press after it was refused.
 - **A doubt no longer sends Cyclone through your own things.** One empty tab too many is not a broken task, and it is not a
   reason to look through all your tabs.

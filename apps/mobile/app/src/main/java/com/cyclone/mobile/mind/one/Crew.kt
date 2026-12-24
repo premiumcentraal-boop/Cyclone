@@ -61,6 +61,7 @@ class EngineCrew(
     settlePause: () -> Unit = { Thread.sleep(65) },
     private val log: () -> List<String> = { emptyList() },
     private val proof: (String) -> List<String> = { emptyList() },
+    private val changes: () -> List<String> = { emptyList() },
 ) : Crew {
     override fun happened(): List<String> = runCatching(log).getOrDefault(emptyList())
 
@@ -95,7 +96,8 @@ class EngineCrew(
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
         val proven = told?.let { t -> runCatching { proof(t) }.getOrNull() }.orEmpty()
-        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs, proven)
+        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs, proven,
+            runCatching(changes).getOrDefault(emptyList()))
         val replies = runCatching { doneBoard.ask(request) }.getOrDefault(emptyList())
         // Which of the two questions held a finish back is the first thing to know when a good run ends in doubt.
         StepClock.event("finish") {

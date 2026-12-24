@@ -185,10 +185,12 @@ internal object Driver91Foreground {
             com.cyclone.mobile.record.StepClock.say("refused", "window ${it.id} type ${it.type} layer ${it.layer} ${it.bounds} over the gesture")
             reject(PhoneToolErrorCode.STALE_ELEMENT, "Another window lies over the gesture; no movement sent. Read the screen before moving.")
         }
-        if (!inside(stroke, host.bounds) ||
-            OverlayGesturePassthrough.overlaps(floatArrayOf(stroke.left().toFloat(), stroke.top().toFloat(),
+        if (!inside(stroke, host.bounds)) reject(PhoneToolErrorCode.POLICY_DENIED, "The gesture leaves the app's window; no movement sent.")
+        // Cyclone's own glass grew after the look (the owner is typing, a choice unfolds): an old look too, not a "no". Told
+        // that it was forbidden, the mind stopped moving a page the owner had not said anything about.
+        if (OverlayGesturePassthrough.overlaps(floatArrayOf(stroke.left().toFloat(), stroke.top().toFloat(),
                 stroke.right().toFloat(), stroke.bottom().toFloat()))) {
-            reject(PhoneToolErrorCode.POLICY_DENIED, "Another window or owner control covers the gesture; no movement sent.")
+            reject(PhoneToolErrorCode.STALE_ELEMENT, "Cyclone's own bar lies over the gesture; no movement sent. Read the screen before moving.")
         }
         val startPoint = draft.vertices().first()
         // A gesture along a protected control is not equivalent to an approved click at its start.

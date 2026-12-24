@@ -81,6 +81,9 @@ internal object CurrentTargetRevalidation {
             // ordinary Settings toggle "ambiguous" and pushed the Mind onto coordinate taps.
             if (nestedWith(target, other) && (need == TouchNeed.AREA || isCheckable(target) || isCheckable(other) ||
                     !coversPress(other, rect) || sameArea(other, rect))) return@firstOrNull false
+            // Driver 9.7: a row and its own title line are one thing too. The row says "Title, address", the line inside it
+            // "Title", both can be pressed, and the press goes to the row itself. Half of all refused taps were this.
+            if (containsAsAncestor(target, other, boundsOf(other)) && titleOf(other, target)) return@firstOrNull false
             // Alpha 108: a clickable ancestor that wholly contains a clickable target can't take the press: Android gives it to
             // the innermost clickable view under the finger, which is the target. Android 16 Settings makes its page container
             // (`content_parent`) clickable over the whole page, so every ordinary row (Screen timeout, Font size) was refused
@@ -155,6 +158,17 @@ internal object CurrentTargetRevalidation {
         return b.optInt("left") < target.optInt("right") - w * 3 / 10 && b.optInt("right") > target.optInt("left") + w * 3 / 10 &&
             b.optInt("top") < target.optInt("bottom") - h * 3 / 10 && b.optInt("bottom") > target.optInt("top") + h * 3 / 10
     }
+
+    private fun boundsOf(element: GatewayElement): org.json.JSONObject = element.evidence.optJSONObject("bounds") ?: org.json.JSONObject()
+
+    /** [line] says what [row] begins with. A button in a row ("Delete" in "Note 1") says something of its own. */
+    private fun titleOf(line: GatewayElement, row: GatewayElement): Boolean {
+        val a = line.label.trim().replace(SPACES, " ")
+        val b = row.label.trim().replace(SPACES, " ")
+        return a.length >= 3 && a != "<redacted>" && !isCheckable(line) && !isEditable(line) && b.startsWith(a, ignoreCase = true) &&
+            (b.length == a.length || !b[a.length].isLetterOrDigit())
+    }
+    private val SPACES = Regex("\\s+")
 
     /** A link and the box drawn around it: one inside the other and nearly as large. */
     private fun sameArea(element: GatewayElement, target: org.json.JSONObject): Boolean {

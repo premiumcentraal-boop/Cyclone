@@ -502,11 +502,13 @@ internal fun WorkCard(task: WorkspaceTaskUi, diversion: PlanDiversion?, appsOpen
         remember(task.taskId,now){TaskAppTrail.record(task.taskId,now)}}else emptyList()
     val labels=remember(apps){apps.map{appLabel(context,it)}.filter{it!="Other"}}
     var trailOpen by remember(task.taskId,showDetailApps){mutableStateOf(appsOpen&&showDetailApps)}
+    val byOwner = task.phase == com.cyclone.mobile.runtime.background.TaskPhase.PAUSED && !task.loginAutofill
     GlassCard {
         // The apps it works in, stacked with depth at the top right, say what the card is about: no title line.
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = snapshot.title },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatusChip(state, statusLabel ?: OverlayGlassCopy.chip(state, snapshot.outcomeCopy ?: snapshot.supportingCopy).takeIf { it != OverlayGlassCopy.chip(state) })
+            // The owner paused it: nothing is asked of them, and the button says what it does.
+            StatusChip(state, statusLabel ?: "Paused".takeIf { byOwner } ?: OverlayGlassCopy.chip(state, snapshot.outcomeCopy ?: snapshot.supportingCopy).takeIf { it != OverlayGlassCopy.chip(state) })
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(showDetailApps && !trailOpen, enter = fadeIn(), exit = fadeOut()) {
                 DepthAppStack(apps, onClick = if (apps.size > 1) ({ trailOpen = true }) else null)
@@ -550,7 +552,7 @@ internal fun WorkCard(task: WorkspaceTaskUi, diversion: PlanDiversion?, appsOpen
                 ) {
                     if (autofill) GlassCapsuleButton("Autofill", true,
                         { TaskCommands.send(context, task.taskId, TaskCommand.Autofill) }, wrapLabel = true)
-                    if (done) GlassCapsuleButton("I'm done", !autofill,
+                    if (done) GlassCapsuleButton(if (byOwner) "Resume" else "I'm done", !autofill,
                         { TaskCommands.send(context, task.taskId, TaskCommand.Done) }, wrapLabel = true)
                     if (takeOver) GlassCapsuleButton("Take over", false,
                         { TaskCommands.send(context, task.taskId, TaskCommand.TakeOver) }, wrapLabel = true)

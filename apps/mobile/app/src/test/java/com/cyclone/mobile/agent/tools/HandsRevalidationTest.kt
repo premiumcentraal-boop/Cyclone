@@ -98,6 +98,20 @@ class HandsRevalidationTest {
             screen("b", item("b"), delete("b")), "semantic:a:item").status)
     }
 
+    /** Seven of fourteen refused taps in thirty recorded runs: suggestions under an address bar, each with a title line. */
+    @Test fun aRowAndItsOwnTitleLineAreOneControl() {
+        fun look(obs: String, line: String) = screen(obs,
+            element("semantic:$obs:row", "Some Tower - Pages, pages.example. 1 of 15", "button", "/0/1", "n1", box(25, 307, 1055, 495), clickable = true),
+            element("semantic:$obs:line", line, "button", "/0/1/1/0", "n2", box(200, 332, 1017, 405), clickable = true))
+        fun press(line: String) = CurrentTargetRevalidation.resolve(look("a", line), look("b", line), "semantic:a:row")
+        assertEquals(TargetDrift.MATCHED, press("Some Tower - Pages").status)
+        assertEquals("semantic:b:row", press("Some Tower - Pages").elementId)
+        // Something of its own inside the row, or only the beginning of a word: still not guessed.
+        assertEquals(TargetDrift.AMBIGUOUS, press("Remove").status)
+        assertEquals(TargetDrift.AMBIGUOUS, press("Some Tow").status)
+        assertEquals("Remove", press("Remove").by)
+    }
+
     @Test fun aClickablePageContainerAroundARowIsNotACompetingControl() {
         // Alpha 108, captured on a Pixel 8 (Android 16), Settings › Display and touch: `content_parent` is clickable and
         // scrollable over the whole page, and the Screen timeout row sits inside it. The press goes to the row.
