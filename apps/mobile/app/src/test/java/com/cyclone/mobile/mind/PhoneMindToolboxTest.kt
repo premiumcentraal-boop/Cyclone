@@ -40,6 +40,7 @@ class PhoneMindToolboxTest {
         val acts = mutableListOf<Pair<String, JSONObject>>()
         var nextFailures = ArrayDeque<AgentFailureClass>()
         var onAct: (String, JSONObject) -> Unit = { _, _ -> }
+        var onFail: () -> Unit = {}
         var images = 0
         var nextMessage: String? = null
         private var lastAll: List<AgentElementCandidate> = emptyList()
@@ -99,7 +100,7 @@ class PhoneMindToolboxTest {
             }
             visible = null
             val failure = nextFailures.removeFirstOrNull() ?: AgentFailureClass.NONE
-            if (failure == AgentFailureClass.NONE) onAct(tool, params)
+            if (failure == AgentFailureClass.NONE) onAct(tool, params) else onFail()
             return envelope(tool, failure)
         }
 
@@ -438,6 +439,32 @@ class PhoneMindToolboxTest {
         val (acts, said) = typeAndEnter(listOf(Control("empty", "Find", editable = true), Control("m", "Menu")), suggestions)
         assertTrue("a suggestion never gets Enter", acts.isEmpty())
         assertTrue(said.contains("Enter was not pressed"))
+    }
+
+    /** The box refuses the text as far as the phone can tell, and this is what is on the screen after that. */
+    private fun refusedThen(after: FakeScreen, before: List<Control> = listOf(Control("start", "Search or type", editable = true), Control("m", "Menu")),
+        failure: AgentFailureClass = AgentFailureClass.EXECUTION_FAILED): MindToolResult {
+        val env = FakeEnv(FakeScreen("com.example.any", before))
+        env.nextFailures.add(failure)
+        env.onFail = { env.screen = after }
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        box.run("screen_read")
+        return box.run("type_text", """{"ref":"e1","text":"wild river horse"}""")
+    }
+
+    @Test fun aBoxThatHandsItsTextOnAndIsGoneTookTheText() {
+        val asWords = refusedThen(FakeScreen("com.example.any", listOf(Control("r", "First result")), text = listOf("Results for Wild  river horse")))
+        assertTrue(asWords.text, asWords.ok)
+        assertTrue(asWords.text.contains("took the text and is gone") && asWords.text.contains("First result") && !asWords.text.startsWith("Failed"))
+        val inABox = refusedThen(FakeScreen("com.example.any", listOf(Control("q", "wild river horse", editable = true), Control("r", "First result"))))
+        assertTrue(inABox.text, inABox.ok)
+    }
+
+    @Test fun textThatIsNowhereOrWasThereAlreadyIsStillAFailure() {
+        assertFalse("the text shows nowhere", refusedThen(FakeScreen("com.example.any", listOf(Control("r", "Home")))).ok)
+        val same = listOf(Control("start", "Search or type", editable = true), Control("m", "wild river horse"))
+        assertFalse("the box is still there", refusedThen(FakeScreen("com.example.any", same)).ok)
+        assertFalse("the text was on the screen before", refusedThen(FakeScreen("com.example.any", listOf(Control("x", "wild river horse"))), before = same).ok)
     }
 
     @Test fun secretFieldsAreNeverTypedAndGoToTheVault() {

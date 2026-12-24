@@ -1047,8 +1047,10 @@ class PhoneMindToolbox(
             "${ref.ref} \"${ref.label}\" is a secret field. Use vault_fill so the owner fills it through the Secrets Card.")
         val text = arguments.optString("text")
         val fieldId = controlsById[ref.elementId]?.evidence?.optString("resourceId").orEmpty()
+        val shownBefore = shows(text)
         val typed = noteTyped(text, delivered(ref.identity, text, act("phone.type", JSONObject().put("elementId", ref.elementId).put("value", text),
-            "Typed ${text.length} characters into ${ref.ref} \"${ref.label}\"", ref, changesScreen = false)))
+            "Typed ${text.length} characters into ${ref.ref} \"${ref.label}\"", ref, changesScreen = false)
+            .let { if (shownBefore) it else movedOn(ref, text, it) }))
         if (!typed.ok || !arguments.optBoolean("press_enter")) return typed
         val again = typedInto(ref, fieldId) ?: return typed.copy(text = typed.text + "\n\nEnter was not pressed: that text box is not on the screen any more.")
         return act("phone.submit_text", JSONObject().put("elementId", again.elementId), "Typed into ${ref.ref} and pressed Enter", again)
@@ -1066,6 +1068,26 @@ class PhoneMindToolbox(
         return boxes.firstOrNull { it.identity == before.identity }
             ?: resourceId.takeIf { it.isNotBlank() }?.let { id -> boxes.singleOrNull { evidence(it)?.optString("resourceId") == id } }
             ?: boxes.singleOrNull { evidence(it)?.optBoolean("focused") == true }
+    }
+
+    /**
+     * Driver 9.5: some boxes hand the text on and are gone at once (a start page's search box that opens the results).
+     * Nothing is left to read the text back from, so that was called a failure. When the box is gone and the page that
+     * came instead shows the text, it was taken; whether it was also sent off is for the mind to see on that page.
+     */
+    private fun movedOn(ref: MindRef, text: String, result: MindToolResult): MindToolResult {
+        if (result.ok || !fresh || !result.text.startsWith("Failed: ") || refs.all().any { it.identity == ref.identity } || !shows(text)) return result
+        val said = "${ref.ref} \"${ref.label}\" took the text and is gone; the page that came instead shows it. Look there before typing or pressing Enter again."
+        return result.copy(ok = true, brief = said.take(200),
+            text = said + result.text.indexOf('\n').let { if (it < 0) "" else result.text.substring(it) })
+    }
+
+    /** True when the screen shows [text], in a control or in the page's own words. Too short a text says nothing. */
+    private fun shows(text: String): Boolean {
+        val wanted = text.replace(Regex("\\s+"), " ").trim()
+        if (wanted.length < 4) return false
+        return refs.all().any { !it.password && it.label.replace(Regex("\\s+"), " ").contains(wanted, ignoreCase = true) } ||
+            screen?.let(MindScreen::textLines).orEmpty().any { it.contains(wanted, ignoreCase = true) }
     }
 
     private val typing = TypingTracker()
