@@ -413,7 +413,7 @@ class CycloneAgentEnvironment internal constructor(
                 normalizedParams.optJSONObject("selector")?.length() == 0
             ) {
                 evidence.optJSONObject("selector")?.let {
-                    normalizedParams.put("selector", JSONObject(it.toString()))
+                    normalizedParams.put("selector", com.cyclone.mobile.ObservationSelectorLookup.withPlace(JSONObject(it.toString()), evidence))
                 }
             }
             normalizedParams.put("elementId", rawElementId)

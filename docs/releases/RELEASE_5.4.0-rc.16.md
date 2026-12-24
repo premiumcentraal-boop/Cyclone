@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC15 (539), Driver 9.6
+# Cyclone 5.4.0 RC16 (540), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -35,6 +35,9 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   to approve "Send a message" there. A box that also takes messages, or one in a form, still asks.
 - **An empty page is read again.** Android keeps a copy of a page until the app reports a change; a page that was read while it was
   still empty could stay empty for Cyclone, though you saw a search box with a cursor.
+- **Enter goes to the box that was meant.** What a box holds is hidden from the model's side, so a filled box of a web page was
+  described as "a text box", and the browser's address bar fitted that first. Cyclone judged Enter by the wrong box, asked the owner
+  to approve a message nobody was sending, and could have pressed Enter in the address bar. Its place now goes with it.
 - **Correcting a digit asks nothing.** The backspace key of a keypad is called "Delete", so Cyclone asked the owner to approve that
   something was deleted. A key of the pad itself, with the cursor in an ordinary box, is backspace; every other Delete still asks.
 - **Swipes work on long pages.** Reading the page just before a swipe had a limit of a quarter second and a long article takes

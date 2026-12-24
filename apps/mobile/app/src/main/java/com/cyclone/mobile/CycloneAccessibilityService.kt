@@ -661,7 +661,8 @@ class CycloneAccessibilityService : AccessibilityService() {
      * Done key says nothing of the kind (a web form has one too), so those keep asking.
      */
     fun enterSearches(selector: ElementSelector): Boolean {
-        val (seen, node) = resolveLiveTarget(selector) ?: return false
+        // A page that is still filling its list of suggestions can move the box between the two looks.
+        val (seen, node) = resolveLiveTarget(selector) ?: resolveLiveTarget(selector) ?: return false
         if (!node.isEditable || node.isPassword || !node.isFocused) return false
         if (com.cyclone.mobile.policy.SearchBar.looksUp(observe(markFresh = false).nodes, seen)) return true
         val method = runCatching { inputMethod }.getOrNull()?.takeIf { it.currentInputStarted } ?: return false

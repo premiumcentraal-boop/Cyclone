@@ -60,5 +60,17 @@ object ObservationSelectorLookup {
         )
     }
 
+    /**
+     * What a box holds is hidden, and a box in a web page has no name of its own. What is left, "a text box", is the browser's
+     * address bar just as well, and that one comes first: Enter was judged by it and would have been pressed in it. Its place
+     * says which one is meant.
+     */
+    fun withPlace(selector: JSONObject, evidence: JSONObject): JSONObject {
+        val hidden = selector.optString("text") == HIDDEN || selector.optString("contentDescription") == HIDDEN
+        if (!hidden || selector.optString("resourceId").isNotBlank() || selector.has("x")) return selector
+        val (x, y) = fromEvidence(evidence, "").seenAt ?: return selector
+        return selector.put("x", x).put("y", y)
+    }
+
     const val HIDDEN = "<redacted>"
 }
