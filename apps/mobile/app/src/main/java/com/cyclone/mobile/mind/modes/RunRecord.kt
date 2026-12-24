@@ -70,6 +70,7 @@ object RunRecord {
         recipe: Boolean = false,
         asks: Int = 0,
         end: String? = null,
+        recipeKind: String? = if (recipe) "plan" else null,
     ): JSONObject {
         val stageJson = JSONObject()
         stages.groupBy({ it.first }, { it.second }).forEach { (name, times) -> stageJson.put(name, times.sum()) }
@@ -80,6 +81,7 @@ object RunRecord {
             .put("moves", moves?.json() ?: JSONObject.NULL)
             .put("wakes", JSONObject(wakes.toSortedMap() as Map<*, *>))
             .put("recipe", recipe)
+            .put("recipeKind", recipeKind ?: JSONObject.NULL)
             .put("asks", asks)
             .put("end", end ?: JSONObject.NULL)
     }

@@ -1038,9 +1038,11 @@ object MindMissions {
             com.cyclone.mobile.mind.one.Score.start(run.id, profile.difficulty, run.mission.goal, started).event("instant", baton.take(240), started)
         }
         // Recipes start automatically (plan 69 §10); Lab runs always plan, so a measurement is the mind's own.
-        val wheelHistory = com.cyclone.mobile.mind.one.WheelHistory()
+        val recorder = if (run.mission.lab == null) com.cyclone.mobile.mind.one.RouteRecorder(
+            { toolbox.lastScreen }, { appLabel(context, it) }) else null
+        val wheelHistory = com.cyclone.mobile.mind.one.WheelHistory(recorder)
         val recipe = if (savedScore == null && run.mission.lab == null) runCatching {
-            com.cyclone.mobile.mind.one.OneMindStore.recipe(context, run.mission.goal)?.plan
+            com.cyclone.mobile.mind.one.OneMindStore.recipe(context, run.mission.goal)
         }.getOrNull() else null
         var lastPlan = ""
         var grown = false
@@ -1057,7 +1059,8 @@ object MindMissions {
                 val milestones = com.cyclone.mobile.mind.one.ScoreCard.milestones(score)
                 val index = com.cyclone.mobile.mind.one.ScoreCard.index(score)
                 val moves = com.cyclone.mobile.ui.overlay.LedgerProgress.wheelSteps(wheelHistory.recent)
-                val text = moves.lastOrNull()?.label ?: com.cyclone.mobile.mind.one.ScoreCard.line(score, ledger)
+                val text = moves.lastOrNull()?.label ?: if (score.plan == null && score.events.any { it.kind == "wheel" })
+                    "Looking at the page" else com.cyclone.mobile.mind.one.ScoreCard.line(score, ledger)
                 card(context, run) { it.copy(plannedMilestones = milestones, plannedMilestoneIndex = index,
                     semanticSteps = moves, message = text.take(160)) }
                 if (run.front && !run.paused && !run.stopRequested) OverlayChromeRuntime.missionStatus(run.taskId, text.take(120))
@@ -1103,14 +1106,21 @@ object MindMissions {
         val officer = if (run.flash) com.cyclone.mobile.mind.one.AndroidMinds.brain(key, com.cyclone.mobile.mind.pilot.FastMode.officerModel(context),
             "First officer", false, "low", trace, run.cancellation, run.fence, cancelled = run::cancelled) else null
         val conductor = com.cyclone.mobile.mind.one.Conductor(run.id, run.mission.goal, profile, crew, brain, line, wheel, compactor, breaker,
-            ledger, listener, situation = { situation }, start = start, resumed = resume?.conversation, recipe = recipe, opening = opening,
+            ledger, listener, situation = { situation }, start = start, resumed = resume?.conversation, opening = opening,
+            recipe = (recipe as? com.cyclone.mobile.mind.one.Recipe)?.plan, route = recipe as? com.cyclone.mobile.mind.one.Route,
             backup = backupBrain, workingMs = workingMs, spentMs = resume?.workingMs ?: 0L, firstOfficer = officer,
             runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() }, wheelFirst = true,
             wheelHistory = wheelHistory, wheelApp = { toolbox.lastScreen?.packageName?.let { appLabel(context, it) } })
         worked = conductor::workedMs
         val result = conductor.run()
         com.cyclone.mobile.mind.one.OneMindLive.clear(run.taskId)
-        if (run.mission.lab == null) com.cyclone.mobile.mind.one.OneMindStore.afterRun(context, result.score, result.end, recipe != null)
+        val recipeKind = when {
+            conductor.usedRoute -> "route"
+            recipe is com.cyclone.mobile.mind.one.Recipe -> "plan"
+            else -> null
+        }
+        if (recorder != null) com.cyclone.mobile.mind.one.OneMindStore.afterRun(context, result.score, result.end,
+            recipeKind != null, recorder.forBook(conductor.conversation))
         val status = when (result.end) {
             com.cyclone.mobile.mind.one.RunEnd.DONE -> MindStatus.COMPLETED
             com.cyclone.mobile.mind.one.RunEnd.UNCONFIRMED, com.cyclone.mobile.mind.one.RunEnd.GAVE_UP -> MindStatus.GAVE_UP
@@ -1128,7 +1138,7 @@ object MindMissions {
                 calls = entries.map(com.cyclone.mobile.mind.modes.RunRecord.Call::of),
                 moves = crew.stats(),
                 wakes = com.cyclone.mobile.mind.modes.RunRecord.wakes(result.score.events.filter { it.kind == "wake" }.map { it.line }),
-                recipe = recipe != null,
+                recipe = recipeKind != null, recipeKind = recipeKind,
                 asks = result.score.events.count { it.kind == "ask" || it.kind == "check_in" },
                 end = result.end.name.lowercase(),
             )
@@ -1143,7 +1153,8 @@ object MindMissions {
             .put("end", result.end.name.lowercase())
             .put("wakes", result.wakes)
             .put("handedOver", result.handedOver)
-            .put("recipe", recipe != null)
+            .put("recipe", recipeKind != null)
+            .put("recipeKind", recipeKind ?: org.json.JSONObject.NULL)
             .put("card", com.cyclone.mobile.mind.one.ScoreCard.summary(result.score, ledger))
             .put("score", com.cyclone.mobile.mind.one.ScoreCodec.encode(result.score.copy(events = result.score.events.takeLast(400))))
             .put("ledger", ledger.summary())

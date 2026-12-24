@@ -14,6 +14,9 @@ import com.cyclone.mobile.runtime.background.WorkspaceTaskUi
 import com.cyclone.mobile.task.TaskEngine
 import com.cyclone.mobile.ui.overlay.LedgerProgress
 import com.cyclone.mobile.ui.overlay.LedgerRole
+import com.cyclone.mobile.agent.contract.AgentElementCandidate
+import com.cyclone.mobile.agent.contract.AgentPageCard
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,6 +108,106 @@ class Driver93Test {
             listener = listener, wheelFirst = true, wheelHistory = history, wheelApp = { "Notes" }).run()
         assertEquals(listOf("Opening Notes", "Typing", "Selecting a control", "Scrolling", "Looking at the page",
             "Checking the result"), seen)
+    }
+
+    @Test fun `a typed phrase repeated as a suggestion never enters the book`() {
+        val page = routePage("Find Cedar Trail", "Directions")
+        val recorder = RouteRecorder({ page }, { "Maps" })
+        val talk = MindConversation(listOf(MindMessage.Assistant("", listOf(
+            MindToolCall("c", "type_text", JSONObject().put("text", "cedar trail").toString())))))
+        recorder.beginTurn()
+        recorder.moved("type_text", "Typed 11 characters", true)
+        recorder.moved("tap", "Tapped e1 \"Find Cedar Trail\"", true)
+        recorder.moved("tap", "Tapped e2 \"Directions\"", true)
+        assertEquals(listOf("", "Directions"), recorder.forBook(talk).map { it.name })
+    }
+
+    private fun routePage(vararg names: String) = AgentPageCard("obs", 1, true, 1, "sample.notes", null,
+        "page", "structure", "content", "fingerprint", JSONObject(), JSONObject().put("text", "hidden page"),
+        JSONObject(), names.mapIndexed { i, name ->
+            AgentElementCandidate("id$i", "obs", name, "", "button", "semantic", 1.0, JSONObject())
+        }, JSONArray())
+
+    @Test fun `a checked wheel run gives only a matching first briefing one route note`() {
+        val page = routePage("New")
+        val recorder = RouteRecorder({ page }, { "Notes" })
+        val firstWheel = FakeWheel({ talk, run ->
+            run.spent(Model(), MindModelReply("", emptyList()), 1)
+            talk.add(MindMessage.Tool("c", "tap", "Tapped", "Tapped e1 \"New\"."))
+            run.moved("Tapped e1 \"New\". The screen changed.", true)
+            run.turnEnded()
+            WheelEnd.Finished("ok")
+        })
+        val first = Conductor("a", "Write a note", Profile.MIND, FakeCrew(), { Model() }, Owner(), firstWheel,
+            wheelFirst = true, wheelHistory = WheelHistory(recorder)).run()
+        assertEquals(RunEnd.DONE, first.end)
+        val book = Recipes.after(emptyMap(), first.score, first.end, 1, false, recorder.moves)
+        val route = Recipes.decode(Recipes.encode(book)).getValue(Recipes.key("Write a note")) as Route
+        assertEquals("New", route.moves.single().name)
+        assertEquals("button", route.moves.single().role)
+        for (end in listOf(RunEnd.UNCONFIRMED, RunEnd.FAILED, RunEnd.STOPPED, RunEnd.GAVE_UP, RunEnd.CANCELLED, RunEnd.PAUSED)) {
+            assertTrue(Recipes.after(emptyMap(), first.score, end, 2, false, recorder.moves).isEmpty())
+            assertEquals(end == RunEnd.UNCONFIRMED || end == RunEnd.FAILED,
+                Recipes.after(book, first.score, end, 2, true, recorder.moves).isEmpty())
+        }
+        assertTrue(Recipes.after(emptyMap(), first.score.steer("Read mail", 3), RunEnd.DONE, 4, false, recorder.moves).isEmpty())
+        for (goal in listOf("Write a note", "Read mail")) {
+            var briefing = ""
+            val wheel = FakeWheel({ talk, _ ->
+                briefing = talk.all().filterIsInstance<MindMessage.User>().first().text
+                WheelEnd.Finished("ok")
+            })
+            val crew = FakeCrew()
+            val next = Conductor("b", goal, Profile.MIND, crew, { Model() }, Owner(), wheel, wheelFirst = true, route = route)
+            val result = next.run()
+            assertEquals(RunEnd.DONE, result.end)
+            val matching = goal == "Write a note"
+            assertEquals(if (matching) 1 else 0, briefing.split("This request worked before on this phone.").size - 1)
+            assertEquals(matching, briefing.contains("The screen decides; leave the route when it differs."))
+            assertEquals(matching, next.usedRoute)
+            assertEquals(matching, result.score.events.any { it.kind == "recipe" })
+            assertTrue(crew.runs.isEmpty())
+        }
+        val record = com.cyclone.mobile.mind.modes.RunRecord.build(1, recipe = true, recipeKind = "route")
+        assertTrue(record.getBoolean("recipe"))
+        assertEquals("route", record.getString("recipeKind"))
+    }
+
+    @Test fun `route file excludes private screens inputs contacts approvals and failed moves`() {
+        val page = routePage("Search", "123-456-7890", "test@example.org", "Allow", "Send")
+        var current = page
+        val recorder = RouteRecorder({ current }, { "Notes" })
+        recorder.beginTurn()
+        recorder.moved("open_app", "Opened Notes", true)
+        recorder.moved("type_text", "Typed secret-123 on hidden page", true)
+        recorder.moved("tap", "Tapped e1 \"Search\"", true)
+        for (label in listOf("123-456-7890", "test@example.org", "Allow", "Send", "unknown page text"))
+            recorder.moved("tap", "Tapped e2 \"$label\"", true)
+        recorder.moved("owner_ask", "The owner approved", true)
+        recorder.moved("back", "failed", false)
+        recorder.moved("scroll", "Scrolled down", true)
+        recorder.moved("scroll", "Scrolled down", true)
+        recorder.moved("scroll", "Scrolled up", true)
+        current = routePage("Private").also { it.controls.single().evidence.put("password", true) }
+        recorder.moved("home", "private destination", true)
+        current = page
+        recorder.moved("home", "private source", true)
+        assertEquals(listOf("open_app", "type_text", "tap", "scroll", "scroll"), recorder.moves.map { it.tool })
+        repeat(30) { recorder.moved("screen_read", "hidden page", true) }
+        assertEquals(25, recorder.moves.size)
+        val score = Score.start("r", Difficulty.MIND, "Find my note", 0).event("wheel", "start", 1)
+            .event("move", "secret-123 test@example.org 123-456-7890", 2)
+        val book = Recipes.after(emptyMap(), score, RunEnd.DONE, 3, false, recorder.moves)
+        val file = java.io.File.createTempFile("route-test", ".json", java.io.File("build"))
+        try {
+            file.writeText(Recipes.encode(book).toString())
+            val stored = file.readText()
+            for (raw in listOf("secret-123", "test@example.org", "123-456-7890", "hidden page", "approved", "Private"))
+                assertFalse(stored.contains(raw))
+            val restored = Recipes.decode(JSONArray(stored))
+            assertEquals(book, restored)
+            assertTrue((restored.values.single() as Route).note().contains("typed the search words"))
+        } finally { file.delete() }
     }
 
     // ---- the first move --------------------------------------------------------------------------------------------------

@@ -19,20 +19,21 @@ object OneMindStore {
 
     private fun file(context: Context) = File(context.applicationContext.filesDir, "Cyclone Brain/OneMind recipes.json")
 
-    fun recipes(context: Context): Map<String, Recipe> = synchronized(lock) {
+    fun recipes(context: Context): Map<String, BookEntry> = synchronized(lock) {
         runCatching { file(context).takeIf { it.isFile }?.readText()?.let { Recipes.decode(JSONArray(it)) } }.getOrNull().orEmpty()
     }
 
     /** Plan 75 alpha 148: recipes saved under the old key (the exact words) still replay. */
-    fun recipe(context: Context, goal: String): Recipe? = recipes(context).let { book ->
+    fun recipe(context: Context, goal: String): BookEntry? = recipes(context).let { book ->
         book[Recipes.key(goal)] ?: book[com.cyclone.mobile.mind.decide.Replay.keyOf(goal)]
     }
 
     /** A finished run updates the book: a verified run writes its recipe, a miss on one drops it. */
-    fun afterRun(context: Context, score: Score, end: RunEnd, usedRecipe: Boolean) = synchronized(lock) {
+    fun afterRun(context: Context, score: Score, end: RunEnd, usedRecipe: Boolean,
+                 moves: List<RouteMove> = emptyList()) = synchronized(lock) {
         runCatching {
             val before = recipes(context)
-            val after = Recipes.after(before, score, end, System.currentTimeMillis(), usedRecipe)
+            val after = Recipes.after(before, score, end, System.currentTimeMillis(), usedRecipe, moves)
             if (after != before) {
                 val f = file(context)
                 f.parentFile?.mkdirs()

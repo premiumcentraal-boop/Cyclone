@@ -681,6 +681,22 @@ class OneMindConductorTest {
         assertEquals(book, Recipes.after(book, finished().steer("Call Anna", 3), RunEnd.FAILED, 7, usedRecipe = true))
     }
 
+    @Test fun `the old untagged plan book still loads as an executable recipe`() {
+        val plan = Recipes.compile(finished(), RunEnd.DONE, 5, null)!!
+        val old = org.json.JSONArray().put(org.json.JSONObject()
+            .put("key", plan.key).put("goal", plan.goal).put("plan", ScoreCodec.plan(plan.plan))
+            .put("runs", 1).put("at", 5))
+        val restored = Recipes.decode(old).getValue(plan.key) as Recipe
+        assertEquals(plan, restored)
+        val crew = FakeCrew()
+        val model = ScriptedModel()
+        val run = Conductor("legacy", plan.goal, Profile.FLASH, crew, { model }, FakeOwner(), recipe = restored.plan,
+            glanceRunner = { it() }, clock = { 1L }).run()
+        assertEquals(RunEnd.DONE, run.end)
+        assertEquals(0, model.requests.size)
+        assertEquals(3, crew.runs.size)
+    }
+
     @Test fun `a recipe starts the crew with no planning call`() {
         val recipe = Recipes.compile(finished(), RunEnd.DONE, 5, null)!!.plan
         val model = ScriptedModel()

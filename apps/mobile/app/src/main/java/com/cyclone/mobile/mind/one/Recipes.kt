@@ -1,12 +1,128 @@
 package com.cyclone.mobile.mind.one
 
+import com.cyclone.mobile.agent.contract.AgentPageCard
+import com.cyclone.mobile.mind.MindConversation
+import com.cyclone.mobile.mind.MindMessage
+import com.cyclone.mobile.mind.MindRefBook
+import com.cyclone.mobile.mind.PhoneMindToolbox
+import com.cyclone.mobile.mind.pilot.Pilot
 import com.cyclone.mobile.mind.decide.Replay
 import com.cyclone.mobile.mind.mission.MindRedaction
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A verified run's plan, kept so the same request starts on it with no planning call (plan 69 §10). */
-data class Recipe(val key: String, val goal: String, val plan: Plan, val runs: Int, val updatedAtMs: Long)
+sealed interface BookEntry {
+    val key: String
+    val runs: Int
+    val updatedAtMs: Long
+}
+
+data class Recipe(override val key: String, val goal: String, val plan: Plan, override val runs: Int,
+                  override val updatedAtMs: Long) : BookEntry
+
+/** Advice only. A route has no plan, arguments, selectors, coordinates or approval state. */
+data class Route(override val key: String, val moves: List<RouteMove>, override val runs: Int,
+                 override val updatedAtMs: Long) : BookEntry {
+    fun note(): String = "This request worked before on this phone. The steps then were: " +
+        moves.joinToString("; ") { it.describe() } + ". The screen decides; leave the route when it differs."
+}
+
+data class RouteMove private constructor(val tool: String, val app: String, val name: String, val role: String,
+                                         val direction: String) {
+    fun describe(): String = buildString {
+        append(if (tool == "type_text") "typed the search words" else tool)
+        if (direction.isNotEmpty()) append(" $direction")
+        if (name.isNotEmpty()) append(" \"$name\"")
+        if (role.isNotEmpty()) append(" ($role)")
+        append(" in $app")
+    }
+
+    fun json(): JSONObject = JSONObject().put("tool", tool).put("app", app).put("name", name)
+        .put("role", role).put("direction", direction)
+
+    companion object {
+        const val LIMIT = 25
+        private val tools = setOf("open_app", "open_link", "open_settings", "back", "home", "go_to",
+            "screen_read", "screen_find", "screen_look", "wait", "tap", "double_tap", "long_press",
+            "type_text", "press_enter", "scroll", "swipe", "tap_point", "zoom", "drag")
+        private val words = Regex("""[\p{L}\p{M} .&’'_-]{1,60}""")
+        private val sensitive = Regex("""(?i)\b(approve|approved|approval|permission|password|secret|pin|otp|token|passcode|credential)\b""")
+
+        private fun safe(s: String) = MindRedaction.scrubText(s).takeIf {
+            it == s && it.isNotBlank() && words.matches(it) && !sensitive.containsMatchIn(it)
+        }
+
+        fun of(tool: String, app: String, name: String = "", role: String = "", direction: String = ""): RouteMove? {
+            val action = MindRedaction.scrubText(tool).takeIf { it in tools } ?: return null
+            val label = safe(app) ?: return null
+            val target = if (name.isBlank()) "" else safe(name)?.takeUnless(Pilot::irreversible) ?: return null
+            val kind = if (role.isBlank()) "" else safe(role) ?: return null
+            val way = MindRedaction.scrubText(direction).takeIf { action == "scroll" && it in setOf("up", "down") }.orEmpty()
+            return RouteMove(action, label, target, kind, way)
+        }
+    }
+}
+
+/** Uses only the already observed card. A result's quoted name must match an actual control on the source card. */
+class RouteRecorder(private val screen: () -> AgentPageCard?, private val appLabel: (String) -> String) {
+    private var before: AgentPageCard? = null
+    private val saved = mutableListOf<RouteMove>()
+    val moves: List<RouteMove> get() = saved.toList()
+    private val labels = mutableMapOf<String, String>()
+    private fun app(page: AgentPageCard) = labels.getOrPut(page.packageName) { appLabel(page.packageName) }
+
+    fun beginTurn() { before = screen() }
+
+    // A suggestion or a newly created row can echo a value typed earlier. Compare in memory only.
+    fun forBook(conversation: MindConversation): List<RouteMove> {
+        val inputs = conversation.all().filterIsInstance<MindMessage.Assistant>()
+            .flatMap { it.toolCalls }.filter { it.name == "type_text" }
+            .mapNotNull { it.argumentsJson()?.optString("text")?.trim()?.takeIf(String::isNotEmpty) }
+        return saved.filterNot { move ->
+            inputs.any { value -> move.name.contains(value, ignoreCase = true) }
+        }
+    }
+
+    private fun privatePage(page: AgentPageCard): Boolean =
+        page.packageName.isBlank() || Pilot.keepOff(page.packageName, app(page)) ||
+            page.pageEvidence.optBoolean("private") || page.pageEvidence.optBoolean("secure") ||
+            page.pageEvidence.optBoolean("sensitive") || page.legacyPage?.controls.orEmpty().any {
+                it.selector.optBoolean("password") || it.role.contains("password", ignoreCase = true)
+            } || page.controls.any { c ->
+                c.evidence.optBoolean("password") || c.evidence.optBoolean("sensitive") ||
+                    c.role.contains("password", ignoreCase = true) ||
+                    (c.evidence.optBoolean("editable") && PhoneMindToolbox.sensitive(MindRefBook.label(c)))
+            }
+
+    fun moved(tool: String, brief: String, ok: Boolean) {
+        val source = before
+        val after = screen()
+        before = after
+        if (!ok || saved.size >= RouteMove.LIMIT || source == null || after == null ||
+            privatePage(source) || privatePage(after)) return
+        val app = app(if (tool == "open_app") after else source)
+        val move = when (tool) {
+            "tap", "long_press", "double_tap", "press_enter", "type_text" -> {
+                // Ref numbers can change after the action. Never infer a control from new page text or field values.
+                val name = control.find(brief)?.groupValues?.get(1)
+                val target = name?.let { label -> source.controls.singleOrNull {
+                    it.observationId == source.observationId && MindRefBook.label(it) == label
+                } }
+                if (target == null && tool != "type_text") return
+                val role = target?.let(MindRefBook::role) ?: "text field"
+                // Editable labels can be the value itself. Only a separate, stable field hint may name such a control.
+                val visible = if (target == null || target.evidence.optBoolean("editable") || tool == "type_text")
+                    target?.evidence?.optString("hintText").orEmpty() else name.orEmpty()
+                RouteMove.of(tool, app, visible, role)
+            }
+            "scroll" -> RouteMove.of(tool, app, direction = brief.removePrefix("Scrolled ").substringBefore(' '))
+            else -> RouteMove.of(tool, app)
+        } ?: return
+        if (move.tool != "scroll" || saved.lastOrNull() != move) saved += move
+    }
+
+    private val control = Regex("""^(?:Tapped|Long-pressed|Double-tapped|Pressed Enter in|Typed \d+ characters into) e\d+ "([^"\r\n]{1,60})"""")
+}
 
 /**
  * Plan 69 §14 checkpoint 3: recipes, extending plan 65's [Replay] from one action to a whole plan.
@@ -33,7 +149,7 @@ object Recipes {
     private val FILLER = setOf("my", "mijn", "the", "het", "de", "a", "an", "een", "please", "alstublieft", "to", "naar", "for", "voor",
         "on", "op", "in", "of", "van", "me", "mij")
 
-    /** The recipe a finished run leaves, or null when it may not leave one. */
+    /** Only plans can be replayed. Wheel advice is compiled separately in after. */
     fun compile(score: Score, end: RunEnd, atMs: Long, previous: Recipe?): Recipe? {
         if (end != RunEnd.DONE) return null
         if (score.events.any { it.kind == "wheel" }) return null
@@ -49,27 +165,60 @@ object Recipes {
         return Recipe(k, score.goals.first().text.take(300), Plan(1, milestones, plan.done), (previous?.runs ?: 0) + 1, atMs)
     }
 
-    /** What a finished run does to the book: a new or rewritten recipe, or the old one dropped after a miss. */
-    fun after(book: Map<String, Recipe>, score: Score, end: RunEnd, atMs: Long, usedRecipe: Boolean): Map<String, Recipe> {
-        // A steer changed the request: the run says nothing about the words it started from.
-        if (score.goals.size > 1) return book
-        val k = key(score.goals.first().text)
-        val next = compile(score, end, atMs, book[k])
+    /** A wheel can advise a later run, but it can never supply an executable plan. */
+    fun after(book: Map<String, BookEntry>, score: Score, end: RunEnd, atMs: Long, usedRecipe: Boolean,
+              moves: List<RouteMove> = emptyList()): Map<String, BookEntry> {
+        if (score.goals.size != 1) return book
+        val goal = score.goals.single().text
+        val k = key(goal)
+        val old = book[k]
+        val next = if (moves.isNotEmpty() || score.events.any { it.kind == "wheel" }) {
+            // Do not persist the original request in a route or normalize contact details into an unredacted key.
+            if (end == RunEnd.DONE && moves.isNotEmpty() && k.isNotBlank() && MindRedaction.scrubText(k) == k &&
+                MindRedaction.scrubText(goal) == goal && '@' !in goal && !phone.containsMatchIn(goal))
+                Route(k, moves.take(RouteMove.LIMIT), (old?.runs ?: 0) + 1, atMs)
+            else null
+        } else compile(score, end, atMs, old as? Recipe)
         return when {
-            next != null -> (book - k + (k to next)).entries.sortedByDescending { it.value.updatedAtMs }.take(MAX).associate { it.key to it.value }
+            next != null -> (book + (k to next)).entries.sortedByDescending { it.value.updatedAtMs }
+                .take(MAX).associate { it.key to it.value }
+            old is Route -> if (usedRecipe && (end == RunEnd.FAILED || end == RunEnd.UNCONFIRMED)) book - k else book
             usedRecipe || end == RunEnd.FAILED || end == RunEnd.UNCONFIRMED -> book - k
             else -> book
         }
     }
 
-    fun encode(book: Map<String, Recipe>): JSONArray = JSONArray(book.values.map { r ->
-        JSONObject().put("key", r.key).put("goal", r.goal).put("plan", ScoreCodec.plan(r.plan)).put("runs", r.runs).put("at", r.updatedAtMs)
+    private val phone = Regex("""(?:\d[\s()+.-]*){7,}""")
+
+    fun encode(book: Map<String, BookEntry>): JSONArray = JSONArray(book.values.map { r ->
+        val o = JSONObject().put("key", r.key).put("runs", r.runs).put("at", r.updatedAtMs)
+        when (r) {
+            is Recipe -> o.put("kind", "plan").put("goal", r.goal).put("plan", ScoreCodec.plan(r.plan))
+            is Route -> o.put("kind", "route").put("moves", JSONArray(r.moves.map { it.json() }))
+        }
     })
 
-    fun decode(a: JSONArray?): Map<String, Recipe> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
+    fun decode(a: JSONArray?): Map<String, BookEntry> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val o = a!!.optJSONObject(i) ?: return@mapNotNull null
-        val plan = o.optJSONObject("plan")?.let { ScoreCodec.plan(it) } ?: return@mapNotNull null
         val k = o.optString("key").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        k to Recipe(k, o.optString("goal"), plan, o.optInt("runs", 1), o.optLong("at"))
+        val runs = o.optInt("runs", 1)
+        val at = o.optLong("at")
+        when (o.optString("kind", "plan")) {
+            "plan" -> {
+                val plan = o.optJSONObject("plan")?.let { ScoreCodec.plan(it) } ?: return@mapNotNull null
+                k to Recipe(k, o.optString("goal"), plan, runs, at)
+            }
+            "route" -> {
+                val rows = o.optJSONArray("moves") ?: return@mapNotNull null
+                val moves = (0 until minOf(rows.length(), RouteMove.LIMIT)).mapNotNull row@{ j ->
+                    val m = rows.optJSONObject(j) ?: return@row null
+                    RouteMove.of(m.optString("tool"), m.optString("app"), m.optString("name"),
+                        m.optString("role"), m.optString("direction"))
+                }
+                if (moves.isEmpty() || MindRedaction.scrubText(k) != k || '@' in k || phone.containsMatchIn(k)) null
+                else k to Route(k, moves, runs, at)
+            }
+            else -> null
+        }
     }.toMap()
 }
