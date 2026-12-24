@@ -1220,7 +1220,8 @@ object MindMissions {
         val wasFront = run.front
         if (wasFront) {
             finishTask(context, run.taskId, mission)
-            if (budgetPause) OverlayChromeRuntime.missionParked(run.taskId)
+            // Working time that ran out is no result. A task that needs the owner to look says so on its card; it used to vanish.
+            if (budgetPause && !mission.summary.startsWith("Check the phone")) OverlayChromeRuntime.missionParked(run.taskId)
             else OverlayChromeRuntime.missionFinished(run.taskId, ok, mission.summary.take(200).ifBlank { "Mission ended." })
         } else {
             finishBehind(context, run, mission)

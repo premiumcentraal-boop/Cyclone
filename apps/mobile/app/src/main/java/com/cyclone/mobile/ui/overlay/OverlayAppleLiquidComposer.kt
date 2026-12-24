@@ -93,6 +93,9 @@ internal fun OverlayAppleGlass(
     Box(skin, content = content)
 }
 
+private const val LINE_FOCUS_TRIES = 8
+private const val LINE_FOCUS_LOOK_MS = 300L
+
 @Composable
 internal fun OverlayAppleComposerBar(
     text: String,
@@ -152,6 +155,22 @@ internal fun OverlayAppleComposerBar(
             GlassRoundButton(if (menuOpen) "Close tools" else "Open tools", onMenu, dockWell=dockWell) {
                 SignatureIcon(SignatureGlyph.ADD, color = if(selectedGlass)Color.White else SignatureInk)
             }
+            // While Cyclone acts on the app below, its own windows take no focus, and a tap on this line in that second got no
+            // keyboard. The tap is remembered: focus and keyboard are asked for again until the window has them.
+            var lineTaps by remember { mutableIntStateOf(0) }
+            var lineFocused by remember { mutableStateOf(false) }
+            val window = androidx.compose.ui.platform.LocalWindowInfo.current
+            val keys = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+            LaunchedEffect(lineTaps) {
+                if (lineTaps == 0 || !working) return@LaunchedEffect
+                repeat(LINE_FOCUS_TRIES) {
+                    delay(LINE_FOCUS_LOOK_MS)
+                    val held = lineFocused && window.isWindowFocused
+                    if (!held) runCatching { focusRequester.requestFocus() }
+                    keys?.show()
+                    if (held) return@LaunchedEffect
+                }
+            }
             BasicTextField(
                 value = text,
                 onValueChange = onTextChanged,
@@ -163,7 +182,13 @@ internal fun OverlayAppleComposerBar(
                     if (text.isNotBlank()) { if (!working) onPrimary() else onSendWhileWorking?.invoke() }
                 }),
                 modifier = Modifier.weight(1f).focusRequester(focusRequester)
-                    .onFocusChanged { onFocusChanged(it.isFocused) }
+                    .onFocusChanged { lineFocused = it.isFocused; onFocusChanged(it.isFocused) }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).type ==
+                                androidx.compose.ui.input.pointer.PointerEventType.Press) lineTaps++
+                        }
+                    }
                     .heightIn(min = 46.dp).padding(horizontal = 9.dp, vertical = 12.dp)
                     .semantics { contentDescription = "Ask Cyclone" },
                 decorationBox = { field ->

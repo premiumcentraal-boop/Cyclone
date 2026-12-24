@@ -1,4 +1,4 @@
-# Cyclone 5.4.0 RC10 (534), Driver 9.6
+# Cyclone 5.4.0 RC11 (535), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
 
@@ -17,6 +17,11 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
   figure and name in the answer on which page it stood, and also when a figure stood nowhere.
 - **Type a change while a task runs.** The mark on the working card opens the Ask bar over any app; there it could only be spoken.
   The final check knows about the change: "three is enough" is judged as three, not as one of the four missing.
+- **Your tap on the text line counts while Cyclone is busy.** Its windows take no focus while it acts, so two of three taps there
+  got no keyboard. The tap is remembered and the keyboard follows.
+- **One movement without an answer no longer ends a task.** Android sometimes never says whether a swipe was made, for example when
+  you touch the screen in the same second. Cyclone stopped the whole task then and its card vanished. It now looks at the screen
+  and goes on; it never repeats that movement blindly, and two in a row still stop it, with a card that says so.
 - **A task you paused says "Paused" and "Resume".** Its card said "Needs you" and "I'm done", and that button did nothing.
 - **White on white is gone.** While the picture of the app below was not there yet, the glass was so thin that the choice between
   Steer, Queue and Parallel could not be read over a white page.

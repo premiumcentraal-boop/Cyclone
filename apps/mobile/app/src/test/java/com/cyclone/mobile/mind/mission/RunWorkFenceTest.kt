@@ -50,6 +50,24 @@ class RunWorkFenceTest {
         assertNull(fence.begin())
     }
 
+    @Test fun oneMissedAnswerIsNoReasonToEndATaskAndTwoInARowAre() {
+        val fence = RunWorkFence()
+        fun stroke() = fence.withGeneration(fence.generation()) { checkNotNull(RunWorkFence.beginAndroidStroke()) }
+        val lost = stroke()
+        lost.unanswered()
+        assertFalse(fence.uncertainInput)
+        lost.answered() // too late to count for anything
+        assertTrue(fence.permits())
+        // Nothing is still under way: Pause and Resume work as always.
+        assertTrue(fence.pause()); assertEquals(RunWorkFence.Phase.PAUSED, fence.snapshot().phase); assertTrue(fence.resume())
+        stroke().answered()
+        stroke().unanswered()
+        assertFalse("an answer in between starts the count again", fence.uncertainInput)
+        stroke().unanswered()
+        assertTrue(fence.uncertainInput)
+        assertNull(fence.begin())
+    }
+
     @Test fun stopRetiresOnlyItsOwnRunAndNeverResumes() {
         val a = RunWorkFence()
         val b = RunWorkFence()

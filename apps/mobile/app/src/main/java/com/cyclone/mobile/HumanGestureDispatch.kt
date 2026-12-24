@@ -77,6 +77,7 @@ object HumanGestureDispatch {
     /** How long two fingers rest at the end of a zoom before they lift. */
     private const val PINCH_REST_MS = 90L
     private const val FREE_TOUCH_MS = 20L
+    private const val LATE_ANSWER_MS = 2_500L
     const val REASON_NOT_QUEUED = "not_queued"
     const val TOUCH_LAYER_STRAY = "touchLayerStray"
     const val REASON_UNKNOWN = "gesture_unknown"
@@ -779,13 +780,13 @@ object HumanGestureDispatch {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 completed.set(true)
                 done.countDown()
-                stroke.close()
+                stroke.answered()
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 cancelled.set(true)
                 done.countDown()
-                stroke.close()
+                stroke.answered()
             }
         }
         val queued = try { service.dispatchGesture(gesture, callback, Handler(callbackLooper)) }
@@ -794,9 +795,10 @@ object HumanGestureDispatch {
             stroke.close()
             return GestureDispatchOutcome(false, REASON_NOT_QUEUED, platformAccepted = false)
         }
-        val finished = try { done.await(FastPathTimings.gestureAwaitBudgetMs(durationMs), TimeUnit.MILLISECONDS) }
+        // An answer that comes late is still the answer.
+        val finished = try { done.await(FastPathTimings.gestureAwaitBudgetMs(durationMs) + LATE_ANSWER_MS, TimeUnit.MILLISECONDS) }
         catch (error: InterruptedException) { stroke.unconfirmed(); throw error }
-        if (!finished) stroke.unconfirmed()
+        if (!finished) stroke.unanswered()
         return when {
             completed.get() -> GestureDispatchOutcome(true, platformAccepted = true)
             cancelled.get() -> GestureDispatchOutcome(false, REASON_CANCELLED, platformAccepted = true)

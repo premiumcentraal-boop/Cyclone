@@ -129,7 +129,7 @@ class HumanGestureSemanticSafetyContractTest {
         val rejected = platform.substringAfter("if (!queued) {").substringBefore("val finished")
         assertOrdered(rejected, "stroke.close()", "return GestureDispatchOutcome(false, REASON_NOT_QUEUED, platformAccepted = false)")
         assertOrdered(platform, "beginAndroidStroke()", "dispatchGesture(gesture, callback")
-        assertOrdered(platform, "dispatchGesture(gesture, callback", "if (!finished) stroke.unconfirmed()")
+        assertOrdered(platform, "dispatchGesture(gesture, callback", "if (!finished) stroke.unanswered()")
         assertTrue("Android callback completion is required for completed=true",
             "completed.get() -> GestureDispatchOutcome(true, platformAccepted = true)" in platform)
         assertTrue("An accepted but cancelled stroke is not completed",

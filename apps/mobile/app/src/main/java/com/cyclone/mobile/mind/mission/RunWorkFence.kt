@@ -15,6 +15,7 @@ class RunWorkFence {
     private var inFlight = 0
     @Volatile var uncertainInput = false
         private set
+    private var unanswered = 0
     private val decision = ThreadLocal<Long>()
     @Volatile var onDrained: (() -> Unit)? = null
 
@@ -87,6 +88,21 @@ class RunWorkFence {
         @Synchronized fun unconfirmed() {
             if (!closed) owner?.let { it.uncertainInput = true }
         }
+        /**
+         * Android said nothing for so long that the stroke is over, whatever became of it. It is never called done and never
+         * made again; the run looks at the screen and decides from there. Once is a missed answer (the owner's own touch or
+         * the keyboard can take it away), and that ended whole tasks. Twice in a row means input does not work: then it stops.
+         */
+        @Synchronized fun unanswered() {
+            if (closed) return
+            owner?.let { synchronized(it.lock) { if (++it.unanswered >= MAX_UNANSWERED) it.uncertainInput = true } }
+            close()
+        }
+        /** Android answered: done or cancelled. */
+        @Synchronized fun answered() {
+            if (!closed) owner?.let { synchronized(it.lock) { it.unanswered = 0 } }
+            close()
+        }
         @Synchronized override fun close() {
             if (closed) return
             closed = true
@@ -96,6 +112,7 @@ class RunWorkFence {
 
     private data class TransportScope(val fence: RunWorkFence, val generation: Long)
     companion object {
+        const val MAX_UNANSWERED = 2
         private val activeScope = ThreadLocal<TransportScope>()
         /** Other Android engines use their existing dispatch behavior; only an exact owner mission is fenced here. */
         fun beginAndroidStroke(): AndroidStroke? {
