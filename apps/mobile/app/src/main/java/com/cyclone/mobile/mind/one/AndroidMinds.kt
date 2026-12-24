@@ -122,7 +122,8 @@ object AndroidMinds {
             val from = System.currentTimeMillis()
             val outcome = MindLoop(Counted(primary, run), backup?.let { Counted(it, run) }, hands, budget, told, cancelled = cancelled,
                 ownerMessages = run::messages, ownerSteers = run::steers, paused = paused,
-                handBack = { lines != null }, runFence = runFence, freshAfterResume = freshAfterResume, closeFenceOnFinish = false).run(conversation)
+                handBack = { lines != null }, runFence = runFence, freshAfterResume = freshAfterResume, closeFenceOnFinish = false,
+                sinceStart = run::sinceStartMs).run(conversation)
             run.waited(System.currentTimeMillis() - from - outcome.workingMs)
             return when (outcome.status) {
                 MindStatus.HANDED_BACK -> WheelEnd.HandedBack(lines.orEmpty())

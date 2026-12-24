@@ -76,6 +76,10 @@ interface MindToolbox {
      * it. Null until the mission has finished.
      */
     fun finalAnswer(): String? = null
+    /** Driver 9.5: the run worked on after [finalAnswer] was given, so it tells how things stood then and not how they stand now. */
+    fun answerIsOld(): Boolean = false
+    /** Driver 9.5: how many moves on the phone went through in this run. */
+    fun movesDone(): Int = 0
     /** Plan 37 W3: the owner said something during the mission (a message); a toolbox may listen for memory requests. */
     fun onOwnerMessage(text: String) {}
     /** Plan 38: the owner changed the task (Steer). Returns the new goal version. */

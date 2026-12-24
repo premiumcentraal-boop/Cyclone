@@ -65,6 +65,18 @@ class MindLoopTest {
         assertEquals("c0_tap", wire.getJSONObject(3).getString("tool_call_id"))
     }
 
+    @Test fun theModelHearsHowLongTheTaskHasBeenGoingEveryFewMinutes() {
+        fun notes(minutesPerTurn: Long): Int {
+            var passed = 0L
+            val model = ScriptedModel("a", script = MutableList(6) { reply(if (it == 5) "task_finish" to "{}" else "screen_read" to "{\"n\":$it}") })
+            val conversation = fresh()
+            MindLoop(model, null, standardTools, sinceStart = { passed.also { passed += minutesPerTurn * 60_000 } }).run(conversation)
+            return conversation.all().filterIsInstance<MindMessage.User>().count { it.text.contains("minutes have passed") }
+        }
+        assertEquals("a short task hears nothing", 0, notes(0))
+        assertEquals("turns at 0, 1, 2, 3, 4 and 5 minutes", 2, notes(1))
+    }
+
     @Test fun lateModelReplyAndItsScreenCannotActAfterPauseResume() {
         val fence = RunWorkFence()
         val original = fresh().apply {

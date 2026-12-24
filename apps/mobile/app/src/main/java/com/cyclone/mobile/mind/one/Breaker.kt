@@ -85,6 +85,10 @@ class Breaker {
     /** The done check doubted a finish. True while another re-check is allowed. */
     fun doneDoubt(): Boolean = ++doneRechecks <= MAX_DONE_RECHECKS
 
+    /** Driver 9.5: the task was worked on after a doubt, so the next finish is a new one. A few times at most. */
+    fun workedOn() { if (doneRechecks > 0 && ++renewals <= MAX_RENEWALS) doneRechecks = 0 }
+    private var renewals = 0
+
     /** A Flash run wants to hand over to OneMind. True for the first time only. */
     fun handover(): Boolean = ++handovers <= 1
 
@@ -94,5 +98,6 @@ class Breaker {
         const val SPIRAL_WAKES = 8
         const val SAME_TRIGGER = 3
         const val MAX_DONE_RECHECKS = 2
+        const val MAX_RENEWALS = 3
     }
 }

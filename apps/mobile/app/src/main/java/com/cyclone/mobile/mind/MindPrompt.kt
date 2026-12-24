@@ -143,6 +143,9 @@ object MindPrompt {
     const val NUDGE = "No tool was called, so nothing happened on the phone. Continue the mission by calling a tool. " +
         "If it is complete, call task_finish with evidence; if you need the owner, call owner_ask; if it cannot be done, call task_give_up."
 
+    fun timePassed(minutes: Long): String =
+        "Harness note: $minutes minutes have passed since this task began, by the phone's clock. Only for a goal with a time in it; no reason to hurry or stop."
+
     fun budgetWarning(minutesLeft: Long): String =
         "Harness note: about $minutesLeft minute${if (minutesLeft == 1L) "" else "s"} of working time remain for this mission. " +
             "Finish the current step, then call task_finish or task_give_up with where things stand."

@@ -41,6 +41,14 @@ class Driver93Test {
         override fun done(score: Score, screen: StepScreen?): Double? = if (yes.isEmpty()) 0.95 else yes.removeFirst()
         val told = mutableListOf<String?>()
         override fun telling(answer: String?) { told += answer }
+        var answer: String? = null
+        var old = false
+        var moves = 0
+        override fun finalAnswer() = answer
+        override fun answerIsOld() = old
+        override fun movesDone() = moves
+        var ran = 0L
+        override fun running(ms: Long) { ran = ms }
         override fun undo(moves: Int) = Unit
         override fun recover(): String? { recovers++; return "went back" }
     }
@@ -242,6 +250,39 @@ class Driver93Test {
         assertEquals("a second copy was made", 0.1, FusedBoard.doneRead(listOf(reply(0.95, 0.9)))!!, 1e-9)
         assertEquals("the careful one counts", 0.4, FusedBoard.doneRead(listOf(reply(0.95, 0.05), reply(0.4, 0.05)))!!, 1e-9)
         assertEquals("half an answer is none", null, FusedBoard.doneRead(listOf(reply(0.99, null), reply(null, 0.0))))
+    }
+
+    @Test fun `an answer from before the last moves is asked for again, not reported`() {
+        val crew = FakeCrew().apply { answer = "the score is 12"; old = true }
+        val wheel = FakeWheel({ _, _ -> WheelEnd.HandedBack(rest) }, { _, _ -> crew.old = false; WheelEnd.Finished("the score is 40") })
+        val out = conductor(Model(), crew, wheel).run()
+        assertEquals("the score is 40", out.summary)
+        assertEquals(Conductor.OLD_ANSWER, wheel.whys.last())
+        // An answer nothing happened after is still the answer.
+        val fresh = FakeCrew().apply { answer = "the score is 12" }
+        assertEquals("the score is 12", conductor(Model(), fresh, FakeWheel({ _, _ -> WheelEnd.HandedBack(rest) })).run().summary)
+    }
+
+    @Test fun `doubt about an early finish doesn't end a run that went back to work`() {
+        fun run(work: Int): RunEnd {
+            val crew = FakeCrew().apply { repeat(3) { yes += 0.1 }; yes += 0.95 }
+            return conductor(Model(), crew, FakeWheel(*Array(6) { { _: MindConversation, _: WheelRun -> crew.moves += work; WheelEnd.Finished("so far") } })).run().end
+        }
+        assertEquals(RunEnd.DONE, run(Conductor.WORKED_ON))
+        assertEquals("finishing again without doing anything proves nothing", RunEnd.UNCONFIRMED, run(0))
+        val never = FakeCrew().apply { repeat(40) { yes += 0.1 } }
+        assertEquals("and it is not endless", RunEnd.UNCONFIRMED, conductor(Model(), never,
+            FakeWheel(*Array(40) { { _: MindConversation, _: WheelRun -> never.moves += 50; WheelEnd.Finished("so far") } })).run().end)
+    }
+
+    @Test fun `the wheel and the finish check know how long the task has been going`() {
+        val crew = FakeCrew()
+        val wheel = FakeWheel({ _, run -> now += 13 * 60_000L; assertEquals(13 * 60_000L, run.sinceStartMs()); WheelEnd.Finished("ok") })
+        conductor(Model(), crew, wheel).run()
+        assertEquals(13 * 60_000L, crew.ran)
+        fun asked(ms: Long) = FusedBoard.doneRequest("Play for 20 minutes", emptyList(), emptyList(), null, ranMs = ms).state.toString()
+        assertTrue(asked(796_000).contains("13 min 16 s"))
+        assertFalse(asked(20_000).contains("phone's clock"))
     }
 
     @Test fun `every finish check hears the answer of that finish`() {

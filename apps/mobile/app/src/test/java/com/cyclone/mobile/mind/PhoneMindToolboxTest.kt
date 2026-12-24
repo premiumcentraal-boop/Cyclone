@@ -1109,6 +1109,20 @@ class PhoneMindToolboxTest {
         assertTrue(base.planned.any { it.branch && it.note == "Her DMs are closed" })
     }
 
+    @Test fun anAnswerGoesOldWithTheNextMoveAndNotWithALook() {
+        val box = PhoneMindToolbox(FakeEnv(login), FakeOwner(), device, "goal")
+        assertFalse("no answer yet", box.answerIsOld())
+        box.run("screen_read")
+        box.run("task_finish", """{"summary":"Score 12","evidence":"on screen"}""")
+        box.run("screen_read")
+        assertFalse(box.answerIsOld())
+        box.run("back")
+        assertTrue(box.answerIsOld())
+        assertEquals(1, box.movesDone())
+        box.run("task_finish", """{"summary":"Score 16","evidence":"on screen"}""")
+        assertFalse(box.answerIsOld())
+    }
+
     @Test fun aSteerThatIsNeverPlannedForGetsOneFinishReminder() {
         val box = PhoneMindToolbox(FakeEnv(login), FakeOwner(), device, "Set a timer for 5 minutes")
         box.run("plan_update", """{"steps":[{"step":"Set 5 minutes","status":"doing"}]}""")

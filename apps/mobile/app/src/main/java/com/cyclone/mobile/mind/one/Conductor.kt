@@ -31,6 +31,8 @@ interface WheelRun {
     fun steers(): List<String> = emptyList()
     /** Working time left; null when the owner set no limit. */
     fun leftMs(): Long? = null
+    /** Driver 9.5: time since the task began, waiting included; null when nobody keeps it. */
+    fun sinceStartMs(): Long? = null
     /** Time that went to waiting for the owner. */
     fun waited(ms: Long) {}
     /** One model call of the wheel, for the cost and the run record. */
@@ -199,6 +201,8 @@ class Conductor(
     private var rescues = 0
     /** Finishes that were doubted; the next one follows a fresh look at what was missing. */
     private var doubtedFinishes = 0
+    /** The moves made when a finish was last doubted. */
+    private var movesAtDoubt = 0
     /** The controls the mind was shown last, so a ref it answers with is tied to the words it saw there. */
     private var shown: Map<String, String> = emptyMap()
     private var replans = 0
@@ -265,6 +269,7 @@ class Conductor(
     private fun captain(effort: Effort): MindModel = (if (switched) backup else null)?.invoke(effort) ?: brain(effort)
 
     /** Working time so far: the run's time less what it spent waiting on the owner. */
+    private fun sinceStart(): Long = (clock() - startedAt).coerceAtLeast(0L)
     fun workedMs(): Long = (clock() - startedAt - waitedMs).coerceAtLeast(0L)
 
     private inline fun <T> waiting(block: () -> T): T {
@@ -318,7 +323,7 @@ class Conductor(
                 continue
             }
             val next = nextStep()
-            if (next == null) { finish(crew.finalAnswer()); continue }
+            if (next == null) { planEnded(); continue }
             val (milestone, step) = next
             val generation = generation()
             if (!current(generation)) continue
@@ -383,7 +388,7 @@ class Conductor(
                 when (o.action) {
                     Branch.BranchAction.SKIP -> milestoneEnd()
                     Branch.BranchAction.NEXT_MILESTONE -> { skipRestOfMilestone(); milestoneEnd() }
-                    Branch.BranchAction.DONE -> { skipRestOfMilestone(); finish(crew.finalAnswer()) }
+                    Branch.BranchAction.DONE -> { skipRestOfMilestone(); planEnded() }
                 }
             }
             is StepOutcome.UnconfirmedReveal -> replanReveal(o)
@@ -857,6 +862,14 @@ class Conductor(
     // ---- the finish -------------------------------------------------------------------------------------------------
 
     /**
+     * The plan ran out. Driver 9.5: an answer from before the last moves (a score, a count, a total) is not reported as if
+     * it were the outcome: the mind looks at how things stand now and answers again.
+     */
+    private fun planEnded() {
+        if (driving() && crew.answerIsOld()) driveWheel(OLD_ANSWER) else finish(crew.finalAnswer().takeUnless { crew.answerIsOld() })
+    }
+
+    /**
      * Plan 69 §4.4 DONE: code's predicate first, then the DONE question. Doubt means not done.
      *
      * Alpha 143: a predicate that only says "the app is open" or "the screen changed" can't prove a goal like "open my
@@ -875,6 +888,7 @@ class Conductor(
             val g = generation()
             val predicate = score.plan?.done
             crew.telling(answer)
+            crew.running(sinceStart())
             val (code, yes, again) = scoped(g) {
                 val screen = runCatching { crew.look(false) }.getOrNull()
                 val code = predicate?.let { e -> runCatching { crew.check(e, score) }.getOrDefault(Verdict.UNKNOWN) } ?: Verdict.UNKNOWN
@@ -902,6 +916,9 @@ class Conductor(
                 else -> "Nothing could confirm that the goal holds"
             }
             score = score.event("done_doubt", why, clock())
+            // Driver 9.5: two doubts about an early finish ended a run that had gone back to work and was still at it.
+            if (doubtedFinishes > 0 && crew.movesDone() - movesAtDoubt >= WORKED_ON) breaker.workedOn()
+            movesAtDoubt = crew.movesDone()
             doubtedFinishes++
             if (!breaker.doneDoubt()) {
                 if (runFence?.confirm(g) == false) { answer = null; continue }
@@ -941,6 +958,7 @@ class Conductor(
 
         override fun steers(): List<String> = owner.steers().filter { it.isNotBlank() }.onEach(::newGoal)
         override fun leftMs(): Long? = workingMs?.let { (it - (workedMs() - spentMs)).coerceAtLeast(0L) }
+        override fun sinceStartMs(): Long = sinceStart()
         override fun waited(ms: Long) { waitedMs += ms.coerceAtLeast(0L) }
         override fun spent(model: MindModel, reply: MindModelReply?, ms: Long) = record(WakeKind.WHEEL, model, reply, ms, reply != null)
         override fun moved(line: String, ok: Boolean) { score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock()) }
@@ -1262,6 +1280,11 @@ class Conductor(
         const val DONE_SETTLE_MS = 400L
         const val GLANCE_POLL_MS = 200L
         const val PAUSE_POLL_MS = 250L
+
+        /** This many moves after a doubted finish make the next finish a new one. */
+        const val WORKED_ON = 5
+        const val OLD_ANSWER = "The plan's steps are done, and your last answer is from before them. Look at how things stand now: carry on if " +
+            "the goal isn't reached, else finish with what is true now"
 
         /**
          * Alpha 143, the finish rule. [code] is the plan's done predicate checked by code, [strong] whether that

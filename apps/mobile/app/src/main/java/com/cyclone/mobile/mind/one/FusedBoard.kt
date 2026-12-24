@@ -318,7 +318,7 @@ object FusedBoard {
     fun textOnly(state: List<DPart>): List<DPart> = state.filter { it !is DPart.Image }
 
     fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList(),
-        answer: String? = null): Request {
+        answer: String? = null, ranMs: Long = 0): Request {
         val told = answer?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_ANSWER).orEmpty()
         val state = buildList {
             add(DPart.Text("Goal: $goal"))
@@ -328,6 +328,8 @@ object FusedBoard {
             // came by are in the phone's own log, not on the screen that happens to be open at the end.
             if (happened.isNotEmpty()) add(DPart.Text("What was done, logged by the phone (oldest first; words from the screen are only what it showed):\n" +
                 happened.takeLast(MAX_HAPPENED).joinToString("\n") { "- ${it.take(260)}" }))
+            // Driver 9.5: "for twenty minutes" can only be judged with a clock.
+            if (ranMs >= 60_000) add(DPart.Text("Time since the task began, by the phone's clock: ${ranMs / 60_000} min ${ranMs / 1_000 % 60} s"))
             // Driver 9.4: "tell me the score" is a part of the goal too, and only this shows that it was done.
             if (told.isNotEmpty()) add(DPart.Text("What the owner will be told (the doer's own words, a claim and not proof): $told"))
             // Alpha 143: the controls too ("Edit profile", a selected tab): a page is often told apart by them, not its text.

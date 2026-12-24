@@ -16,6 +16,10 @@ interface Crew {
     fun look(image: Boolean): StepScreen?
     /** The answer the owner was given when the mission finished, or null. A run that ends with its plan reports it. */
     fun finalAnswer(): String? = null
+    /** Driver 9.5: moves were made after that answer, so it no longer tells how things stand. */
+    fun answerIsOld(): Boolean = false
+    /** Driver 9.5: the moves on the phone so far. */
+    fun movesDone(): Int = 0
     /** No new action, automatic recovery or completion after a reveal until its read-only alternate settles. */
     fun revealUnresolved(): Boolean = false
     /** Code's check of a done predicate on the screen now. */
@@ -24,6 +28,8 @@ interface Crew {
     fun done(score: Score, screen: StepScreen?): Double?
     /** What the owner is about to be told, for the next [done]: a goal can ask to be told something. */
     fun telling(answer: String?) = Unit
+    /** Driver 9.5: how long the task has been going, for a goal with a time in it. */
+    fun running(ms: Long) = Unit
     /** Driver 9.3: what the phone itself logged of this run: each move and what it brought on screen, oldest first. */
     fun happened(): List<String> = emptyList()
     /** Takes back [moves] easy-to-undo moves (Back). */
@@ -67,6 +73,10 @@ class EngineCrew(
     override fun actAt(barrier: StepOutcome.AtBarrier, score: Score): StepOutcome = engine.actAt(barrier, score)
     override fun look(image: Boolean): StepScreen? = runCatching { eyes.look(image) }.getOrNull()
     override fun finalAnswer(): String? = hands.finalAnswer()
+    override fun answerIsOld(): Boolean = hands.answerIsOld()
+    override fun movesDone(): Int = hands.movesDone()
+    private var ranMs = 0L
+    override fun running(ms: Long) { ranMs = ms }
     override fun revealUnresolved(): Boolean = engine.revealUnresolved()
 
     override fun check(expect: Expect, score: Score): Verdict =
@@ -79,7 +89,7 @@ class EngineCrew(
         val finished = score.plan?.milestones?.filter { it.state == MilestoneState.DONE }?.map { it.title }.orEmpty()
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
-        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told)
+        val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs)
         return FusedBoard.doneRead(runCatching { doneBoard.ask(request) }.getOrDefault(emptyList()))
     }
 

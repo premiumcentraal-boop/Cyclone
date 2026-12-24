@@ -93,7 +93,10 @@ class MindLoop(
     private val runFence: RunWorkFence? = null,
     private val freshAfterResume: () -> String? = { null },
     private val closeFenceOnFinish: Boolean = true,
+    /** Driver 9.5: time since the task began; told every few minutes, because a model can't feel time pass. */
+    private val sinceStart: () -> Long? = { null },
 ) {
+    private var toldMinutes = 0L
     private var goalNoted = false
     private var model: MindModel = primary
     private var usingBackup = false
@@ -157,6 +160,10 @@ class MindLoop(
             if (!warned && remaining <= budget.warnBeforeEndMs) {
                 warned = true
                 conversation.add(MindMessage.User(MindPrompt.budgetWarning((remaining / 60_000).coerceAtLeast(1)), origin = MindMessage.User.Origin.HARNESS))
+            }
+            sinceStart()?.let { it / 60_000 }?.takeIf { it - toldMinutes >= TIME_EVERY_MIN }?.let { minutes ->
+                toldMinutes = minutes
+                conversation.add(MindMessage.User(MindPrompt.timePassed(minutes), origin = MindMessage.User.Origin.HARNESS))
             }
             ownerSteers().filter(String::isNotBlank).forEach { text ->
                 val version = runCatching { toolbox.onSteer(text) }.getOrDefault(0)
@@ -432,6 +439,7 @@ class MindLoop(
         const val MAX_WAIT_MS = 30_000L
         const val MIN_CALL_MS = 20_000L
         const val REPEATED_FAILURE_NOTE_AT = 3
+        const val TIME_EVERY_MIN = 2L
         const val PAUSE_POLL_MS = 250L
         const val TEXT_PROTOCOL_MARKER = "## Tool calls"
     }

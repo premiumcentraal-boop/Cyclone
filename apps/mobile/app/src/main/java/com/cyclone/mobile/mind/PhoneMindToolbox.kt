@@ -230,8 +230,12 @@ class PhoneMindToolbox(
      */
     fun happened(): List<String> = synchronized(moves) { moves.toList() }
 
+    @Volatile private var movesDone = 0
+    override fun movesDone(): Int = movesDone
+
     private fun keepMove(tool: String, done: MindToolResult, before: List<String>) {
         if (tool !in KEPT_MOVES) return
+        if (done.ok) movesDone++
         val page = screen
         val private = page == null || refs.all().any { it.password }
         val appeared = if (private || !done.ok) emptyList() else MindScreen.textLines(page!!).filter { it !in before }.take(NEW_LINES).map { it.take(70) }
@@ -2404,7 +2408,9 @@ class PhoneMindToolbox(
 
     /** The answer the owner was given by task_finish; see [MindToolbox.finalAnswer]. */
     private var finishedAnswer: String? = null
+    private var answeredAt = 0
     override fun finalAnswer(): String? = finishedAnswer
+    override fun answerIsOld(): Boolean = finishedAnswer != null && movesDone > answeredAt
 
     /** Lab missions only: where each screen the crew sees is kept for replay (see [com.cyclone.mobile.mind.one.LabTrace]). */
     var traceSink: ((org.json.JSONObject) -> Unit)? = null
@@ -2431,6 +2437,7 @@ class PhoneMindToolbox(
         val seen = final?.let { " (final screen: ${MindScreen.brief(it, appLabel(it.packageName))})" }.orEmpty()
         // The owner's answer: kept here, so a run that ends when its plan runs out still reports it (not the milestone titles).
         finishedAnswer = summary.trim().take(600).takeIf { it.isNotBlank() }
+        answeredAt = movesDone
         return MindToolResult("Mission recorded as complete.", "finished: ${summary.take(160)}", ending = MindEnding.COMPLETED,
             summary = summary.take(600), evidence = (evidence.ifBlank { "none given" } + seen).take(600))
     }
