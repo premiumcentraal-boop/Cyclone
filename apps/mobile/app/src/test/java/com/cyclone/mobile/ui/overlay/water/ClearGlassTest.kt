@@ -27,6 +27,29 @@ class ClearGlassTest {
         assertTrue((px[2] shr 16 and 255) in 0x9e..0xa1)
     }
 
+    private fun chroma(c: Int) = listOf(c shr 16 and 255, c shr 8 and 255, c and 255).let { it.max() - it.min() } / 255f
+
+    /** The owner's home screen on 26 December 2026: a dark violet wallpaper, and the bar was electric blue. */
+    @Test fun aDarkWallpaperWithOneStrikingColourGivesQuietGlass() {
+        val striking = listOf(0xff3c14c8.toInt(), 0xff6a5a90.toInt(), 0xff20202a.toInt())
+        val c = ClearGlass.wallpaper(striking, dark = true)!!
+        assertEquals(255, c ushr 24)
+        assertTrue("as dark as the wallpaper: ${Integer.toHexString(c)}", (c shr 8 and 255) < 60 && (c and 255) < 80)
+        assertTrue("its hue, not its strength", chroma(c) in .04f.. .12f && (c and 255) > (c shr 8 and 255))
+        val light = ClearGlass.wallpaper(striking, dark = false)!!
+        assertTrue("a light one stays light", (light shr 8 and 255) > 140)
+        assertEquals(null, ClearGlass.wallpaper(emptyList(), null))
+    }
+
+    @Test fun noColourBehindTheGlassPassesItsCeiling() {
+        for (ceiling in listOf(ClearGlass.COLOUR_LINE, ClearGlass.COLOUR_CARD)) {
+            assertEquals("a quiet colour comes through", .06f, ClearGlass.calm(.05f, 1.2f, ceiling), .002f)
+            var last = 0f
+            for (i in 1..100) { val c = ClearGlass.calm(i / 100f, 1.2f, ceiling); assertTrue(c > last); last = c }
+            assertTrue(last <= ceiling)
+        }
+    }
+
     @Test fun theOutlineIsOneContinuousCurve() {
         val side = Squircle.point(0.0); val corner = Squircle.point(Math.PI / 4)
         assertEquals(1f, side.first, 1e-4f); assertEquals(0f, side.second, 1e-4f)

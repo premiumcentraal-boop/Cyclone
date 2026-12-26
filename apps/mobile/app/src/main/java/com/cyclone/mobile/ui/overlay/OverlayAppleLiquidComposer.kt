@@ -197,8 +197,11 @@ internal fun OverlayAppleComposerBar(
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) {
                             val label = if (placeholder.trimEnd('.', '…') == "Ask Cyclone") "Ask Cyclone…" else placeholder
-                            Text(status?:label, color = if(selectedGlass)Color.White else AskPlaceholder, fontSize = 18.sp, maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            // With large display or type settings the name was cut to "Ask Cyclo…": it gets a little smaller instead.
+                            var step by remember(status, label) { mutableStateOf(0) }
+                            Text(status?:label, color = if(selectedGlass)Color.White else AskPlaceholder, fontSize = (18 - step).sp, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                onTextLayout = { if (it.hasVisualOverflow && step < 4) step++ })
                         }
                         field()
                     }

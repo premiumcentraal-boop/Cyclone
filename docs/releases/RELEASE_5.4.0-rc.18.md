@@ -9,6 +9,9 @@ A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here 
 - **A search on a page with a second search box no longer asks to approve a message.** Only when the page itself marked that part
   as its search, and never for a box that takes messages too.
 - **Stopping a task that waited for you frees the bar.** It stayed paused and took no new task.
+- **The glass is calm.** It made strong colours stronger and took a wallpaper's most striking colour for the whole wallpaper, so a
+  dark violet home screen had an electric blue bar. It now takes on the hue behind it, with a ceiling on its strength.
+- **"Ask Cyclone" is no longer cut off** with large display or type settings.
 - **The card says what Cyclone asks you to do**, not only that you have to finish.
 
 ## New in RC17

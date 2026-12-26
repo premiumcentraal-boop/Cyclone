@@ -291,7 +291,16 @@ class CycloneAccessibilityService : AccessibilityService() {
             },
             wallpaper = {
                 android.app.WallpaperManager.getInstance(this)
-                    .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
+                    .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)?.let { colours ->
+                        val hints = colours.colorHints
+                        com.cyclone.mobile.ui.overlay.water.ClearGlass.wallpaper(
+                            listOfNotNull(colours.primaryColor, colours.secondaryColor, colours.tertiaryColor).map { it.toArgb() },
+                            dark = when {
+                                hints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_THEME != 0 -> true
+                                hints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0 -> false
+                                else -> null
+                            })
+                    }
             },
         ) { callback ->
             val id = foregroundTaskWindowId() ?: return@connect false

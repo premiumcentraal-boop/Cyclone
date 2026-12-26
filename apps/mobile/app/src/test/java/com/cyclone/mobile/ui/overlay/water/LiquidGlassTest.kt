@@ -69,10 +69,11 @@ class LiquidGlassTest {
         assertTrue("contrast $c", c >= 4.5)
     }
 
-    @Test fun adaptiveLookTakesTheBackgroundColourAndBoostsIt() {
+    @Test fun adaptiveLookTakesTheBackgroundColourAndTurnsALoudOneDown() {
         val blue = LiquidLook.of(GlassSource.Tone(.55f, .35f, .55f, .95f))
         assertTrue(blue.tint.blue > blue.tint.red && blue.tint.blue > blue.tint.green)
-        assertTrue(blue.saturation > LiquidLook.SATURATION + .3f)
+        assertTrue("a loud page is never made louder", blue.saturation < 1f)
+        assertTrue("a quiet one keeps its life", LiquidLook.of(GlassSource.Tone(.3f, .32f, .3f, .34f)).saturation > 1.1f)
         assertTrue(blue.lift > 0f)
         // White type still reads on a bright blue page under the tinted film.
         assertTrue(contrastOfWhiteOn(blue.film, blue.tint, .8f) >= 3.0)

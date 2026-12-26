@@ -68,8 +68,7 @@ internal object LiquidFilm {
 
 /**
  * The adaptive look (after the owner compared Apple's glass on light, colourful and dark backgrounds): the glass takes
- * the colour of what is behind it instead of a neutral grey film, is clearer everywhere, and lifts saturation and
- * brightness more over colourful and bright backgrounds. The film stays dark enough for white type. Pure, so it is
+ * the colour of what is behind it instead of a neutral grey film, is clearer everywhere, and turns loud colours down. The film stays dark enough for white type. Pure, so it is
  * unit tested. The first Liquid Glass look (bf66ac15) is kept as [LiquidLook.FIRST] and chosen with `WaterCut.liquidAdapt`.
  */
 internal data class LiquidLook(val film: Float, val tint: Color, val saturation: Float, val lift: Float) {
@@ -80,14 +79,15 @@ internal data class LiquidLook(val film: Float, val tint: Color, val saturation:
         /** Over a white page: white type stays at 4.5:1 or better. */
         const val DENSE = .52f
         const val UNKNOWN = .24f
-        const val SATURATION = 1.5f
-        /** Extra saturation over colourful backgrounds, and over bright ones. */
-        const val COLOUR_BOOST = .45f
-        const val BRIGHT_BOOST = .15f
+        /** A quiet background keeps a little life under the glass; a colourful one is turned down, never up. */
+        const val SATURATION = 1.2f
+        const val COLOURFUL = .7f
         /** Brightness lift over bright backgrounds, before the film. */
         const val LIFT = .04f
         /** The tint's brightness: the background's hue, kept dark enough for white type. */
         const val TINT_LUMA = .14f
+        /** How much of that hue the film takes; the rest stays graphite. */
+        const val TINT = .55f
 
         /** The first Liquid Glass look: a neutral graphite film. */
         fun first(luma: Float?) = LiquidLook(LiquidFilm.alpha(luma), GRAPHITE, SATURATION, 0f)
@@ -99,15 +99,14 @@ internal data class LiquidLook(val film: Float, val tint: Color, val saturation:
             // so the film follows the mean and the brightest cell together.
             val readable = ((luma + tone.peak.coerceIn(luma, 1f)) / 2f)
             val t = smooth((readable - .22f) / .66f)
-            val colour = smooth(tone.chroma / .3f)
-            val bright = smooth((luma - .5f) / .4f)
+            val colour = smooth((tone.chroma - .08f) / .5f)
             // The background's own hue at a fixed dark brightness; grey backgrounds keep graphite.
             val k = TINT_LUMA / maxOf(luma, .02f)
             val hue = Color((tone.red * k).coerceIn(0f, .4f), (tone.green * k).coerceIn(0f, .4f), (tone.blue * k).coerceIn(0f, .4f))
-            val w = smooth(tone.chroma / .18f)
+            val w = TINT * smooth(tone.chroma / .18f)
             val tint = Color(GRAPHITE.red + (hue.red - GRAPHITE.red) * w, GRAPHITE.green + (hue.green - GRAPHITE.green) * w,
                 GRAPHITE.blue + (hue.blue - GRAPHITE.blue) * w)
-            return LiquidLook(CLEAR + (DENSE - CLEAR) * t, tint, SATURATION + COLOUR_BOOST * colour + BRIGHT_BOOST * bright,
+            return LiquidLook(CLEAR + (DENSE - CLEAR) * t, tint, SATURATION + (COLOURFUL - SATURATION) * colour,
                 LIFT * smooth((luma - .35f) / .5f))
         }
 
@@ -147,6 +146,7 @@ internal fun Modifier.liquidGlass(backdrop: Backdrop, corner: Dp, look: () -> Li
             program.setFloatUniform("ceiling", if (reading) ClearGlass.CEILING_CARD else ClearGlass.CEILING_LINE)
             program.setFloatUniform("light", if (still) GlassOptics.REST_X else GlassLight.x, if (still) GlassOptics.REST_Y else GlassLight.y)
             program.setFloatUniform("saturation", l.saturation)
+            program.setFloatUniform("vivid", if (reading) ClearGlass.COLOUR_CARD else ClearGlass.COLOUR_LINE)
             program.setFloatUniform("tint", l.tint.red, l.tint.green, l.tint.blue)
             program.setFloatUniform("film", if (reading) ClearGlass.FILM_CARD else ClearGlass.FILM_LINE)
             program.setFloatUniform("rtl", if (layoutDirection == LayoutDirection.Rtl) 1f else 0f)

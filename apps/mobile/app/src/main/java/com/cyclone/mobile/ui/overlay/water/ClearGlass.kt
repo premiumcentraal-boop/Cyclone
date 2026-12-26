@@ -21,6 +21,8 @@ import kotlin.math.pow
  *   edge reads as a smear, not as glass.
  * - Words stay readable because light is held back only where it is too bright ([held]), point by point. A photo or a dark app
  *   keeps its own colours; greys take the cool of glass.
+ * - Colour is held back the same way ([calm]): glass takes on what lies behind it and never shouts over it. Boosting it made a
+ *   strong colour stronger, and a dark violet home screen had an electric blue bar.
  * - Light falls from where the phone's tilt puts it: a thin bright line on the side that faces it, a fainter one opposite, and
  *   a breath of it inside the rounded edge. That is the whole edge: no wide haze.
  */
@@ -51,6 +53,37 @@ internal object ClearGlass {
 
     /** What is left of a brightness: dark and middle tones stay as they are, bright ones never pass [ceiling]. */
     fun held(luma: Float, ceiling: Float): Float = luma / (1f + (luma / ceiling).pow(4)).pow(.25f)
+
+    /** The strongest colour the glass may show (highest minus lowest of red, green and blue), whatever lies behind it. */
+    const val COLOUR_LINE = .30f
+    const val COLOUR_CARD = .24f
+
+    /** What is left of a colour's strength: a quiet colour comes through, a strong one never passes [ceiling]. The shader does the same. */
+    fun calm(chroma: Float, lift: Float, ceiling: Float): Float = held(chroma * lift, ceiling)
+
+    /**
+     * What to put where Android leaves the wallpaper out of the picture. [colours] are the ones Android names, most striking
+     * first: they give the hue, but their strength and brightness are not the wallpaper's. [dark] is Android's own word on
+     * whether the wallpaper as a whole is dark or light (null: neither).
+     */
+    fun wallpaper(colours: List<Int>, dark: Boolean?): Int? {
+        if (colours.isEmpty()) return null
+        val weights = listOf(.5f, .3f, .2f)
+        val rgb = FloatArray(3); var total = 0f
+        colours.take(3).forEachIndexed { i, c ->
+            for (k in 0..2) rgb[k] += (c shr (16 - 8 * k) and 255) / 255f * weights[i]
+            total += weights[i]
+        }
+        for (k in 0..2) rgb[k] /= total
+        val luma = .2126f * rgb[0] + .7152f * rgb[1] + .0722f * rgb[2]
+        val chroma = rgb.max() - rgb.min()
+        val aim = when (dark) { true -> luma.coerceIn(.08f, .18f); false -> luma.coerceIn(.62f, .92f); null -> luma.coerceIn(.26f, .52f) }
+        val keep = if (chroma <= 0f) 0f else minOf(1f, WALLPAPER_COLOUR / chroma)
+        var out = 255
+        for (k in 0..2) out = (out shl 8) or ((aim + (rgb[k] - luma) * keep).coerceIn(0f, 1f) * 255f + .5f).toInt()
+        return out
+    }
+    private const val WALLPAPER_COLOUR = .11f
 
     /** Puts [behind] (opaque) under every see-through pixel. Pure, so it is unit tested. */
     fun fill(pixels: IntArray, behind: Int): Boolean {
@@ -116,6 +149,7 @@ uniform float dp;
 uniform float edge;
 uniform float soft;
 uniform float ceiling;
+uniform float vivid;
 uniform float2 light;
 uniform float saturation;
 uniform float3 tint;
@@ -179,7 +213,9 @@ half4 main(float2 p) {
     float turn = fract(52.9829189 * fract(dot(p, float2(.06711056, .00583715)))) * 6.2831853;
     float3 c = spot(at, mix(9. * dp, soft, calm), turn);
     float luma = dot(c, Y);
-    c = max(float3(0), mix(float3(luma), c, saturation));
+    /* Colour has a ceiling of its own: a quiet page keeps its tint, a loud one is brought down to it. */
+    float strong = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) * saturation / vivid;
+    c = max(float3(0), mix(float3(luma), c, saturation * pow(1. + strong * strong * strong * strong, -.25)));
     c = mix(c, tint, film);
 
     float2 ray = dot(light, light) > .02 ? normalize(light) : float2(-.54, -.84);
