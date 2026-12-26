@@ -74,12 +74,15 @@ class WayPage private constructor(val app: String, val identity: String, val sig
         }
 
         fun resource(evidence: JSONObject?): String = evidence?.optString("resourceId").orEmpty().takeUnless { it == "null" }.orEmpty().substringAfterLast('/')
-        private fun sign(text: String): Int = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+        internal fun sign(text: String): Int = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
             .take(4).fold(0) { n, b -> (n shl 8) or (b.toInt() and 0xff) }
     }
 }
 
-/** The names of buttons. A number in a name changes ("See 39 tabs"), so names are kept and compared with # for numbers. */
+/**
+ * The names of buttons. A number in a name changes ("See 39 tabs"), so names are compared with # for numbers. Only a
+ * fingerprint of a name is written down: in a list of chats the button is called after a person.
+ */
 object WayNames {
     const val LONGEST = 40
     private val digits = Regex("\\p{Nd}+")
@@ -92,6 +95,9 @@ object WayNames {
     private val address = Regex("""://|\bwww\.|[\p{L}\p{Nd}]\.\p{L}{2,}""")
 
     fun masked(name: String): String = digits.replace(spaces.replace(name, " ").trim().lowercase(), "#")
+
+    /** What is written down of a name; 0 is no name. Whether the button is safe is judged again on its real name, when it is used. */
+    fun sign(name: String): Int = if (name.isBlank()) 0 else WayPage.sign("name|" + masked(name)).let { if (it == 0) 1 else it }
 
     /** Whether [name] shows [words], compared without capitals, accents and punctuation. */
     fun holds(name: String, words: String?): Boolean {
@@ -162,10 +168,10 @@ object WayLinks {
 }
 
 /**
- * One step. [name] is the button's name with # for numbers, [role] its kind, [id] the app's own name for it. [blank]: the
+ * One step. [name] is the fingerprint of the button's name (see [WayNames.sign]), [role] its kind, [id] the app's own name for it. [blank]: the
  * words go here (typed, in the link, or as the name of the button). [scroll]: which way the button was out of sight.
  */
-data class WayStep(val act: WayDo, val to: WayPage, val name: String = "", val role: String = "", val id: String = "",
+data class WayStep(val act: WayDo, val to: WayPage, val name: Int = 0, val role: String = "", val id: String = "",
                    val detail: String = "", val blank: Boolean = false, val scroll: String = "") {
     fun json(): JSONObject = JSONObject().put("do", act.name).put("to", to.json()).put("name", name).put("role", role).put("id", id)
         .put("detail", detail).put("blank", blank).put("scroll", scroll)
@@ -179,12 +185,12 @@ data class WayStep(val act: WayDo, val to: WayPage, val name: String = "", val r
         fun of(json: JSONObject?): WayStep? {
             val act = WayDo.entries.firstOrNull { it.name == json?.optString("do") } ?: return null
             val to = WayPage.of(json!!.optJSONObject("to")) ?: return null
-            val s = WayStep(act, to, json.optString("name"), json.optString("role"), json.optString("id"), json.optString("detail"),
+            val s = WayStep(act, to, json.opt("name") as? Int ?: return null, json.optString("role"), json.optString("id"), json.optString("detail"),
                 json.optBoolean("blank"), json.optString("scroll"))
             val button = act == WayDo.TAP || act == WayDo.TYPE || act == WayDo.ENTER
-            if (s.name.isNotEmpty() && WayNames.safe(s.name) != s.name || !ID.matches(s.id) || !WayNames.safeId(s.id) || !ROLE.matches(s.role)) return null
+            if (!ID.matches(s.id) || !WayNames.safeId(s.id) || !ROLE.matches(s.role)) return null
             if (s.scroll !in setOf("", "up", "down") || button && s.role.isEmpty()) return null
-            if (act == WayDo.TAP && s.name.isEmpty() && s.id.isEmpty() && !s.blank || act == WayDo.TYPE && !s.blank) return null
+            if (act == WayDo.TAP && s.name == 0 && s.id.isEmpty() && !s.blank || act == WayDo.TYPE && !s.blank) return null
             return s.takeIf {
                 when (act) {
                     WayDo.OPEN_SETTINGS -> PAGE.matches(s.detail)
@@ -227,12 +233,14 @@ class WayRecorder(private val screen: () -> AgentPageCard?, private val refs: ()
                   private val fromRequest: (String) -> Boolean) {
     private class Seen(val card: AgentPageCard, val refs: List<MindRef>)
     /** A step whose page isn't known yet: that is the page the next step starts from, when loading is over. */
-    private class Open(val step: WayStep, val from: Seen, val mustLead: Boolean, val opened: String? = null)
+    private class Open(val step: WayStep, val from: Seen, val mustLead: Boolean, val opened: String? = null, val text: String = "")
+    /** A step with the button's real name, which stays in memory. */
+    private class Kept(val step: WayStep, val text: String)
     private class Target(val name: String, val role: String, val id: String, val blank: Boolean, val editable: Boolean, val hint: String)
 
     private var now: Seen? = null
     private var first: Seen? = null
-    private val steps = mutableListOf<WayStep>()
+    private val steps = mutableListOf<Kept>()
     private var open: Open? = null
     private var words: String? = null
     private var scrolled = ""
@@ -296,7 +304,7 @@ class WayRecorder(private val screen: () -> AgentPageCard?, private val refs: ()
             "home" -> open = Open(WayStep(WayDo.HOME, page), source, false)
             "tap" -> {
                 val t = target(source, args.optString("ref")) ?: return
-                open = Open(WayStep(WayDo.TAP, page, t.name, t.role, t.id, blank = t.blank, scroll = scrolled), source, !t.editable)
+                open = Open(WayStep(WayDo.TAP, page, WayNames.sign(t.name), t.role, t.id, blank = t.blank, scroll = scrolled), source, !t.editable, text = t.name)
             }
             "type_text" -> {
                 val typed = args.optString("text").trim()
@@ -307,22 +315,23 @@ class WayRecorder(private val screen: () -> AgentPageCard?, private val refs: ()
                 halfTyped = false
                 val looksUp = SearchBar.onlyLooksUp(t.id, t.hint)
                 // The same words again in the same box replace the first ones.
-                steps.lastOrNull()?.let { if (it.act == WayDo.TYPE && it.id == t.id && (t.id.isNotEmpty() || it.name == t.name)) steps.removeAt(steps.size - 1) }
-                val step = WayStep(WayDo.TYPE, page, t.name, t.role, t.id, blank = true, scroll = scrolled)
-                if (!looksUp) { open = Open(step, source, false); settle(after); return cut("a box that is no search box") }
+                steps.lastOrNull()?.let { if (it.step.act == WayDo.TYPE && it.step.id == t.id && (t.id.isNotEmpty() || it.text == t.name)) steps.removeAt(steps.size - 1) }
+                val step = WayStep(WayDo.TYPE, page, WayNames.sign(t.name), t.role, t.id, blank = true, scroll = scrolled)
+                if (!looksUp) { open = Open(step, source, false, text = t.name); settle(after); return cut("a box that is no search box") }
                 if (args.optBoolean("press_enter")) {
                     // Between the two there was no look of its own; the box is still the page it was typed on.
-                    steps += step.copy(to = page(source).kept())
-                    open = Open(step.copy(act = WayDo.ENTER, blank = false, scroll = ""), source, false)
-                } else open = Open(step, source, false)
+                    steps += Kept(step.copy(to = page(source).kept()), t.name)
+                    open = Open(step.copy(act = WayDo.ENTER, blank = false, scroll = ""), source, false, text = t.name)
+                } else open = Open(step, source, false, text = t.name)
             }
             "press_enter" -> {
-                val box = steps.lastOrNull()?.takeIf { it.act == WayDo.TYPE } ?: return cut("enter without typing")
+                val typed = steps.lastOrNull()?.takeIf { it.step.act == WayDo.TYPE } ?: return cut("enter without typing")
                 val at = source.refs.firstOrNull { it.ref == com.cyclone.mobile.mind.MindRefBook.normalize(args.optString("ref")) }
+                val box = typed.step
                 // Without a name of its own from the app, the box is only sure to be the same when it is the only one.
                 if (at == null || !at.editable || resource(source, at) != box.id || box.id.isEmpty() && source.refs.count { it.editable } > 1)
                     return cut("another text box")
-                open = Open(box.copy(act = WayDo.ENTER, to = page, blank = false, scroll = ""), source, false)
+                open = Open(box.copy(act = WayDo.ENTER, to = page, blank = false, scroll = ""), source, false, text = typed.text)
             }
             else -> cut("a step that can't be repeated")
         }
@@ -336,14 +345,14 @@ class WayRecorder(private val screen: () -> AgentPageCard?, private val refs: ()
             if (ended == null) settle(last)
         }
         // Going back and home before anything was opened only left the place where the phone happened to be.
-        val start = steps.indexOfFirst { it.act != WayDo.BACK && it.act != WayDo.HOME }
+        val start = steps.indexOfFirst { it.step.act != WayDo.BACK && it.step.act != WayDo.HOME }
         if (start < 0) return null
-        val opens = steps[start].act == WayDo.OPEN_APP || steps[start].act == WayDo.OPEN_LINK || steps[start].act == WayDo.OPEN_SETTINGS
+        val opens = steps[start].step.act.let { it == WayDo.OPEN_APP || it == WayDo.OPEN_LINK || it == WayDo.OPEN_SETTINGS }
         // A button that showed the words before they were typed (an earlier search) belongs to those words only.
         val whole = if (opens) steps.drop(start) else steps.toList()
-        val kept = whole.takeWhile { !WayNames.holds(it.name, words) }
+        val kept = whole.takeWhile { !WayNames.holds(it.text, words) }.map { it.step }
         if (kept.size < whole.size) ended = "a button with the words"
-        val from = if (opens && start > 0) steps[start - 1].to else page(first ?: return null).kept()
+        val from = if (opens && start > 0) steps[start - 1].step.to else page(first ?: return null).kept()
         // Back or home at the very end only tidied up.
         val steps = kept.dropLastWhile { it.act == WayDo.BACK || it.act == WayDo.HOME }.ifEmpty { return null }
         return Way(from, steps, words.takeIf { steps.any { it.blank } }, ended ?: "the end")
@@ -357,10 +366,10 @@ class WayRecorder(private val screen: () -> AgentPageCard?, private val refs: ()
         val from = page(last.from)
         if (last.opened != null && !label(at.card.packageName).equals(last.opened, ignoreCase = true)) { stop("the app did not come"); return false }
         // The icon on the Home screen, or a button that is called after the app it opens: opening the app is the sure way.
-        if (step.act == WayDo.TAP && at.card.packageName != last.from.card.packageName && step.name.isNotEmpty() &&
-            WayNames.masked(label(at.card.packageName)) == step.name) step = WayStep(WayDo.OPEN_APP, step.to)
+        if (step.act == WayDo.TAP && at.card.packageName != last.from.card.packageName && last.text.isNotEmpty() &&
+            WayNames.masked(label(at.card.packageName)) == last.text) step = WayStep(WayDo.OPEN_APP, step.to)
         else if (last.mustLead && !from.ledTo(page(at))) { stop("a step that did something"); return false }
-        steps += step
+        steps += Kept(step, last.text)
         return true
     }
 

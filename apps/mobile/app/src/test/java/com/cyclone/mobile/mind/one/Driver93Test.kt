@@ -202,7 +202,7 @@ class Driver93Test {
         }
         val whole = ran(asks = false)
         assertEquals(listOf(WayDo.OPEN_APP, WayDo.TAP), whole.way()!!.steps.map { it.act })
-        assertEquals("new", whole.way()!!.steps.last().name)
+        assertEquals(WayNames.sign("New"), whole.way()!!.steps.last().name)
         for ((ways, why) in listOf(ran(true) to "the owner was asked", ran(false, says = true) to "the owner said something",
             ran(false, steers = true) to "the task changed")) {
             assertEquals(listOf(WayDo.OPEN_APP), ways.way()!!.steps.map { it.act })

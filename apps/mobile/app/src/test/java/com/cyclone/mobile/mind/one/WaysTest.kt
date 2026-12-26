@@ -91,11 +91,11 @@ class WaysTest {
         assertEquals(way.copy(words = null), back)
         fun broken(change: (JSONObject) -> Unit) = Way.of(JSONObject(way.json().toString()).also { change(it.getJSONArray("steps").getJSONObject(1)) })
         assertNull(broken { it.put("do", "SWIPE") })
-        assertNull(broken { it.put("name", "Send") })
+        assertNull(broken { it.put("name", "menu") })
         assertNull(broken { it.put("id", "btn_send") })
         assertNull(broken { it.put("to", JSONObject()) })
         assertNull(broken { it.put("detail", "x") })
-        assertNull(broken { it.put("name", "").put("id", "") })
+        assertNull(broken { it.put("name", 0).put("id", "") })
         assertNull(Way.of(JSONObject()))
         assertNull(Way.of(null))
     }
@@ -103,7 +103,7 @@ class WaysTest {
     @Test fun `the icon on the Home screen is written down as opening the app`() {
         val way = Run("Open Videos and go to my library", home).taps("Videos", start()).taps("Library", page("vid", B("History", id = "history"), B("Lists", id = "lists"), B("Likes", id = "likes"))).way()!!
         assertEquals(listOf(WayDo.OPEN_APP, WayDo.TAP), way.steps.map { it.act })
-        assertEquals("", way.steps[0].name)
+        assertEquals(0, way.steps[0].name)
         assertNull(way.words)
         assertFalse(way.hasBlank)
     }
@@ -112,7 +112,17 @@ class WaysTest {
         val tabs = page("web", B("See 39 tabs", id = "tab_switcher"), B("More", id = "more"), B("Address", "edit_text", "url_bar", editable = true))
         val grid = page("web", B("New tab", id = "new_tab"), B("Close all", id = "close_all"), B("Incognito", id = "incognito"))
         val way = Run("Look something up", home).opens(tabs).taps("See 39 tabs", grid).way()!!
-        assertEquals("see # tabs", way.steps[1].name)
+        assertEquals(WayNames.sign("See 7 tabs"), way.steps[1].name)
+        assertFalse(way.steps[1].name == WayNames.sign("See tabs"))
+    }
+
+    @Test fun `a person's name on a button is not in the file`() {
+        val chats = page("chat", B("New chat", id = "new"), B("Archived", id = "archived"), B("Settings", id = "settings"), B("Marieke Example", path = "/1/2"))
+        val one = page("chat", B("Call", id = "call"), B("Emoji", id = "emoji"), B("Attach", id = "attach"))
+        val way = Run("Open my newest chat", home).opens(chats).taps("Marieke Example", one).way()!!
+        assertEquals(WayNames.sign("Marieke Example"), way.steps[1].name)
+        val file = way.json().toString().lowercase()
+        assertFalse(file.contains("marieke") || file.contains("example"))
     }
 
     @Test fun `loading is waited for before the next page is written down`() {
@@ -148,7 +158,7 @@ class WaysTest {
         val way = Run("Search Videos for cat videos", home).opens(start()).taps("Search", search())
             .types("cat videos", "Search Videos", search(B("Cat Videos", path = "/9"), B("cat videos funny", path = "/8"))).taps("Cat Videos", results("Nine lives")).way()!!
         assertTrue(way.steps.last().blank)
-        assertEquals("", way.steps.last().name)
+        assertEquals(0, way.steps.last().name)
         assertEquals("the end", way.end)
     }
 
