@@ -103,6 +103,8 @@ class PhoneMindToolbox(
 
     val currentPlan: List<MindPlanStep> get() = plan
     val lastScreen: AgentPageCard? get() = screen
+    /** The numbers the AI sees on [lastScreen] and what they stand for. */
+    val lastRefs: List<MindRef> get() = refs.all()
 
     private val FIXTURE_TOOLS = setOf("screen_read", "screen_find", "tap", "type_text", "scroll",
         "wait", "owner_ask", "plan_update", "note", "task_finish", "task_give_up")

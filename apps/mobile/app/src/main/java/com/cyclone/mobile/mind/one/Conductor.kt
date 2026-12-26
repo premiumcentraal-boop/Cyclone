@@ -37,6 +37,8 @@ interface WheelRun {
     fun waited(ms: Long) {}
     /** One model call of the wheel, for the cost and the run record. */
     fun spent(model: MindModel, reply: MindModelReply?, ms: Long) {}
+    /** The owner had a part in the tool that is reported next: a yes, an answer, a hand on the phone. */
+    fun asked() {}
     /** One tool the wheel used, in a line. */
     fun moved(line: String, ok: Boolean) {}
     /** A turn ended: the run is kept, so it can go on after an interruption. */
@@ -200,6 +202,8 @@ class Conductor(
     /** Writes down the way through the apps while OneMind steers itself, as advice for the same request later. */
     private val recorder: RouteRecorder? = null,
     private val route: Route? = null,
+    /** Known ways: writes down the steps a later run can repeat without the AI. It only listens. */
+    private val ways: WayRecorder? = null,
 ) {
     private var profile = profile
     var score: Score = (start ?: Score.start(runId, profile.difficulty, goalText, clock())).copy(difficulty = profile.difficulty)
@@ -983,9 +987,12 @@ class Conductor(
         driveWheel(reason, briefed = true)
     }
 
+    private var ownerHelped = false
+
     private val wheelRun = object : WheelRun {
+        override fun asked() { ownerHelped = true }
         override fun messages(): List<String> = owner.messages().filter { it.isNotBlank() }
-            .onEach { score = score.event("owner", "The owner says: ${it.take(200)}", clock()) }
+            .onEach { ways?.cut("the owner said something"); score = score.event("owner", "The owner says: ${it.take(200)}", clock()) }
 
         override fun steers(): List<String> = owner.steers().filter { it.isNotBlank() }.onEach(::newGoal)
         override fun leftMs(): Long? = workingMs?.let { (it - (workedMs() - spentMs)).coerceAtLeast(0L) }
@@ -994,12 +1001,20 @@ class Conductor(
         override fun spent(model: MindModel, reply: MindModelReply?, ms: Long) {
             record(WakeKind.WHEEL, model, reply, ms, reply != null)
             recorder?.beginTurn()
+            runCatching { ways?.beginTurn() }
         }
         override fun moved(line: String, ok: Boolean) {
             score = score.event("move", (if (ok) "" else "(not done) ") + line.take(160), clock())
             // MindLoop appends the matching tool message immediately before this callback.
-            val tool = (conversation.all().lastOrNull() as? MindMessage.Tool)?.name.orEmpty()
+            val said = conversation.all()
+            val answer = said.lastOrNull() as? MindMessage.Tool
+            val tool = answer?.name.orEmpty()
             runCatching { recorder?.moved(tool, line, ok) }
+            if (ways != null) runCatching {
+                val call = said.asReversed().firstNotNullOfOrNull { m -> (m as? MindMessage.Assistant)?.toolCalls?.firstOrNull { it.id == answer?.callId } }
+                ways.moved(call?.takeIf { it.name == tool }, line, ok, ownerHelped)
+            }.onFailure { ways.cut("the recorder failed") }
+            ownerHelped = false
             publish()
         }
         override fun turnEnded() { publish(); checkpoint() }
@@ -1030,6 +1045,7 @@ class Conductor(
         shown = emptyMap()
         when (val e = end) {
             is WheelEnd.HandedBack -> {
+                ways?.cut("the crew took over")
                 score = score.event("wheel", "OneMind handed back to the crew", clock())
                 val reply = WakeReply.read(e.lines, goalText, "w$wakes.")
                 currentStep()?.let(::retry)
@@ -1078,6 +1094,7 @@ class Conductor(
 
     /** The new goal has its own proof: what proved the old one says nothing about it. */
     private fun newGoal(text: String) {
+        ways?.cut("the task changed")
         score = score.steer(text, clock()).event("steer", "The owner changed the task: ${text.take(160)}", clock())
         contractDone = null
         score.plan?.let { score = score.copy(plan = it.copy(done = null)) }

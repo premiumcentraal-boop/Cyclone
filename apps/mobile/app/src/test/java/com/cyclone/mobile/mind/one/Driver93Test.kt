@@ -172,6 +172,44 @@ class Driver93Test {
         assertTrue("numbers and yes or no only: the PC refuses any other text", record.getBoolean("route"))
     }
 
+    @Test fun `a run hands every step to the known ways and what the owner did ends them`() {
+        val home = routePage("Notes", "Mail", "Maps")
+        val list = routePage("New", "Sort by", "Archive")
+        val note = routePage("Title", "Bold", "Colour")
+        fun ran(asks: Boolean, says: Boolean = false, steers: Boolean = false): WayRecorder {
+            var page = home
+            val book = com.cyclone.mobile.mind.MindRefBook()
+            val ways = WayRecorder({ page }, { book.bind(page) }, { "Notes" }, { false })
+            val owner = Owner()
+            val wheel = FakeWheel({ talk, run ->
+                fun turn(name: String, args: JSONObject, brief: String, to: AgentPageCard) {
+                    run.spent(Model(), MindModelReply("", emptyList()), 1)
+                    // The model reads two results in one turn by their own ids.
+                    talk.add(MindMessage.Assistant("", listOf(MindToolCall("other-$name", "screen_read", "{}"), MindToolCall("id-$name", name, args.toString()))))
+                    page = to
+                    talk.add(MindMessage.Tool("id-$name", name, brief, brief))
+                    run.moved(brief, true)
+                }
+                turn("open_app", JSONObject().put("app", "Notes"), "Opened Notes. The screen changed.", list)
+                if (says) { owner.said += "a word"; run.messages() }
+                if (steers) { owner.changed += "Read mail"; run.steers() }
+                if (asks) run.asked()
+                turn("tap", JSONObject().put("ref", "e1"), "Tapped e1 \"New\". The screen changed.", note)
+                WheelEnd.Finished("ok")
+            })
+            Conductor("a", "Write a note", Profile.MIND, FakeCrew(), { Model() }, owner, wheel, wheelFirst = true, ways = ways).run()
+            return ways
+        }
+        val whole = ran(asks = false)
+        assertEquals(listOf(WayDo.OPEN_APP, WayDo.TAP), whole.way()!!.steps.map { it.act })
+        assertEquals("new", whole.way()!!.steps.last().name)
+        for ((ways, why) in listOf(ran(true) to "the owner was asked", ran(false, says = true) to "the owner said something",
+            ran(false, steers = true) to "the task changed")) {
+            assertEquals(listOf(WayDo.OPEN_APP), ways.way()!!.steps.map { it.act })
+            assertEquals(why, ways.ended)
+        }
+    }
+
     @Test fun `route file excludes private screens inputs contacts approvals and failed moves`() {
         val page = routePage("Search", "123-456-7890", "test@example.org", "Allow", "Send")
         var current = page

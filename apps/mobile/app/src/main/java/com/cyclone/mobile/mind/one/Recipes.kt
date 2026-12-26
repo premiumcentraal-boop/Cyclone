@@ -63,6 +63,18 @@ data class RouteMove private constructor(val tool: String, val app: String, val 
     }
 }
 
+/** A sign-in, bank, code or other private page: nothing of it is ever written down. */
+internal fun privatePage(page: AgentPageCard, appLabel: String): Boolean =
+    page.packageName.isBlank() || Pilot.keepOff(page.packageName, appLabel) ||
+        page.pageEvidence.optBoolean("private") || page.pageEvidence.optBoolean("secure") ||
+        page.pageEvidence.optBoolean("sensitive") || page.legacyPage?.controls.orEmpty().any {
+            it.selector.optBoolean("password") || it.role.contains("password", ignoreCase = true)
+        } || page.controls.any { c ->
+            c.evidence.optBoolean("password") || c.evidence.optBoolean("sensitive") ||
+                c.role.contains("password", ignoreCase = true) ||
+                (c.evidence.optBoolean("editable") && PhoneMindToolbox.sensitive(MindRefBook.label(c)))
+        }
+
 /** Uses only the already observed card. A result's quoted name must match an actual control on the source card. */
 class RouteRecorder(private val screen: () -> AgentPageCard?, private val appLabel: (String) -> String) {
     private var before: AgentPageCard? = null
@@ -86,16 +98,7 @@ class RouteRecorder(private val screen: () -> AgentPageCard?, private val appLab
 
     private fun plain(text: String) = text.replace(Regex("\\s+"), " ").trim()
 
-    private fun privatePage(page: AgentPageCard): Boolean =
-        page.packageName.isBlank() || Pilot.keepOff(page.packageName, app(page)) ||
-            page.pageEvidence.optBoolean("private") || page.pageEvidence.optBoolean("secure") ||
-            page.pageEvidence.optBoolean("sensitive") || page.legacyPage?.controls.orEmpty().any {
-                it.selector.optBoolean("password") || it.role.contains("password", ignoreCase = true)
-            } || page.controls.any { c ->
-                c.evidence.optBoolean("password") || c.evidence.optBoolean("sensitive") ||
-                    c.role.contains("password", ignoreCase = true) ||
-                    (c.evidence.optBoolean("editable") && PhoneMindToolbox.sensitive(MindRefBook.label(c)))
-            }
+    private fun privatePage(page: AgentPageCard): Boolean = privatePage(page, app(page))
 
     fun moved(tool: String, brief: String, ok: Boolean) {
         val source = before

@@ -114,6 +114,7 @@ object AndroidMinds {
             val told = object : MindListener by listener {
                 override fun onToolResult(turn: Int, call: MindToolCall, result: MindToolResult) {
                     listener.onToolResult(turn, call, result)
+                    if (result.ownerWaitMs > 0) run.asked()
                     run.moved(result.brief, result.ok)
                 }
                 // The run keeps its own journal: this loop knows only its own turns and time.

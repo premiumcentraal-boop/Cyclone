@@ -21,6 +21,9 @@ object SearchBar {
     private val lookUp = Regex("^(search|zoek)")
     /** "Search messages" looks up; "Search or send a message" may send one. */
     private val talks = Regex("(\\b(or|and|of|en)\\b|[/,&|]).*(messag|bericht|chat|ask|vraag|comment|reactie|reply|post|send|stuur|tell|say|write|schrijf)")
+
+    /** For a remembered way: Enter in this box can only look something up, as far as its own names say. */
+    fun onlyLooksUp(resourceId: String, hint: String): Boolean = named(resourceId, hint) && !talks.containsMatchIn(hint.trim().lowercase())
     private val addressBar = Regex("(^|_)(url|address|location)_?bar$|omnibox")
 
     /**
