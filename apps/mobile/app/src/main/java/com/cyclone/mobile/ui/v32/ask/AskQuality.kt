@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import com.cyclone.mobile.ui.overlay.OverlayEffects
+import com.cyclone.mobile.ui.overlay.water.WaterLook
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -56,6 +57,13 @@ object VisualQuality {
             steps = runCatching { localCache(context).getInt(KEY_STEPS, 0) }.getOrDefault(0).coerceIn(0, 2)
             // Manual modes need no device query. Auto samples capabilities once, not on every composition or launch.
             if (_mode.value == QualityMode.AUTO) device = readDevice(context)
+            // Two settings became one look: an earlier combination becomes the look it came closest to. Slow frames Auto
+            // once stepped down for don't count here: they never take away the glass its owner chose.
+            com.cyclone.mobile.ui.overlay.Look.settle(WaterLook.stored(context), _mode.value, QualityPolicy.resolve(_mode.value, device, steps = 0))?.let { look ->
+                WaterLook.set(context, look.material)
+                _mode.value = look.quality
+                prefs(context).edit().putString(KEY_MODE, look.quality.name).apply()
+            }
             publish()
             loaded = true
         }
@@ -81,10 +89,10 @@ object VisualQuality {
         publish()
     }
 
-    fun explain(): String = QualityPolicy.explain(_mode.value, _resolved.value, device, steps)
-
     private fun publish() {
+        // Not chosen yet: Medium, or Fast on a light phone. Premium is only ever the owner's choice.
         val next = QualityPolicy.resolve(_mode.value, device, steps)
+            .let { if (_mode.value == QualityMode.AUTO && it == GlassQuality.FULL) GlassQuality.STANDARD else it }
         // The global overlay includes in-app surfaces; it must not wait for a service window to compose.
         OverlayEffects.applyCurrentLoad(next, _mode.value == QualityMode.AUTO)
         _resolved.value = next

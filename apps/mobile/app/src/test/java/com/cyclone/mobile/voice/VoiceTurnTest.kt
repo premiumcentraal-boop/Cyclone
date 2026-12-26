@@ -165,6 +165,48 @@ class VoiceTurnTest {
         assertEquals(VoicePhase.WORKING, r.turn.phase)
     }
 
+    @Test fun `the mic on a running task sends the owner's own words, whatever they look like`() {
+        for (words in listOf("the second one", "no not that one", "to Anna instead of Tom", "is it the blue one?")) {
+            val r = working()
+            r.on(VoiceEvent.Correct); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript(words))
+            assertTrue(words, r.effects.contains(VoiceEffect.Correct(words)))
+            assertTrue("no model guesses", r.effects.none { it is VoiceEffect.Understand })
+            // Nothing is confirmed before the task has them.
+            assertFalse(r.said.contains(VoiceCopy.STEERING))
+            r.on(VoiceEvent.Corrected(true))
+            assertEquals(VoiceCopy.STEERING, r.said.last())
+            r.on(VoiceEvent.SpeechEnded)
+            assertEquals(VoicePhase.WORKING, r.turn.phase)
+            assertFalse(r.turn.correcting)
+        }
+    }
+
+    @Test fun `a change said too late starts nothing new`() {
+        val r = working()
+        r.on(VoiceEvent.Correct)
+        r.on(VoiceEvent.TaskEnded(TaskOutcome.DONE, "Saved."))
+        r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("the second one")); r.on(VoiceEvent.Corrected(false))
+        assertEquals(1, r.effects.count { it is VoiceEffect.Submit })
+        assertEquals(VoiceCopy.TOO_LATE, r.said.last())
+    }
+
+    @Test fun `cancel takes back the sentence, never the task`() {
+        val r = working()
+        r.on(VoiceEvent.Correct)
+        assertEquals("Cancel", VoiceFace.of(r.turn).button)
+        assertEquals(VoiceCopy.CAPTION_CORRECTING, VoiceFace.of(r.turn).cyclone)
+        val effects = r.on(VoiceEvent.Stop)
+        assertEquals(listOf<VoiceEffect>(VoiceEffect.StopListening), effects)
+        assertTrue(r.turn.taskLive)
+        assertEquals(VoicePhase.WORKING, r.turn.phase)
+        // Saying "stop" still stops the task, and an ordinary tap later is an ordinary one.
+        r.on(VoiceEvent.Correct); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("stop"))
+        assertTrue(r.effects.contains(VoiceEffect.Send(VoiceAnswer.Stop)))
+        val later = working()
+        later.on(VoiceEvent.Correct); later.on(VoiceEvent.Stop); later.on(VoiceEvent.Tap)
+        assertFalse(later.turn.correcting)
+    }
+
     @Test fun `a correction never approves anything`() {
         val r = working()
         r.on(VoiceEvent.Tap); r.on(VoiceEvent.Heard); r.on(VoiceEvent.Transcript("yes go ahead and pay"))

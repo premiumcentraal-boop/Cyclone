@@ -5,12 +5,18 @@ import org.junit.Test
 
 class AskIncidentEntryTest {
     private val idle=OverlayChromeSnapshot()
-    @Test fun onlyTypedPreferenceOrMissingTrustOrMicChoosesTyped() {
-        for(typed in listOf(false,true))for(trusted in listOf(false,true))for(mic in listOf(false,true))
-            assertEquals(typed||!trusted||!mic,IdleLauncherChoice.shouldOpenTyped(typed,trusted,mic))
+    @Test fun itTalksAtOnceOnlyWhenChosenAndAskedByAndroidWithAMicrophone() {
+        for(voice in listOf(false,true))for(trusted in listOf(false,true))for(mic in listOf(false,true))
+            assertEquals(!(voice&&trusted&&mic),AssistChoice.opensBar(voice,trusted,mic))
+    }
+    @Test fun holdingAgainKeepsAnOpenBarAndOpensACollapsedOne() {
+        assertFalse(AssistChoice.barIsOpen(idle))
+        assertTrue(AssistChoice.barIsOpen(idle.copy(state=OverlayChromeState.ANALYSIS,launcherCollapsed=false)))
+        assertFalse(AssistChoice.barIsOpen(idle.copy(state=OverlayChromeState.ANALYSIS,launcherCollapsed=true)))
+        assertFalse(AssistChoice.barIsOpen(idle.copy(state=OverlayChromeState.WORKING,launcherCollapsed=false)))
     }
     private fun hide(s:OverlayChromeSnapshot=idle,hidden:Boolean=true,task:Boolean=false,owner:Boolean=false,background:Boolean=false)=
-        IdleLauncherChoice.suppress(hidden,s,task,owner,background)
+        AssistChoice.suppress(hidden,s,task,owner,background)
     @Test fun explicitlyHiddenOnlyRemovesIdleAndIdleCollapsedAsk() {
         assertTrue(hide());assertFalse(hide(hidden=false))
         assertTrue(hide(idle.copy(state=OverlayChromeState.ANALYSIS,launcherCollapsed=true)))

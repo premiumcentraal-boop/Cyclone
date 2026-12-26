@@ -32,7 +32,12 @@ import com.cyclone.mobile.mind.MindPlanStep
 import com.cyclone.mobile.runtime.background.TaskPhase
 import com.cyclone.mobile.runtime.background.WorkspaceTaskUi
 import com.cyclone.mobile.ui.overlay.glass.TiltGlassTheme
+import com.cyclone.mobile.owner.MomentAction
+import com.cyclone.mobile.owner.MomentKind
+import com.cyclone.mobile.owner.OwnerMoment
+import com.cyclone.mobile.ui.overlay.water.ClearGlass
 import com.cyclone.mobile.ui.overlay.water.GlassSource
+import com.cyclone.mobile.ui.overlay.water.LocalGlassProgram
 import com.cyclone.mobile.ui.overlay.water.LocalWaterDecor
 import com.cyclone.mobile.ui.overlay.water.LocalWaterPreview
 import com.cyclone.mobile.ui.overlay.water.ScreenBackdrop
@@ -56,11 +61,21 @@ class GlassGalleryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // --ez task true: a made-up running task, to press the real overlay's buttons without a model. Nothing runs.
+        if (intent.getBooleanExtra("task", false)) {
+            if (com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value == null) com.cyclone.mobile.runtime.background.WorkspaceTasks.publishStart(WorkspaceTaskUi(taskId = "mission-gallery", app = "Chrome",
+                packageName = "com.android.chrome", goal = "Find a photo of a hippo and save it", phase = TaskPhase.WORKING, message = "Looking for a clear photo",
+                plannedMilestones = listOf("Open the browser", "Find a clear photo", "Save it"), plannedMilestoneIndex = 1))
+            finish(); return
+        }
         val bounds = windowManager.currentWindowMetrics.bounds
         val scene = drawScene(intent.getStringExtra("scene") ?: "page", bounds.width(), bounds.height())
         val look = intent.getStringExtra("look") ?: "glass"
         val set = intent.getIntExtra("set", 1)
         OverlayLite.set(intent.getStringExtra("quality") == "lite")
+        // A glass program to try, without a new build: files/glass.agsl.
+        val trial = java.io.File(filesDir, "glass.agsl").takeIf { it.exists() }?.readText()
+        val program: () -> android.graphics.RuntimeShader? = if (trial == null) ClearGlass::program else ({ android.graphics.RuntimeShader(trial) })
         setContent {
             val decor = remember {
                 val pixels = IntArray(scene.width * scene.height).also { scene.getPixels(it, 0, scene.width, 0, 0, scene.width, scene.height) }
@@ -70,12 +85,13 @@ class GlassGalleryActivity : ComponentActivity() {
             CycloneSignatureTheme { TiltGlassTheme {
                 CompositionLocalProvider(
                     LocalWaterPreview provides if (look == "classic") WaterChoice.GRAPHITE else WaterChoice.WATER,
+                    LocalGlassProgram provides program, LocalRunTalkPreview provides true,
                     LocalWaterDecor provides decor.takeIf { look == "glass" }) {
                     Box(Modifier.fillMaxSize()) {
                         Image(scene.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (set == 1) FirstSet() else SecondSet()
+                            when (set) { 1 -> FirstSet(); 2 -> SecondSet(); 3 -> ThirdSet(); 4 -> FourthSet(); else -> RunningSet() }
                         }
                     }
                 }
@@ -101,6 +117,37 @@ class GlassGalleryActivity : ComponentActivity() {
         OverlayWorkCard(task, PlanDiversion(2, steered = false, reason = "The first page had no photos.",
             earlier = listOf(MindPlanStep("Open the first result", "done")), dropped = listOf("Open the first result"),
             next = listOf(MindPlanStep("Search for images", "doing")), done = 1)) {}
+    }
+
+    /** What needs you: a question with ready answers, and your turn. */
+    @Composable private fun ThirdSet() {
+        OverlayOwnerCard(OwnerMoment("gallery", TaskEngine.MIND, MomentKind.QUESTION, "Which photo should I save?", emptyList(),
+            choices = listOf("The one in the water", "The one on land")))
+        OverlayOwnerCard(OwnerMoment("gallery", TaskEngine.MIND, MomentKind.HANDOVER, "Sign in to the page, then let me go on.",
+            listOf(MomentAction(TaskCommand.Done, "I'm done", true), MomentAction(TaskCommand.Stop, "Stop"))))
+    }
+
+    /** Every overlay of a running task, each with the microphone that changes it, and the panel it opens. */
+    @Composable private fun RunningSet() {
+        val task = WorkspaceTaskUi(taskId = "gallery", app = "Chrome", packageName = "com.android.chrome",
+            goal = "Find a photo of a hippo and save it", phase = TaskPhase.WORKING, message = "Looking for a clear photo",
+            plannedMilestones = listOf("Open the browser", "Find a clear photo", "Save it"), plannedMilestoneIndex = 1)
+        if (com.cyclone.mobile.ui.overlay.water.waterSelected()) WorkingDockSample() else OverlayWorkCard(task) {}
+        WhisperCapsule(appPackage = null, ending = null, taskKey = "a", onPause = {}, onStop = {}, onOpenAsk = {})
+        WorkIsland("com.android.chrome", "Looking for a clear photo" to "Step 2 of 3", .5f, working = true, paused = false, taskKey = "b",
+            onOpen = {}, onPause = {}, onStop = {})
+        OverlayAppleComposerBar(text = "", onTextChanged = {}, focusRequester = remember { FocusRequester() }, onFocusChanged = {},
+            placeholder = "Ask Cyclone", menuOpen = false, voiceListening = false, working = true, paused = false, taskKey = "gallery",
+            onPause = {}, onStop = {}, onMenu = {}, onDictate = {}, onPrimary = {}, premiumIdle = true, onCorrect = {})
+        AiModePanel(face(OrbMotion.LISTEN, "Listening", "", com.cyclone.mobile.voice.VoiceCopy.CAPTION_CORRECTING).copy(button = "Cancel"), { 0.6f }, {}, {}, {})
+        AiModePanel(face(OrbMotion.SPEAK, "Cyclone", "No, the one in the water", com.cyclone.mobile.voice.VoiceCopy.STEERING).copy(button = "Stop"), { 0.4f }, {}, {}, {})
+    }
+
+    @Composable private fun FourthSet() {
+        com.cyclone.mobile.secrets.SecretsCardOverlay(com.cyclone.mobile.secrets.SecretsCardUiState(
+            com.cyclone.mobile.secrets.SecretRequestMetadata("package:com.example.app", com.cyclone.mobile.secrets.SecretPersona.LIVE, "password", "Sign in"),
+            hasStoredSlot = false, canUseStored = false))
+        DriverButtonFace(face(OrbMotion.LISTEN, "Listening", "", "Listening…"), 0.5f, 64.dp)
     }
 
     @Composable private fun WorkingDockSample() {

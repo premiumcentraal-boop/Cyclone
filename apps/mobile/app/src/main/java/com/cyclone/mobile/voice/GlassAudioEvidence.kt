@@ -39,11 +39,7 @@ internal fun pendingGlassFace(face:VoiceFace,t:VoiceTurn,eligible:Boolean,audio:
     if(!eligible)return face
     if(audio==GlassAudio.OUTPUT)return face.copy(status="Speaking",stateDescription="Speaking")
     if(audio.active)return face
-    val label=when {
-        t.speaking->"Preparing voice"
-        t.phase==VoicePhase.LISTENING->"Voice input"
-        else->return face
-    }
-    return face.copy(motion=OrbMotion.CALM,status=label,stateDescription=label,
-        cyclone=if(face.cyclone==VoiceCopy.CAPTION_LISTENING)"" else face.cyclone)
+    // Listening has one look: the bars. They lie flat until there is sound, which says the same without a second design.
+    if(!t.speaking)return face
+    return face.copy(motion=OrbMotion.CALM,status="Preparing voice",stateDescription="Preparing voice")
 }

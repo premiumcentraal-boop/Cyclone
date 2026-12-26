@@ -45,7 +45,7 @@ import com.kyant.backdrop.backdrops.*
         Spacer(waterShell(Modifier.matchParentSize().then(if(rear!=null)Modifier.layerBackdrop(rear)else Modifier),
             source,cut,night=true,opaque=route==WaterRoute.OPAQUE,lift=blur?.lift?:{0f},readEnd=118f,paused=true,dockPop=true,
             working=false,still=quiet||paused||!enabled||idle))
-        Row(Modifier.padding(horizontal=7.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
+        Row(Modifier.padding(horizontal=9.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(3.dp)){
             Box(Modifier.size(48.dp).clip(CircleShape).dockFocus().clickable(enabled=enabled,role=Role.Button,onClick=onExpand)
                 .semantics{contentDescription=openLabel},contentAlignment=Alignment.Center){
@@ -76,31 +76,12 @@ internal fun glassIdleCanAct(context:Context):Boolean{
 }
 @Composable internal fun GlassIdleMini(onExpand:()->Unit,onVoice:()->Unit){
     val decor=LocalWaterDecor.current;val access=waterAccess();val cy by CyLook.enabled.collectAsState()
-    val route=WaterPolicy.choose(true,true,decor!=null,!OverlayLite.active&&LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
+    val route=WaterPolicy.choose(true,true,decor!=null,!OverlayLite.active&&LocalGlassQuality.current!=GlassQuality.LITE,access.noMotion,access.extendedContrast)
     Box(Modifier.fillMaxWidth().padding(bottom=8.dp).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).only(WindowInsetsSides.Bottom)),contentAlignment=Alignment.Center){
         GlassTaskMini(decor,route,LocalWaterCut.current,cy,false,true,true,onExpand,idle=true){inlay->
             Box(Modifier.size(48.dp).clip(CircleShape).dockFocus().clickable(role=Role.Button,onClick=onVoice).semantics{contentDescription="Dictate a request"},contentAlignment=Alignment.Center){
                 DockControlWell(inlay, still = true);Icon(CycloneIcons.Mic,null,Modifier.size(20.dp),tint=Color.White)
             }
-        }
-    }
-}
-
-/** A labelled static material preview: no listener, task, sensor, screenshot, account or permissions. */
-@Composable internal fun WorkingMaterialSample(choice:WaterChoice){
-    val owned=rememberLayerBackdrop();val shape=RoundedCornerShape(22.dp)
-    val access=waterAccess();val route=WaterPolicy.choose(choice==WaterChoice.WATER,true,true,
-        !OverlayLite.active&&LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
-    Box(Modifier.fillMaxWidth().height(100.dp).clip(shape).clearAndSetSemantics{contentDescription=choice.label+" material sample. No task is running."}){
-        Canvas(Modifier.matchParentSize().layerBackdrop(owned)){
-            drawRect(Brush.linearGradient(listOf(Color(0xff172332),Color(0xff426f89),Color(0xffc9d8de)),Offset.Zero,Offset(size.width,size.height)))
-            drawLine(Color(0xff9ecbea),Offset(-.04f*size.width,.92f*size.height),Offset(1.05f*size.width,.19f*size.height),size.height*.21f)
-        }
-        val cut=LocalWaterCut.current;val skin=if(route==WaterRoute.ORIGINAL)Modifier.background(Color(0xeb252d34),shape)
-            else waterShell(Modifier,if(route==WaterRoute.OWNED)WaterDecor(owned,false)else null,cut,night=true,
-                opaque=route==WaterRoute.OPAQUE,readEnd=260f,paused=true,dockPop=true,working=true)
-        Box(Modifier.align(Alignment.Center).fillMaxWidth(.82f).height(66.dp).then(skin),contentAlignment=Alignment.Center){
-            Text("Material preview",color=Color.White,style=MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -129,7 +110,7 @@ internal class AskControlField(val route:WaterRoute,val decor:WaterDecor?,val re
     val decor=if(owned)LocalWaterDecor.current else null
     val access=waterAccess()
     val route=WaterPolicy.choose(true,true,decor!=null,
-        !OverlayLite.active && LocalGlassQuality.current==GlassQuality.FULL,access.noMotion,access.extendedContrast)
+        !OverlayLite.active && LocalGlassQuality.current!=GlassQuality.LITE,access.noMotion,access.extendedContrast)
     val source=decor.takeIf{route==WaterRoute.OWNED}
     val rear=if(source==null)null else rememberLayerBackdrop()
     return remember(route,source,rear){AskControlField(route,source,rear,rear?.let{WaterDecor(it,false)},route==WaterRoute.OPAQUE,source?.let{DockInkMeter()})}

@@ -1,5 +1,7 @@
 package com.cyclone.mobile.ui.overlay
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.graphicsLayer
 import com.cyclone.mobile.ui.overlay.glass.AskSendFace
 import com.cyclone.mobile.ui.overlay.glass.askSendFace
 import com.cyclone.mobile.ui.CycloneIcons
@@ -120,6 +122,8 @@ internal fun OverlayAppleComposerBar(
     /** Live voice: with nothing typed, the send button opens a spoken conversation (null: the button only sends). */
     onLive: (() -> Unit)? = null,
     premiumIdle: Boolean = false,
+    /** While a run works the microphone is for changing that run (null: it only dictates, and rests while working). */
+    onCorrect: (() -> Unit)? = null,
 ) {
     // Full keeps the existing tilt response; Lite paints the Home whorls once, without the sensor-driven dots.
     val lite = OverlayLite.active
@@ -131,24 +135,22 @@ internal fun OverlayAppleComposerBar(
     val receipt=LocalAskAudio.current
     val audio=if(selectedGlass && voiceListening && !capture.held)receipt else com.cyclone.mobile.voice.GlassAudio.QUIET
     val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Listening…" } else null
-    // Classic dictation stays clean: the bar keeps its glass, "Listening…" reads in white, and the voice button turns
-    // solid with five level bars that move with the owner's voice (the recognizer's loudness only). Glass keeps its
-    // own voice light above.
-    val dictation=if(!selectedGlass && voiceListening)rememberVoiceTide(level={DictationLevel.level.value})else null
     val skin=if(selectedGlass)Modifier else {
-        val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(33.dp)
+        val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.BAR_RADIUS_DP.dp)
         val quietWhorls=if(lite)Modifier.clip(com.kyant.capsule.ContinuousCapsule).askWhorls() else Modifier
         Modifier.then(blur.modifier)
-            .tiltGlass(33.dp, dots = !lite, thin = true, palette = GlassPalette.ASK_COBALT, lift = blur.lift)
+            .tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, dots = !lite, thin = true, palette = GlassPalette.ASK_COBALT, lift = blur.lift)
             .then(quietWhorls)
     }
-    Box(modifier.fillMaxWidth().heightIn(min=66.dp).then(skin)){
+    // While it listens the bar wears the voice panel's face, the one listening look; it stays underneath, unseen.
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+    Box(Modifier.fillMaxWidth().heightIn(min=OverlayStackGeometry.BAR_HEIGHT_DP.dp)
+        .then(if (voiceListening) Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics {} else Modifier).then(skin)){
         if(controlField!=null){
             AskWaterShell(owned=controlField.decor!=null,Modifier.matchParentSize(),controlField)
-            if(audio.active) Spacer(Modifier.matchParentSize().clip(com.cyclone.mobile.ui.overlay.water.ShoreShape(32.dp,3.45f)).then(vocalGlass(audio,controlField.quiet)))
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(33.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().heightIn(min = OverlayStackGeometry.BAR_HEIGHT_DP.dp).clip(RoundedCornerShape(OverlayStackGeometry.BAR_RADIUS_DP.dp)).padding(horizontal = 13.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -175,7 +177,7 @@ internal fun OverlayAppleComposerBar(
                 value = text,
                 onValueChange = onTextChanged,
                 singleLine = true,
-                textStyle = TextStyle(color = if(selectedGlass)Color.White else SignatureInk, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
+                textStyle = TextStyle(color = if(selectedGlass)Color.White else SignatureInk, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
                 cursorBrush = SolidColor(AskCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = {
@@ -195,7 +197,7 @@ internal fun OverlayAppleComposerBar(
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) {
                             val label = if (placeholder.trimEnd('.', '…') == "Ask Cyclone") "Ask Cyclone…" else placeholder
-                            Text(status?:label, color = if(selectedGlass||dictation!=null)Color.White else AskPlaceholder, fontSize = 17.sp, maxLines = 1,
+                            Text(status?:label, color = if(selectedGlass)Color.White else AskPlaceholder, fontSize = 18.sp, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                         field()
@@ -204,14 +206,16 @@ internal fun OverlayAppleComposerBar(
             )
             // Tap to talk, or hold while speaking and let go; a bounce or a quick second touch never stops it.
             VoiceOrbButton(
-                listening = voiceListening, enabled = !working,
-                description = if(status!=null)"Dictation. Tap to stop" else if (voiceListening) "Listening. Tap to stop" else "Dictate request. Tap, or hold while you speak",
-                onStart = onDictate, onStop = onStopDictation, palette = GlassPalette.ASK_COBALT,
+                listening = voiceListening, enabled = !working || onCorrect != null,
+                description = if (onCorrect != null && !voiceListening) RunTalk.DESCRIPTION else if(status!=null)"Dictation. Tap to stop" else if (voiceListening) "Listening. Tap to stop" else "Dictate request. Tap, or hold while you speak",
+                onStart = { if (onCorrect != null) onCorrect() else onDictate() }, onStop = onStopDictation, palette = GlassPalette.ASK_COBALT,
                 dockWell=dockWell, wellStatus=status,
-            ) { tint -> if(dictation!=null)VoiceBars(dictation,warm=false,Modifier.size(20.dp),color=tint) else SignatureIcon(SignatureGlyph.MIC, color = tint) }
+            ) { tint -> SignatureIcon(SignatureGlyph.MIC, color = tint) }
             OverlayRequestAction(working, paused, taskKey, text.isNotBlank(), onPrimary, onPause, onStop, onSendWhileWorking,
                 premiumSendInk=selectedGlass, onLive = onLive?.takeIf { !voiceListening })
         }
+    }
+    if (voiceListening) ListeningPanel(text, onStopDictation, waiting = status ?: OverlayCopy.LISTENING)
     }
 }
 
@@ -310,7 +314,7 @@ internal fun OverlayRequestAction(
     // Plan 38: with typed text the button is Send even while working (it opens the options); empty, it is pause and
     // the two-tap stop.
     if (working && canSend && onSendWhileWorking != null) {
-        Box(Modifier.size(46.dp).askSendFace()
+        Box(Modifier.size(OverlayStackGeometry.BAR_BUTTON_DP.dp).askSendFace()
             .clickable(role = Role.Button, onClick = onSendWhileWorking)
             .semantics { contentDescription = "Send. Choose steer, queue or parallel" }, contentAlignment = Alignment.Center) {
             SignatureIcon(SignatureGlyph.SEND, color = SignatureInk)
@@ -375,7 +379,7 @@ internal fun OverlayRequestAction(
         .semantics { contentDescription = "Live voice. Talk with Cyclone" }
     else Modifier.clickable(enabled = canSend, role = Role.Button, onClick = onSend)
         .semantics { contentDescription = "Send request" }
-    Box(Modifier.size(46.dp).askSendFace()
+    Box(Modifier.size(OverlayStackGeometry.BAR_BUTTON_DP.dp).askSendFace()
         .then(action), contentAlignment = Alignment.Center) {
         val glyph = if (working) { if (paused) SignatureGlyph.PLAY else SignatureGlyph.PAUSE }
             else if (!canSend && onLive != null) SignatureGlyph.LIVE else SignatureGlyph.SEND

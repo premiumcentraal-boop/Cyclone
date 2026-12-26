@@ -56,11 +56,13 @@ internal object WaterLook{
     fun observe(initial:WaterChoice)=memory.observe(initial)
     fun set(c:Context,v:WaterChoice)=memory.set(v){prefs(c).edit().putString(KEY,it).apply()}
 }
-internal data class WaterCut(val band:Float=40f,val depth:Float=16.2f,val trim:Float=36f,val finish:Boolean=true, val power:Float=3.45f,val pearl:Boolean=true,val inlaid:Boolean=true,val program:String=WATER_CELL,val dockRevision:Float=2f,val probeLayer:Float=0f,val prefilterDp:Float=2.5f,val edgeProbe:Float=0f,val liquid:Boolean=true,val liquidAdapt:Boolean=true)
+internal data class WaterCut(val band:Float=40f,val depth:Float=16.2f,val trim:Float=38f,val finish:Boolean=true, val power:Float=3.45f,val pearl:Boolean=true,val inlaid:Boolean=true,val program:String=WATER_CELL,val dockRevision:Float=2f,val probeLayer:Float=0f,val prefilterDp:Float=2.5f,val edgeProbe:Float=0f,val liquid:Boolean=true,val liquidAdapt:Boolean=true)
 internal data class WaterDecor(val backdrop:Backdrop,val lightInkSurface:Boolean)
 internal val LocalWaterDecor=staticCompositionLocalOf<WaterDecor?>{null}
 internal val LocalWaterPreview=staticCompositionLocalOf<WaterChoice?>{null}
 internal val LocalWaterCut=staticCompositionLocalOf{WaterCut()}
+/** Previews can try another glass program; the phone always uses [ClearGlass]. */
+internal val LocalGlassProgram=staticCompositionLocalOf<()->RuntimeShader?>{ClearGlass::program}
 internal val LocalWaterHigh=staticCompositionLocalOf<Boolean?>{null}
 /** The first composition uses the stored value. The flow starts after composition and never
  * briefly emits Classic on a cold launch with Glass saved. The setter is still the sole writer. */
@@ -143,7 +145,7 @@ internal val LocalWaterReduced=staticCompositionLocalOf<Boolean?>{null}
 }
 /** The outline of a glass panel. Liquid Glass uses a plain rounded rectangle: Android's cross-window blur behind the
  * panel and the lens are cut with plain rounded corners, so a squircle rim drawn over them never lined up. */
-internal fun waterOutline(cut:WaterCut,radius:Dp=cut.trim.dp):Shape=if(cut.liquid)RoundedCornerShape(radius) else ShoreShape(radius,cut.power)
+internal fun waterOutline(cut:WaterCut,radius:Dp=cut.trim.dp):Shape=if(cut.liquid)Squircle(radius) else ShoreShape(radius,cut.power)
 /** Immutable 3.2-power corner patches with straight sides. Matches the shader's signed edge field. */
 internal class ShoreShape(private val radius:Dp,private val power:Float):Shape{
     override fun createOutline(size:Size,layoutDirection:LayoutDirection,density:Density):Outline{
@@ -187,7 +189,8 @@ internal val Frost=Color(0xfffbfdff);internal val Mist=Color(0xffe6f0ff)
     if(opaque)return modifier.clip(shape).background(Color(0xff171c24),shape).border(.9.dp,Color(0xff8193a6),shape)
     // The Ask bar, the working card, the opened card and voice are one glass; [working] only asks for its reading variant.
     if(decor!=null&&dockPop&&!compact&&cut.liquid&&(hw||preview))
-        return modifier.liquidGlass(decor.backdrop,rad,liquidLook(decor,cut.liquidAdapt),reading=working,wave=wave.takeIf{!still}).clip(shape)
+        return modifier.liquidGlass(decor.backdrop,rad,liquidLook(decor,cut.liquidAdapt),reading=working,
+            still=waterAccess().noMotion,program=LocalGlassProgram.current.let{make->remember(make){make()}},wave=wave.takeIf{!still}).clip(shape)
     // Only the legacy material reaches this point. Do not compile its fragment program for Liquid or Lite.
     val shader=remember(decor!=null,cut.program,compact,hw,preview){if(decor==null||compact||(!hw&&!preview))null else runCatching{RuntimeShader(cut.program)}.getOrNull()}
     var failed by remember(shader){mutableStateOf(false)}

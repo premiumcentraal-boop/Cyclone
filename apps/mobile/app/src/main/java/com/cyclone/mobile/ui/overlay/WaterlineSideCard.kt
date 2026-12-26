@@ -114,7 +114,7 @@ private val low=Color(0xffacb9cc)
     val structural=diversion==null && !r.takeOver
     val eligible=disclose && structural
     val supplied=if(eligible&&selected)LocalWaterDecor.current else null
-    val route=WaterPolicy.choose(selected,structural,supplied!=null,!OverlayLite.active&&com.cyclone.mobile.ui.v32.ask.LocalGlassQuality.current==com.cyclone.mobile.ui.v32.ask.GlassQuality.FULL,access.noMotion,access.extendedContrast)
+    val route=WaterPolicy.choose(selected,structural,supplied!=null,!OverlayLite.active&&com.cyclone.mobile.ui.v32.ask.LocalGlassQuality.current!=com.cyclone.mobile.ui.v32.ask.GlassQuality.LITE,access.noMotion,access.extendedContrast)
     val premium=route!=WaterRoute.ORIGINAL
     val decor=if(route==WaterRoute.OWNED)supplied else null
     val cut=LocalWaterCut.current
@@ -122,7 +122,9 @@ private val low=Color(0xffacb9cc)
         val still = quiet || access.noMotion || route == WaterRoute.OPAQUE || !enabled
         val cue = rememberDockHoldCue(id, !still && cut.liquid)
         Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+            val talk=rememberRunTalk(r.task,r.paused)
             GlassTaskMini(decor,route,cut,cy,r.paused,still,enabled,{if(allowed())onFold()}) { inlay ->
+                if(talk!=null)Mic(true,inlay,enabled,still,RunTalk.LABEL,RunTalk.DESCRIPTION){if(allowed())talk()}
                 CommandPause(r,id,enabled,held,{held=it},inlay,
                     {if(allowed())send(r.tap,false)else false},{if(allowed())send(TaskCommand.Stop,true)else false},
                     still = still || r.paused, cue = cue)
@@ -362,7 +364,7 @@ internal fun studioLines(projected:String,rawStep:String,paused:Boolean,reason:S
     val press=intentTarget(identity to paused,enabled,label,if(sideCommand!=null)"$state. Hold, then release to stop." else state,{held=it},
         {if(!valid())false else sideCommand?.invoke(false)?:run{onPause();true}},
         {if(!valid())false else sideCommand?.invoke(true)?:run{onStop();true}})
-    val art=Modifier.size(46.dp).clip(CircleShape)
+    val art=Modifier.size(48.dp).clip(CircleShape)
         .background(Brush.radialGradient(listOf(Color.White.copy(alpha=.07f),Color.White.copy(alpha=.02f)))).litRim()
     val white=waterSelected()
     val face=@Composable {

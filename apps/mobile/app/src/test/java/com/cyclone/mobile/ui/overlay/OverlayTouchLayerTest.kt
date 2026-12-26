@@ -74,4 +74,15 @@ class OverlayTouchLayerTest {
         assertFalse("a clean stroke", OverlayGesturePassthrough.consumeStrayed())
         OverlayGesturePassthrough.resetForTests()
     }
+
+    /** The card can be the first thing drawn, before the layer's own window is up: its size may never get lost. */
+    @Test
+    fun theLayerKeepsOwingItsSizeUntilAndroidTookIt() {
+        val code = listOf("src/main/java", "app/src/main/java").map { java.io.File(it, "com/cyclone/mobile/ai/OverlayChromeController.kt") }
+            .first { it.isFile }.readText()
+        val sync = code.substringAfter("private fun syncTouchLayer()").substringBefore("private var onScreen")
+        assertTrue(sync.contains("var changed = touchSizeOwed"))
+        assertTrue(sync.contains("touchSizeOwed = changed && !(touch.isAttachedToWindow && runCatching { wm.updateViewLayout(touch, tp) }.isSuccess)"))
+        assertTrue(code.contains("override fun onViewAttachedToWindow(v: View) { main.post(::syncTouchLayer) }"))
+    }
 }

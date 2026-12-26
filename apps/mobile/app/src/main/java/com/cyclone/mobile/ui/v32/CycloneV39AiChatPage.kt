@@ -209,7 +209,8 @@ internal fun V39AiChatPage(
     var chatJob by remember { mutableStateOf<Job?>(null) }
     var composer by rememberSaveable { mutableStateOf("") }
     var toolsOpen by remember { mutableStateOf(false) }
-    var voiceOpen by remember { mutableStateOf(false) }
+    val ownDictation = com.cyclone.mobile.ui.overlay.rememberOwnDictation()
+    val voiceOpen = ownDictation.active
     var modelMenuOpen by remember { mutableStateOf(false) }
     // R3: the burger opens the menu drawer, the mark opens the logo panel; a run tapped on home opens in the drawer.
     var menuOpen by remember { mutableStateOf(false) }
@@ -235,7 +236,6 @@ internal fun V39AiChatPage(
     val emptyCanvas = session.messages.isEmpty() && !session.busy && task == null && !foregroundWorking
 
     val dictation = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        voiceOpen = false
         if (result.resultCode == Activity.RESULT_OK) {
             result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
                 composer = listOf(composer, it).filter(String::isNotBlank).joinToString(" ")
@@ -355,14 +355,14 @@ internal fun V39AiChatPage(
     fun startVoice() {
         toolsOpen = false
         modelMenuOpen = false
-        voiceOpen = true
-        runCatching {
+        val words = { it: String -> composer = listOf(composer, it).filter(String::isNotBlank).joinToString(" ") }
+        // The phone's own window only where Cyclone may not listen itself.
+        if (!ownDictation.start(words)) runCatching {
             dictation.launch(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM),
             )
         }.onFailure {
-            voiceOpen = false
             message = "Dictation isn't available. You can type your request."
         }
     }
@@ -635,7 +635,8 @@ internal fun V39AiChatPage(
                         toolsOpen = true
                     },
                     onVoice = { startVoice() },
-                    onVoiceStop = { voiceOpen = false },
+                    onVoiceStop = ownDictation::done,
+                heard = ownDictation.heard,
                     onSubmit = { submit() },
                     sendEnabled = minimizedSendEnabled,
                     busy = session.busy,
@@ -710,7 +711,8 @@ internal fun V39AiChatPage(
                     if (toolsOpen) modelMenuOpen = false
                 },
                 onVoice = { startVoice() },
-                onVoiceStop = { voiceOpen = false },
+                onVoiceStop = ownDictation::done,
+                heard = ownDictation.heard,
                 onSend = { submit() },
                 sendEnabled = sendEnabled,
                 addSelected = toolsOpen,
@@ -831,54 +833,7 @@ internal fun V39AiChatPage(
             }
         }
 
-        if (voiceOpen) {
-            AskCycloneVoiceMode(onClose = { voiceOpen = false })
-        }
     }
-    }
-}
-
-@Composable
-private fun AskCycloneVoiceMode(onClose: () -> Unit) {
-    if (com.cyclone.mobile.ui.overlay.water.waterSelected()) {
-        // RecognizerIntent owns its microphone, surface and permission flow. No local listening claim.
-        androidx.activity.compose.BackHandler(onBack = onClose)
-        Box(Modifier.fillMaxSize().background(AskGlass.PaintedChrome.copy(alpha=.62f)),contentAlignment=Alignment.Center){
-            Column(Modifier.padding(24.dp).askGlass(32.dp,GlassTier.CHROME,smoke=AskGlass.SHEET_SMOKE).padding(24.dp),
-                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text("System dictation",style=MaterialTheme.typography.titleLarge,color=AskGlass.Ink)
-                Text("Continue in the system voice window.",style=MaterialTheme.typography.bodyMedium,color=AskGlass.Muted)
-                AskRoundChip("Back to Ask",onClose,size=56.dp){Icon(CycloneIcons.Close,null,Modifier.size(22.dp),tint=AskGlass.Ink)}
-            }
-        }
-        return
-    }
-    val palette = GlassPalette.ASK_COBALT
-    androidx.activity.compose.BackHandler(onBack = onClose)
-    Box(
-        Modifier.fillMaxSize().background(AskGlass.PaintedChrome.copy(alpha = .62f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                .askGlass(32.dp, GlassTier.CHROME, smoke = AskGlass.SHEET_SMOKE)
-                .clip(com.kyant.capsule.ContinuousRoundedRectangle(32.dp))
-                .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            com.cyclone.mobile.ui.overlay.DriveOrb(
-                com.cyclone.mobile.voice.OrbMotion.LISTEN, 0f, false, Modifier.size(132.dp), palette = palette,
-            )
-            Text("Listening…", style = MaterialTheme.typography.headlineSmall, color = AskGlass.Ink)
-            Text("Speak naturally", style = MaterialTheme.typography.bodyMedium, color = AskGlass.Muted)
-            AskRoundChip("Stop listening", onClose, modifier = Modifier.padding(top = 8.dp), size = 56.dp) {
-                Icon(CycloneIcons.Stop, null, Modifier.size(25.dp), tint = palette.sheen)
-            }
-        }
-        AskRoundChip("Close voice", onClose, modifier = Modifier.align(Alignment.TopStart).padding(18.dp)) {
-            Icon(CycloneIcons.Close, null, Modifier.size(22.dp), tint = AskGlass.Ink)
-        }
     }
 }
 

@@ -126,6 +126,13 @@ object DriverOverlay {
         guarded("live.start") { startLive(service) }
     }
 
+    /** The mic on a running task's overlay: the same panel, but every word is a change to [taskId]. */
+    fun correct(service: CycloneAccessibilityService, taskId: String) {
+        attach(service)
+        session?.let { s -> guarded("live.correct") { s.correct(taskId) }; return }
+        guarded("live.start") { startLive(service) { it.correct(taskId) } }
+    }
+
     /** A repeated hardware gesture is not a tap on the currently listening microphone. */
     fun openFromSystemAssistant(service: CycloneAccessibilityService) {
         attach(service)
@@ -133,7 +140,7 @@ object DriverOverlay {
         live(service)
     }
 
-    private fun startLive(service: CycloneAccessibilityService) {
+    private fun startLive(service: CycloneAccessibilityService, open: (VoiceSession) -> Unit = VoiceSession::tap) {
         val next = VoiceSession(service, VoiceTraceSink(service))
         session = next
         liveOnly = true
@@ -154,7 +161,7 @@ object DriverOverlay {
                 }
             }
         }
-        next.tap()
+        open(next)
     }
 
     private fun busy(turn: com.cyclone.mobile.voice.VoiceTurn): Boolean =
@@ -518,7 +525,7 @@ object DriverOverlay {
             val rise = if (OverlayLite.active) fadeIn(OverlayMotion.float)
                 else fadeIn(OverlayMotion.float) + androidx.compose.animation.expandVertically(OverlayMotion.size, expandFrom = Alignment.Bottom)
             AnimatedVisibility(enter, enter = rise) {
-                AiModePanel(panelFace, { level.value }, onOrb = session::tap, onStop = session::stop, onNotNow = session::notNow,audio=audio)
+                AiModePanel(panelFace, { level.value }, onOrb = session::tap, onStop = session::stop, onNotNow = session::notNow)
             }
         }
 
@@ -617,10 +624,11 @@ object DriverOverlay {
  * the overlay's spring; still in Lite). When Cyclone asks, "Not now" and Stop share a row under it.
  */
 @Composable
-internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit, onStop: () -> Unit, onNotNow: () -> Unit, audio:com.cyclone.mobile.voice.GlassAudio=com.cyclone.mobile.voice.GlassAudio.QUIET) {
+internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit, onStop: () -> Unit, onNotNow: () -> Unit,
+    /** False where the panel stands in the place of an Ask bar, which already keeps its distance from the screen's edges. */
+    floating: Boolean = true) {
     val radius = OverlayStackGeometry.BAR_RADIUS_DP.dp
     val palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
-    val access = com.cyclone.mobile.ui.overlay.water.waterAccess()
     // Glass: the Ask bar's own glass with a small light that moves with the voice. Classic keeps its blue tide.
     val glass = com.cyclone.mobile.ui.overlay.water.waterSelected()
     val panelBlur = com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(radius)
@@ -629,14 +637,12 @@ internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit,
         VoiceTide.audible(live == com.cyclone.mobile.voice.OrbMotion.LISTEN, live == com.cyclone.mobile.voice.OrbMotion.SPEAK, level())
     })
     Column(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+        Modifier.fillMaxWidth().then(if (floating) Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp) else Modifier)
             .then(if (glass) Modifier.oneGlass(radius, panelBlur).voiceLight(tide, radius, warm = face.warm) else Modifier
                 .tiltGlass(radius, dots = !OverlayLite.active, thin = true, palette = palette)
                 .voiceTide(tide, radius, warm = face.warm))
-            .then(if(audio.active)Modifier.clip(com.kyant.capsule.ContinuousRoundedRectangle(radius))
-                .then(vocalGlass(audio,access.noMotion||access.extendedContrast||OverlayLite.active))else Modifier)
             .then(if (OverlayLite.active) Modifier else Modifier.animateContentSize(OverlayMotion.size))
-            .padding(10.dp),
+            .padding(13.dp),
     ) {
         // The owner's words, above the bar: quieter than Cyclone's line, two lines at most.
         AnimatedVisibility(face.you.isNotBlank(), enter = OverlayMotion.unfold(), exit = OverlayMotion.fold()) {
@@ -645,11 +651,11 @@ internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit,
                 color = palette.sheen, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().heightIn(min = OverlayStackGeometry.BAR_BUTTON_DP.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val interaction = remember { MutableInteractionSource() }
             Box(
-                Modifier.size(46.dp)
+                Modifier.size(OverlayStackGeometry.BAR_BUTTON_DP.dp)
                     .pressGlow(interaction)
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White.copy(alpha = 0.14f))
@@ -676,7 +682,7 @@ internal fun AiModePanel(face: VoiceFace, level: () -> Float, onOrb: () -> Unit,
                     color = palette.rim, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
-            if (!face.notNow) GlassCapsuleButton("Stop", primary = !glass, onClick = onStop, modifier = Modifier.height(46.dp),
+            if (!face.notNow) GlassCapsuleButton(face.button, primary = !glass, onClick = onStop, modifier = Modifier.height(OverlayStackGeometry.BAR_BUTTON_DP.dp),
                 primaryTint = StopFace, primaryInk = StopInk, secondaryInk = Color.White)
         }
         if (face.notNow) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

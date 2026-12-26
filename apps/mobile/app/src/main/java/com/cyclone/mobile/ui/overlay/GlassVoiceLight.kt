@@ -1,37 +1,9 @@
 package com.cyclone.mobile.ui.overlay
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import com.cyclone.mobile.voice.GlassAudio
 
 internal val LocalAskAudio=staticCompositionLocalOf { GlassAudio.QUIET }
-
-/** Pigment caught inside a glass shoulder, above the source treatment and below the sharp ink.
- * One short breath per confirmed transition. No repaint clock in quiet, reduced or steady states. */
-@Composable internal fun vocalGlass(audio:GlassAudio,still:Boolean):Modifier {
-    if(!audio.active)return Modifier
-    val pulse=if(!still)remember(audio){Animatable(1f)}else null
-    if(pulse!=null)LaunchedEffect(pulse){pulse.animateTo(0f,tween(440,easing=FastOutSlowInEasing))}
-    return Modifier.drawBehind {
-        val p=pulse?.value?:0f
-        val out=audio==GlassAudio.OUTPUT
-        val gain=if(audio==GlassAudio.READY).83f else 1f
-        val w=size.width;val h=size.height
-        val a=if(out).30f else .77f
-        drawRect(Brush.radialGradient(listOf(Color(0xff5b8fe6).copy(alpha=(.20f+.05f*p)*gain),
-            Color(0xff3f6fc4).copy(alpha=.09f*gain),Color.Transparent),
-            center=Offset(w*a,h*(.12f+.07f*p)),radius=maxOf(w*.76f,h*.93f)))
-        drawRect(Brush.radialGradient(listOf(Color(0xffafc8f4).copy(alpha=(.12f+.04f*p)*gain),Color.Transparent),
-            center=Offset(w*(a+.06f),0f),radius=maxOf(h*.69f,w*.24f)))
-    }
-}
 
 /** Same screen-off/keyguard policy as Ask. Only a mounted premium task voice pane registers;
  * the receiver is non-exported, has no new permission and is disposed with that pane. */

@@ -60,8 +60,6 @@ class MainActivity : ComponentActivity() {
     private var startupInProgress = false
     private var watchFirstContentDraw = true
     private var refreshHealthOnReturn = false
-    private var assistantVoicePending = false
-    private var deferredAssistantCaller: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +74,12 @@ class MainActivity : ComponentActivity() {
         if (needsRescue && !intent.getBooleanExtra("skip_profile_rescue", false)) {
             rescueRedirect = true
             startActivity(Intent(this, com.cyclone.mobile.ui.ProfileRescueActivity::class.java))
+            finish()
+            return
+        }
+        if (intent.action == Intent.ACTION_ASSIST) {
+            rescueRedirect = true
+            AssistActivity.forward(this, newIntent = false)
             finish()
             return
         }
@@ -125,9 +129,6 @@ class MainActivity : ComponentActivity() {
             runtimeReady = true
             handlePairingIntent(intent)
             handleOverlayVoiceIntent(intent)
-            val verifiedCaller = deferredAssistantCaller
-            deferredAssistantCaller = null
-            handleAssistantIntent(intent, fromNewIntent = false, verifiedCaller = verifiedCaller)
         }
     }
 
@@ -164,16 +165,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_ASSIST) {
+            // It came from behind another app: that app goes back to the front, under Cyclone's bar.
+            val wasBehind = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            AssistActivity.forward(this, newIntent = true)
+            if (wasBehind) moveTaskToBack(true)
+            return
+        }
         setIntent(intent)
         if (!runtimeReady) {
-            // Capture the exact incoming caller while Android exposes it. Never inherit
-            // the initial Activity caller's microphone authority for a newer intent.
-            deferredAssistantCaller = if (intent.action == Intent.ACTION_ASSIST) isTrustedAssistantCaller(true) else null
             return
         }
         handlePairingIntent(intent)
         handleOverlayVoiceIntent(intent)
-        handleAssistantIntent(intent, fromNewIntent = true)
     }
 
     override fun onResume() {
@@ -206,76 +210,6 @@ class MainActivity : ComponentActivity() {
         value.data = null // never copy the QR URI, nonce or session into another Activity or saved state
         val offer = GatewayDesktopPairingManager.offerQrPayload(uri.toString())
         startActivity(com.cyclone.mobile.gateway.GatewaySettingsActivity.reviewIntent(this, invalidQr = offer == null, fromQr = true, expectedQr = offer ?: 0L))
-    }
-
-    /**
-     * Android owns the assistant role and hardware gesture. Cyclone merely handles ACTION_ASSIST
-     * when the user has selected it as the system assistant. No raw Power-key interception exists.
-     */
-    private fun handleAssistantIntent(value: Intent?, fromNewIntent: Boolean, verifiedCaller: Boolean? = null) {
-        if (value?.action != Intent.ACTION_ASSIST) return
-        value.action = Intent.ACTION_MAIN
-        val roles = getSystemService(RoleManager::class.java)
-        if (roles?.isRoleHeld(RoleManager.ROLE_ASSISTANT) != true) return
-        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true) return
-        if (!OverlayChromeRuntime.isAttached()) {
-            Toast.makeText(this, "Set up Cyclone phone control to use the assistant shortcut.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val trustedSystem = verifiedCaller ?: isTrustedAssistantCaller(fromNewIntent)
-        android.util.Log.d("CycloneAssistant", if (trustedSystem) "System gesture confirmed" else "Opening typed assistant only")
-        val entry=com.cyclone.mobile.ui.overlay.IdleLauncherChoice
-        if (entry.shouldOpenTyped(entry.opensTyped(this),trustedSystem,
-                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)) {
-            assistantVoicePending=false
-            OverlayChromeRuntime.dispatch(OverlayUserAction.ASK_CYCLONE)
-            if(trustedSystem)OverlayChromeRuntime.whenTypedAskShown { entry.verifiedAssistant(this,typedShown=true) }
-            return
-        }
-        assistantVoicePending = true
-        if (hasWindowFocus()) window.decorView.post(::openAssistantVoiceWhenVisible)
-    }
-
-    // ACTION_ASSIST is exported for Android role discovery. A forged intent must not
-    // gain microphone authority merely by launching this Activity.
-    private fun isTrustedAssistantCaller(fromNewIntent: Boolean): Boolean {
-        if (Build.VERSION.SDK_INT < 35) return false
-        return runCatching {
-            val caller = if (fromNewIntent) currentCaller else initialCaller
-            val uid = caller?.uid ?: return@runCatching false
-            uid == Process.SYSTEM_UID || packageManager.checkSignatures(Process.SYSTEM_UID, uid) == PackageManager.SIGNATURE_MATCH ||
-                // Pixel dispatches through the preinstalled SystemUI package under its own UID.
-                (caller.getPackage() == "com.android.systemui" &&
-                    packageManager.getApplicationInfo("com.android.systemui", 0).let { info ->
-                        info.uid == uid && info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
-                    })
-        }.getOrDefault(false)
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) openAssistantVoiceWhenVisible()
-    }
-
-    private fun openAssistantVoiceWhenVisible() {
-        if (!assistantVoicePending || !hasWindowFocus() || isFinishing) return
-        assistantVoicePending = false
-        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true) return
-        val service = CycloneAccessibilityService.instance ?: return
-        android.util.Log.d("CycloneAssistant", "Starting voice while visible")
-        com.cyclone.mobile.ui.overlay.DriverOverlay.openFromSystemAssistant(service)
-        // Android only allows a new microphone foreground service to start while visible. Keep
-        // this activity in front until the existing live-voice path actually holds that service.
-        lifecycleScope.launch {
-            val held = withTimeoutOrNull(1_800) {
-                com.cyclone.mobile.voice.VoiceService.foreground.first { it }
-            } == true
-            if (held && hasWindowFocus() && !isFinishing) {
-                if(com.cyclone.mobile.ui.overlay.DriverOverlay.panelOpen.value && getSystemService(KeyguardManager::class.java)?.isDeviceLocked==false)
-                    com.cyclone.mobile.ui.overlay.IdleLauncherChoice.verifiedAssistant(this@MainActivity,typedShown=false)
-                moveTaskToBack(true)
-            }
-        }
     }
 
     private fun handleOverlayVoiceIntent(value: Intent?) {

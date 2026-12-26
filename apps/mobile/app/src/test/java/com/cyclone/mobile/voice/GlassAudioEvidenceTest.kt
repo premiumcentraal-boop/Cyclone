@@ -37,6 +37,9 @@ class GlassAudioEvidenceTest {
         e.input(id);assertEquals(GlassAudio.INPUT,e.state.value);e.clear(id);e.inputGap(id);assertFalse(e.state.value.active)
         val t=VoiceTurn(phase=VoicePhase.ACKING,taskLive=true,speaking=true);val f=VoiceFace.of(t)
         assertEquals("Preparing voice",pendingGlassFace(f,t,true,GlassAudio.QUIET).stateDescription)
+        // Before the first sound a running task's panel looks as it always does while listening: bars, no still microphone.
+        val hearing=VoiceTurn(phase=VoicePhase.LISTENING,taskLive=true);val bars=VoiceFace.of(hearing)
+        assertEquals(OrbMotion.LISTEN,bars.motion);assertEquals(bars,pendingGlassFace(bars,hearing,true,GlassAudio.QUIET))
         assertEquals(f,pendingGlassFace(f,t,false,GlassAudio.QUIET));assertEquals("Speaking",pendingGlassFace(f,t,true,GlassAudio.OUTPUT).status)
     }
 }

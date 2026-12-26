@@ -55,6 +55,10 @@ data class VoiceMoment(
 sealed interface VoiceEvent {
     /** The orb was tapped (or held and released). */
     data object Tap : VoiceEvent
+    /** The mic on a running task's overlay: what is said next is a change to that task, and nothing else. */
+    data object Correct : VoiceEvent
+    /** The running task took the change ([taken]), or it had already ended. */
+    data class Corrected(val taken: Boolean) : VoiceEvent
     /** The owner spoke and stopped; the clip is ready to transcribe. */
     data object Heard : VoiceEvent
     /** Silence, noise or a blip: no call is made. */
@@ -103,6 +107,8 @@ sealed interface VoiceEffect {
     /** Plan 42 (Live): open the microphone again for up to [ms] of silence, for a follow-up or the rest of a sentence. */
     data class KeepListening(val ms: Int) : VoiceEffect
     data class Send(val answer: VoiceAnswer) : VoiceEffect
+    /** The owner's own words to the running task; the session answers with [VoiceEvent.Corrected]. */
+    data class Correct(val text: String) : VoiceEffect
 }
 
 data class VoiceTurn(
@@ -139,6 +145,11 @@ data class VoiceTurn(
     val quickLive: Boolean = false,
     /** The mic reopened after a quick action: what the owner says next may finish the sentence ("… and take a selfie"). */
     val keptOpen: Boolean = false,
+    /**
+     * The mic on a running task's overlay opened this turn. The words go to that task as they were said: no model
+     * guesses whether "no, the second one" was a request, and they can never start a new task.
+     */
+    val correcting: Boolean = false,
 ) {
     data class Step(val turn: VoiceTurn, val effects: List<VoiceEffect>)
 
@@ -157,7 +168,11 @@ data class VoiceTurn(
     val answering: Boolean get() = followUp != null || moment?.kind in VOICE_KINDS || offer != null
 
     fun on(event: VoiceEvent): Step = when (event) {
-        VoiceEvent.Tap -> tap()
+        // A later tap on the voice button is an ordinary one again; while the panel is up it is still the correction.
+        VoiceEvent.Tap -> copy(correcting = correcting && panelOpen).tap()
+        VoiceEvent.Correct -> copy(correcting = true, said = if (answering) said else "").tap()
+        is VoiceEvent.Corrected -> if (correcting && phase == VoicePhase.UNDERSTANDING) copy(correcting = false).let {
+            if (event.taken) it.sayWorking(VoiceCopy.STEERING) else it.sayClosing(VoiceCopy.TOO_LATE) } else same()
         VoiceEvent.Heard -> if (phase == VoicePhase.LISTENING) step(copy(phase = VoicePhase.TRANSCRIBING), VoiceEffect.Transcribe) else same()
         VoiceEvent.NothingHeard -> if (phase == VoicePhase.LISTENING) {
             // The window after a quick action closes quietly: nothing was wanted.
@@ -227,6 +242,7 @@ data class VoiceTurn(
             // Instant commands (a timer, an alarm) need no model when nothing is being asked: the confirmation starts now.
             val instant = if (!answering && followUp == null) VoiceIntents.parse(said) else null
             when {
+                correcting && !answering -> step(understanding, VoiceEffect.Correct(said))
                 instant != null -> understanding.understood(instant)
                 // Plan 42 (Live): a quick command goes to the router at once: no model reading, no "On it.".
                 quickCommands && !answering && followUp == null && !taskLive && !quickLive &&
@@ -353,6 +369,8 @@ data class VoiceTurn(
         val effects = buildList {
             if (phase == VoicePhase.LISTENING) add(VoiceEffect.StopListening)
             if (speaking) add(VoiceEffect.StopSpeaking)
+            // While correcting, the button takes back the sentence. It never ends the task.
+            if (correcting) return Step(copy(phase = restPhase(), speaking = false, correcting = false, heard = "", said = ""), this)
             if (taskLive) add(VoiceEffect.Send(VoiceAnswer.Stop))
         }
         return Step(copy(phase = VoicePhase.CLOSED, speaking = false, stopping = taskLive, followUp = null, unclearCount = 0, offer = null,
@@ -419,6 +437,11 @@ data class VoiceTurn(
         val open = moment ?: return sayClosing(VoiceCopy.OKAY, said)
         return if (open.kind in DECLINABLE) sendAnswer(VoiceAnswer.Decline, if (open.kind == VoiceMoment.Kind.SEND) VoiceMoments.NOT_SENT else VoiceCopy.OKAY)
         else sayClosing(VoiceCopy.OKAY, said)
+    }
+
+    private fun sayWorking(line: String): Step {
+        val s = say(line, AfterSpeech.WORK, VoicePhase.ACKING)
+        return Step(s.turn.copy(followUp = null, unclearCount = 0), s.effects)
     }
 
     private fun sendAnswer(answer: VoiceAnswer, line: String): Step {

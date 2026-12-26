@@ -65,8 +65,14 @@ class TheConstantWorkStaysGone(unittest.TestCase):
         self.assertIn("&& !lite", read(OVERLAY / "glass/GlassBlur.kt"))
         self.assertIn("lite -> TraceFieldMode.OFF", read(OVERLAY / "tracefield/TraceFieldPolicy.kt"))
         tilt = read(OVERLAY / "glass/TiltGlass.kt")
-        self.assertIn("if (dots && !com.cyclone.mobile.ui.overlay.OverlayLite.active", tilt)
-        self.assertIn("if (com.cyclone.mobile.ui.overlay.OverlayLite.active) {", tilt)
+        self.assertIn("val lite = flat ?: com.cyclone.mobile.ui.overlay.OverlayLite.active", tilt)
+        self.assertIn("if (dots && !lite", tilt)
+        self.assertLess(tilt.index("if (lite) {"), tilt.index("val xs = ArrayList<Float>()"), "Fast returns before any dot is placed")
+        self.assertIn("if (OverlayLite.active) {", read(OVERLAY / "VoiceTide.kt"))
+
+    def test_still_dots_are_drawn_once(self):
+        tilt = read(OVERLAY / "glass/TiltGlass.kt")
+        self.assertIn("still != null && still.holds(theta, power, t, energy)", tilt)
         self.assertRegex(read(OVERLAY / "OverlayMotion.kt"), r"if \(OverlayLite\.active\) snap\(\)")
 
     def test_the_overlay_moves_quickly(self):

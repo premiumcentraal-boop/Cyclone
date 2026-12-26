@@ -234,7 +234,7 @@ internal fun DockPauseFace(inlay: WaterDecor?, paused: Boolean, held: Boolean, s
     }
 }
 
-@Composable private fun Mic(shown:Boolean,inlay:WaterDecor?,enabled:Boolean,still:Boolean,action:String="Add a voice note",
+@Composable internal fun Mic(shown:Boolean,inlay:WaterDecor?,enabled:Boolean,still:Boolean,action:String="Add a voice note",
                             description:String="Add a voice note to this run",onClick:()->Unit){
     if(!shown)return
     Box(Modifier.size(48.dp).clip(CircleShape).dockFocus().clickable(enabled=enabled,role=Role.Button,onClickLabel=action,onClick=onClick)
@@ -265,9 +265,9 @@ internal val LocalWriteChange = androidx.compose.runtime.compositionLocalOf<(() 
 @Composable internal fun DockWorkingPanel(book:LedgerRead,r:SideRoute,id:Any?,enabled:Boolean,allowed:()->Boolean,
     cy:Boolean,quiet:Boolean,cut:WaterCut,route:WaterRoute,decor:WaterDecor?,held:Boolean,setHeld:(Boolean)->Unit,
     tap:()->Boolean,stop:()->Boolean,fold:()->Unit,captureEpoch:Long) {
-    val trial:DockNotePort?=null // No recorded notes: a spoken change goes through Live voice, which steers via Task Kit.
+    val trial:DockNotePort?=null // No recorded notes: a spoken change goes straight to this run (RunTalk).
     var voice by remember(id,trial){mutableStateOf<DockVoice>(DockVoice.Quiet)}
-    val talk=if(OverlayChromeRuntime.isAttached())({OverlayChromeRuntime.beginLiveVoice();Unit}) else null
+    val talk=rememberRunTalk(r.task,r.paused)
     val cue = rememberDockHoldCue(id, enabled && cut.liquid && !quiet && route != WaterRoute.OPAQUE)
     val wave = rememberDockWave(
         book.proof, id, captureEpoch,
@@ -313,7 +313,7 @@ internal val LocalWriteChange = androidx.compose.runtime.compositionLocalOf<(() 
         val pause=@Composable{CommandPause(r,id,enabled,held,setHeld,inlay,tap,stop,still,cue)}
         val grip=@Composable{Grip(id,enabled,fold)}
         val mic=@Composable{
-            if(canTalk!=null)Mic(true,inlay,enabled,still,"Say a change","Talk to Cyclone. Say how this task should change"){if(allowed())canTalk()}
+            if(canTalk!=null)Mic(true,inlay,enabled,still,RunTalk.LABEL,RunTalk.DESCRIPTION){if(allowed())canTalk()}
             else Mic(canVoice!=null,inlay,enabled,still){if(allowed())setVoice(DockNotes.begin(r,canVoice))}}
         val write=LocalWriteChange.current
         val face=@Composable{

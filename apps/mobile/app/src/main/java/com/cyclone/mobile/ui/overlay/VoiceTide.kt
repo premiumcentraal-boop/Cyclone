@@ -150,6 +150,13 @@ internal fun Modifier.voiceTide(state: TideState, radius: Dp, warm: Boolean = fa
         is androidx.compose.ui.graphics.Outline.Rounded -> outline.addRoundRect(o.roundRect)
         is androidx.compose.ui.graphics.Outline.Rectangle -> outline.addRect(o.rect)
     }
+    // Fast: the same blue and the moving bars, without computing five waves for every frame.
+    if (OverlayLite.active) {
+        val still = Brush.verticalGradient(listOf(FloodTop.copy(alpha = 0.70f), WaveFrontTop.copy(alpha = 0.92f)))
+        val line = Stroke(1.dp.toPx())
+        val edge = (if (warm) GlassWarm else EdgeLight).copy(alpha = 0.5f)
+        return@drawWithCache onDrawBehind { drawPath(outline, still); drawPath(outline, edge, style = line) }
+    }
     // The waves live in the bottom band, behind the Ask row; a taller card (with the owner's words) gets the flood above.
     val band = min(h, 78.dp.toPx())
     val maxAmp = 12.dp.toPx()
@@ -220,7 +227,7 @@ internal fun Modifier.voiceTide(state: TideState, radius: Dp, warm: Boolean = fa
  */
 internal fun Modifier.voiceLight(state: TideState, radius: Dp, warm: Boolean = false): Modifier = drawWithCache {
     val outline = Path()
-    when (val o = androidx.compose.foundation.shape.RoundedCornerShape(radius).createOutline(size, layoutDirection, this)) {
+    when (val o = com.cyclone.mobile.ui.overlay.water.Squircle(radius).createOutline(size, layoutDirection, this)) {
         is androidx.compose.ui.graphics.Outline.Generic -> outline.addPath(o.path)
         is androidx.compose.ui.graphics.Outline.Rounded -> outline.addRoundRect(o.roundRect)
         is androidx.compose.ui.graphics.Outline.Rectangle -> outline.addRect(o.rect)

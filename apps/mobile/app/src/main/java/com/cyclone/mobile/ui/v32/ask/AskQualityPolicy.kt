@@ -59,20 +59,6 @@ object QualityPolicy {
             tier
         }
     }
-
-    /** The line Settings shows under Visual quality. */
-    fun explain(mode: QualityMode, resolved: GlassQuality, device: DeviceClass, steps: Int): String = when {
-        mode != QualityMode.AUTO -> when (resolved) {
-            GlassQuality.FULL -> "Premium: full glass, tilt light and live effects."
-            GlassQuality.STANDARD -> "Standard: the same look, without the effects that run all the time."
-            GlassQuality.LITE -> "Lite keeps the controls and turns off animated backgrounds."
-        }
-        steps > 0 -> "Auto moved to ${resolved.label} after some slow frames on this phone."
-        resolved == GlassQuality.FULL -> "Auto chose Premium for this phone."
-        !device.totalRamGb.isFinite() || device.totalRamGb <= 0.0 || device.cores < 1 ->
-            "Auto chose Lite because this phone did not report its full capacity."
-        else -> "Auto chose ${resolved.label} for this phone (${"%.1f".format(device.totalRamGb)} GB, ${device.cores} cores)."
-    }
 }
 
 /** Passive readings from already-rendered frames; a long idle gap is not a slow frame.

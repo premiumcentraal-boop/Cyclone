@@ -45,15 +45,6 @@ class AskQualityTest {
     }
 
     @Test
-    fun explanationsSayWhatAutoDid() {
-        assertTrue(QualityPolicy.explain(QualityMode.AUTO, GlassQuality.LITE, budget, 0).startsWith("Auto chose Lite"))
-        assertEquals("Auto moved to Standard after some slow frames on this phone.",
-            QualityPolicy.explain(QualityMode.AUTO, GlassQuality.STANDARD, flagship, 1))
-        assertEquals("Auto chose Premium for this phone.", QualityPolicy.explain(QualityMode.AUTO, GlassQuality.FULL, flagship, 0))
-        assertEquals("Lite keeps the controls and turns off animated backgrounds.", QualityPolicy.explain(QualityMode.LITE, GlassQuality.LITE, flagship, 0))
-    }
-
-    @Test
     fun slowWindowsDowngradeButFastAndTransientBurstsDoNot() {
         fun sample(rows: List<Long>): PassiveFrameSample.Result {
             val monitor = PassiveFrameSample()
@@ -90,7 +81,6 @@ class AskQualityTest {
             assertEquals(GlassQuality.LITE, QualityPolicy.resolve(QualityMode.AUTO, unknown, steps = 0))
             assertEquals(GlassQuality.FULL, QualityPolicy.resolve(QualityMode.FULL, unknown, steps = 2))
             assertEquals(GlassQuality.STANDARD, QualityPolicy.resolve(QualityMode.STANDARD, unknown, steps = 2))
-            assertTrue(QualityPolicy.explain(QualityMode.AUTO, GlassQuality.LITE, unknown, 0).contains("did not report"))
         }
     }
 

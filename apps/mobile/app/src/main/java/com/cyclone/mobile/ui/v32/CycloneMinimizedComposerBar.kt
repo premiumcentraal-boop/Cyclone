@@ -21,6 +21,7 @@ internal fun CycloneMinimizedComposerBar(
     busy: Boolean,
     modifier: Modifier = Modifier,
     voiceActive: Boolean = false,
+    heard: String = "",
     onVoiceStop: () -> Unit = {},
 ) {
     // Plan 27: the folded composer is the same glass Ask bar, with a small open button.
@@ -35,6 +36,7 @@ internal fun CycloneMinimizedComposerBar(
         sendEnabled = sendEnabled,
         busy = busy,
         voiceActive = voiceActive,
+        heard = heard,
         modifier = modifier,
         fieldDescription = "Ask Cyclone minimized composer",
         maxLines = 3,

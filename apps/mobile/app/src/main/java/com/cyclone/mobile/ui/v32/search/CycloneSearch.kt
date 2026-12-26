@@ -128,7 +128,7 @@ object SettingsIndex {
         entry("User notes", "AI", "memory", "about me", "notes", "personal"),
         entry("Live voice", "Live voice", "live", "talk", "conversation", "car", "driving", "voice button", "drive", "driver mode"),
         entry("Voice", "Live voice", "speech", "microphone", "mic", "tts", "speak", "listen", "language"),
-        entry("Visual quality", "Appearance", "lite", "full", "auto", "performance", "battery", "glass", "blur", "fast", "slow", "older phone"),
+        entry("Visual quality", "Appearance", "look", "theme", "medium", "premium", "classic", "lite", "full", "performance", "battery", "glass", "blur", "fast", "slow", "older phone"),
         entry("Working indicator", "Appearance", "trace field", "overlay", "animation", "edge"),
         entry("Set up Cyclone", "Phone", "setup", "cards", "start", "onboarding"),
         entry("Quick setup", "Phone", "root", "shizuku", "adb"),

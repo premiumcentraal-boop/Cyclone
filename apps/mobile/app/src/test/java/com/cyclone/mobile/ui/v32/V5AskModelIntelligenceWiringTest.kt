@@ -68,12 +68,11 @@ class V5AskModelIntelligenceWiringTest {
 
     @Test fun voicePresentationSharesV5OrbAndPreservesDictationAndLiveCallbacks() {
         val chat = source("ui/v32/CycloneV39AiChatPage.kt")
-        val voice = chat.substringAfter("private fun AskCycloneVoiceMode").substringBefore("private fun V39ChatBubble")
         val live = source("ui/overlay/AiModeOverlay.kt").substringAfter("internal fun AiModePanel")
         assertTrue(chat.contains("RecognizerIntent.ACTION_RECOGNIZE_SPEECH"))
-        assertTrue(voice.contains("GlassPalette.ASK_COBALT"))
-        assertTrue(voice.contains("DriveOrb("))
-        assertTrue(voice.contains("AskRoundChip("))
+        // No second listening look: the page's bar wears the voice panel.
+        assertFalse(chat.contains("DriveOrb("))
+        assertTrue(source("ui/v32/CycloneHomeComposer.kt").contains("ListeningPanel(heard, onVoiceStop, modifier)"))
         assertTrue(live.contains("GlassPalette.ASK_COBALT"))
         // Live voice is the Ask card turned blue: the tide moves with the voice; the old orb panel is gone.
         assertTrue(live.contains("rememberVoiceTide(level = {"))

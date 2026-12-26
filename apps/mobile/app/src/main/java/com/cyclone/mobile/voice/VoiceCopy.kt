@@ -25,6 +25,8 @@ object VoiceCopy {
     const val BUSY = "I'm still on the last one. Say stop to end it."
     /** Said after a spoken correction reaches the running task. */
     const val STEERING = "Okay, changing course."
+    /** The task ended while the owner was still saying how to change it. */
+    const val TOO_LATE = "That task has already ended. Nothing changed."
     /** Words during a task that change nothing about it: said, so nobody waits for something to happen. */
     const val NOTHING_CHANGED = "Heard you. The task goes on as it was."
     const val NOTHING_OPEN = "I'm not waiting for an answer right now."
@@ -40,6 +42,7 @@ object VoiceCopy {
 
     /** Captions on AI mode, one per state. */
     const val CAPTION_LISTENING = "Listening…"
+    const val CAPTION_CORRECTING = "Say a change"
     const val CAPTION_THINKING = "One moment…"
     const val CAPTION_WORKING = "Working on it"
 

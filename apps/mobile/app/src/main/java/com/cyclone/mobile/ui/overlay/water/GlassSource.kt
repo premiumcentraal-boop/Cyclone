@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -119,8 +120,10 @@ object GlassSource {
     }
 
     const val NO_WINDOW = -1
-    /** Each image pixel covers this many screen pixels: the shader blurs anyway, so a third is plenty. */
-    const val DOWNSCALE = 3
+    /** Each image pixel covers this many screen pixels. The rim of the glass is clear, so the copy may not be much coarser. */
+    const val DOWNSCALE = 2
+    /** A new picture melts into the one before; swapped at once, the glass flickered every time the app below settled. */
+    const val MELT_MS = 240
     /** Quiet time after the screen moves before a new picture is taken. */
     const val SETTLE_MS = 260L
     /** Never two looks-only captures closer than this (Android limits accessibility screenshots). */
@@ -131,6 +134,8 @@ object GlassSource {
     /** Android said "too soon" (an agent's or another service's screenshot just ran): try again after this. */
     const val RETRY_MS = 360L
     private const val MAX_RETRIES = 3
+    /** This often it looks for the app under a bar that just appeared (about three seconds). */
+    private const val MAX_LOOKS = 8
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
@@ -150,6 +155,7 @@ object GlassSource {
     /** Bumped by every clear(): a picture made before it is never shown after it. */
     @Volatile private var epoch = 0L
     @Volatile private var agentBusy: () -> Boolean = { false }
+    @Volatile private var wallpaperColour: () -> Int? = { null }
     @Volatile private var capture: ((AccessibilityService.TakeScreenshotCallback) -> Boolean)? = null
 
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 34
@@ -180,8 +186,9 @@ object GlassSource {
     }
 
     /** The accessibility service connects its window capture once; [busy] is true while an agent is acting. */
-    fun connect(busy: () -> Boolean, takeWindow: (AccessibilityService.TakeScreenshotCallback) -> Boolean) {
+    fun connect(busy: () -> Boolean, wallpaper: () -> Int? = { null }, takeWindow: (AccessibilityService.TakeScreenshotCallback) -> Boolean) {
         agentBusy = busy
+        wallpaperColour = wallpaper
         capture = takeWindow
     }
 
@@ -216,7 +223,7 @@ object GlassSource {
         }
     }
 
-    /** A third-size copy. A window capture (a GPU buffer) shrinks on the GPU: no full-size copy in CPU memory. */
+    /** A half-size copy. A window capture (a GPU buffer) shrinks on the GPU: no full-size copy in CPU memory. */
     private fun shrink(screen: Bitmap): Bitmap {
         val w = (screen.width / DOWNSCALE).coerceAtLeast(1)
         val h = (screen.height / DOWNSCALE).coerceAtLeast(1)
@@ -251,12 +258,16 @@ object GlassSource {
         _moving.value = false
     }
 
+    private const val WALLPAPER_UNKNOWN = 0xff3a3f48.toInt()
+
     /** Off the main thread: the colour grid. The hand-over is on the main thread, in order with clear(). */
     private fun publish(small: Bitmap, left: Int, top: Int, width: Int, height: Int, made: Long, window: Int) {
         val pixels = IntArray(small.width * small.height)
         small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        // Android leaves the wallpaper out of a home screen's picture; the glass was black there over a light wallpaper.
+        val filled = pixels.any { it ushr 24 < 255 } && ClearGlass.fill(pixels, runCatching(wallpaperColour).getOrNull() ?: WALLPAPER_UNKNOWN)
         val brightness = Brightness.of(pixels, small.width, small.height)
-        val image = small.asImageBitmap()
+        val image = (if (filled) Bitmap.createBitmap(pixels, small.width, small.height, Bitmap.Config.ARGB_8888) else small).asImageBitmap()
         main.post {
             // The glass left (or the window changed) while this picture was made: it is never shown.
             if (!watching || made != epoch) { small.recycle(); return@post }
@@ -284,7 +295,16 @@ object GlassSource {
         capturing = true
         lastCaptureAt = SystemClock.uptimeMillis()
         val started = runCatching { take(callback) }.getOrDefault(false)
-        if (!started) capturing = false
+        if (!started) {
+            capturing = false
+            // No app to look through yet: the bar came up while Cyclone's own window was still in front (the assistant
+            // gesture). Waiting for that app to move could take forever on a still page, and the glass stayed smoke.
+            if (_frame.value == null && retries < MAX_LOOKS) {
+                retries += 1
+                main.removeCallbacks(settle)
+                main.postDelayed(settle, RETRY_MS)
+            }
+        }
     }
 
     private val callback = object : AccessibilityService.TakeScreenshotCallback {
@@ -336,12 +356,23 @@ object GlassSource {
         // The last picture holds while the app below moves or a run acts: swapping to the plain blur and back made
         // the glass flip between two looks. It is freed when the overlay hides (clear()).
         val shown = current?.takeIf { enabled }
-        return remember(shown) { shown?.let { WaterDecor(ScreenBackdrop(it), false) } }
+        val last = remember { arrayOfNulls<Frame>(1) }
+        val melt = remember(shown) { androidx.compose.animation.core.Animatable(if (last[0] == null || shown == null) 1f else 0f) }
+        val still = waterAccess().noMotion
+        LaunchedEffect(melt) {
+            if (melt.value < 1f) { if (still) melt.snapTo(1f) else melt.animateTo(1f, androidx.compose.animation.core.tween(MELT_MS)) }
+        }
+        return remember(shown) {
+            val before = last[0]?.takeIf { it.window == shown?.window }
+            last[0] = shown
+            shown?.let { WaterDecor(ScreenBackdrop(it, before) { melt.value }, false) }
+        }
     }
 }
 
 /** Draws [GlassSource]'s picture so the part under a panel lines up with the app on screen. */
-internal class ScreenBackdrop(private val frame: GlassSource.Frame) : Backdrop {
+internal class ScreenBackdrop(private val frame: GlassSource.Frame, private val before: GlassSource.Frame? = null,
+                              private val melt: () -> Float = { 1f }) : Backdrop {
     override val isCoordinatesDependent: Boolean = true
     @Volatile private var drawnAt: Offset? = null
     @Volatile private var drawnSize = androidx.compose.ui.geometry.Size.Zero
@@ -356,10 +387,15 @@ internal class ScreenBackdrop(private val frame: GlassSource.Frame) : Backdrop {
                                         layerBlock: (GraphicsLayerScope.() -> Unit)?) {
         val at = coordinates?.takeIf { it.isAttached }?.positionOnScreen() ?: Offset.Zero
         drawnAt = at; drawnSize = size
+        val done = if (before == null) 1f else melt().coerceIn(0f, 1f)
+        if (done < 1f) picture(before!!, at, 1f)
+        picture(frame, at, done)
+    }
+
+    private fun DrawScope.picture(frame: GlassSource.Frame, at: Offset, alpha: Float) =
         translate(frame.origin.x - at.x, frame.origin.y - at.y) {
             scale(frame.scale, frame.scale, pivot = Offset.Zero) {
-                drawImage(frame.image, filterQuality = FilterQuality.Low)
+                drawImage(frame.image, alpha = alpha, filterQuality = FilterQuality.Low)
             }
         }
-    }
 }

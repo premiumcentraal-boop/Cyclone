@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -213,25 +214,29 @@ fun Modifier.tiltGlass(
     palette: GlassPalette = GlassPalette.VEIL,
     /** How much lighter the smoke is right now (the app behind is blurred); read while drawing. */
     lift: () -> Float = NoLift,
+    /** Draw the Fast look (or never), whatever the phone uses now; null follows the phone. */
+    flat: Boolean? = null,
 ): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     val r = min(cornerRadius.toPx(), min(w, h) / 2f)
     // Continuous (squircle) corners, like the in-app Ask bar: the curve eases into the straight edges.
     val outline = continuousOutline(0f, w, h, r)
-    if (com.cyclone.mobile.ui.overlay.OverlayLite.active) {
+    val lite = flat ?: com.cyclone.mobile.ui.overlay.OverlayLite.active
+    if (lite) {
         // Keep the material legible, but don't build halftone arrays or sample 260 separate rim segments.
         val shade = Brush.verticalGradient(listOf(palette.body.first.copy(alpha = palette.bodyAlpha * seeThrough),
             palette.body.third.copy(alpha = palette.bodyAlpha * seeThrough)))
-        val line = Stroke(0.8.dp.toPx())
+        val line = Stroke(1.dp.toPx())
+        // One gradient line: lit from above, like the glass it stands in for.
+        val rim = Brush.verticalGradient(listOf(palette.rim.copy(alpha = 0.46f), palette.hairline.copy(alpha = 0.12f)))
         return@drawWithCache onDrawBehind {
             drawPath(outline, shade)
-            drawPath(outline, palette.hairline.copy(alpha = 0.21f), style = line)
+            drawPath(outline, rim, style = line)
         }
     }
     // The dots stop just inside the lit rim (its line and glow), so none show between the shine and the edge.
     val dotInset = 1.5.dp.toPx()
-    val dotOutline = continuousOutline(dotInset, w, h, max(0f, r - dotInset))
     val body = Brush.verticalGradient(
         0f to palette.body.first.copy(alpha = (palette.bodyAlpha - 0.01f) * seeThrough),
         0.55f to palette.body.second.copy(alpha = palette.bodyAlpha * seeThrough),
@@ -243,7 +248,7 @@ fun Modifier.tiltGlass(
     val xs = ArrayList<Float>(); val ys = ArrayList<Float>(); val falls = ArrayList<Float>()
     val rooms = ArrayList<Float>()
     // Alpha.134: Lite draws no halftone dots (thousands of points re-evaluated on every light change).
-    if (dots && !com.cyclone.mobile.ui.overlay.OverlayLite.active && w > 0f && h > 0f) {
+    if (dots && !lite && w > 0f && h > 0f) {
         // The dots sit in rows that follow the panel's own outline: each row is the continuous outline set in a
         // little further, sampled at even steps along its length. Straight edges get straight rows, and in the
         // corners every row bends with the curve, so the corners fill evenly instead of breaking a grid apart.
@@ -298,6 +303,9 @@ fun Modifier.tiltGlass(
     val glowWidth = 2.dp.toPx()
     val lineWidth = (if (thin) 0.6.dp else 1.15.dp).toPx()
     val rimRun = Path()
+    // While the light stands still (every look but Premium) the dots are one picture, kept until the light or the size
+    // changes: Android draws every point as its own shape, thousands each time a panel opened.
+    val still = if (dotCount > 0 && !com.cyclone.mobile.ui.overlay.OverlayEffects.profile.tiltLight) StillDots(ceil(w).toInt(), ceil(h).toInt()) else null
 
     onDrawBehind {
         val lx = GlassLight.x
@@ -335,13 +343,18 @@ fun Modifier.tiltGlass(
                 0f to palette.sheen.copy(alpha = 0.035f * power * seeThrough), 1f to Color.Transparent,
                 center = Offset(w / 2f - ux * w / 2f, h / 2f - uy * h / 2f), radius = reach * 0.6f,
             ))
-            if (dotCount > 0) clipPath(dotOutline) {
+            // No dot reaches past its own room to the rim, so the panel's clip is enough.
+            if (dotCount > 0) {
                 // Living halftone: every frame each dot is lit by where the phone leans (a highlight that slides
                 // around the rim), breathes with a slow wave travelling round the panel, and ripples outward from the
                 // highlight when the phone moves. Dots are sorted into alpha × size buckets (counting sort, no
                 // allocation) and each bucket is one drawPoints call.
                 val t = GlassLight.time
                 val energy = GlassLight.energyAt(t)
+                if (still != null && still.holds(theta, power, t, energy)) {
+                    drawIntoCanvas { still.draw(it.nativeCanvas, palette.dotRgb) }
+                    return@clipPath
+                }
                 counts.fill(0)
                 for (k in 0 until dotCount) {
                     GlassOptics.liveDot(phis[k], fallArr[k], theta, power, t, energy, lit)
@@ -364,6 +377,7 @@ fun Modifier.tiltGlass(
                     starts[key]++
                 }
                 drawIntoCanvas { canvas ->
+                    val target = still?.begin(theta, power, t, energy) ?: canvas.nativeCanvas
                     var offset = 0
                     for (b in counts.indices) {
                         val n = counts[b]
@@ -371,9 +385,10 @@ fun Modifier.tiltGlass(
                         val alpha = (b / RADIUS_LEVELS) * DOT_ALPHA_TOP / (ALPHA_LEVELS - 1)
                         paint.color = android.graphics.Color.argb((alpha * 255).roundToInt(), (palette.dotRgb shr 16) and 0xFF, (palette.dotRgb shr 8) and 0xFF, palette.dotRgb and 0xFF)
                         paint.strokeWidth = (b % RADIUS_LEVELS) * maxRadiusPx / (RADIUS_LEVELS - 1) * 2f
-                        canvas.nativeCanvas.drawPoints(points, offset * 2, n * 2, paint)
+                        target.drawPoints(points, offset * 2, n * 2, paint)
                         offset += n
                     }
+                    still?.draw(canvas.nativeCanvas, palette.dotRgb)
                 }
             }
         }
@@ -409,6 +424,28 @@ fun Modifier.tiltGlass(
             }
             flush()
         }
+    }
+}
+
+/** The halftone of one panel at one size, drawn once for one position of the light. Only its alpha is kept: the dots have one colour. */
+private class StillDots(width: Int, height: Int) {
+    private val picture = android.graphics.Bitmap.createBitmap(max(1, width), max(1, height), android.graphics.Bitmap.Config.ALPHA_8)
+    private val canvas = android.graphics.Canvas(picture)
+    private val paint = android.graphics.Paint()
+    private val key = FloatArray(4) { Float.NaN }
+
+    fun holds(theta: Float, power: Float, time: Float, energy: Float): Boolean =
+        key[0] == theta && key[1] == power && key[2] == time && key[3] == energy
+
+    fun begin(theta: Float, power: Float, time: Float, energy: Float): android.graphics.Canvas {
+        key[0] = theta; key[1] = power; key[2] = time; key[3] = energy
+        picture.eraseColor(0)
+        return canvas
+    }
+
+    fun draw(target: android.graphics.Canvas, rgb: Int) {
+        paint.color = rgb or (0xFF shl 24)
+        target.drawBitmap(picture, 0f, 0f, paint)
     }
 }
 

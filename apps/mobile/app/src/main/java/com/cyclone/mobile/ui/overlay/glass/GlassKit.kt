@@ -200,7 +200,7 @@ fun Modifier.pressGlow(interaction: MutableInteractionSource, cornerRadius: Dp? 
 
 // The reference is the existing external Send face. Reuse its actual two light arcs and radial
 // transmission, not a second border, icon scale or hit region. It sits above the unchanged B2 sheet.
-internal val AskSendDiameter=46.dp
+internal val AskSendDiameter=com.cyclone.mobile.ui.overlay.OverlayStackGeometry.BAR_BUTTON_DP.dp
 internal fun Modifier.askSendFace(still: Boolean = false):Modifier=clip(CircleShape)
     .background(Brush.radialGradient(listOf(Color.White.copy(alpha=.07f),Color.White.copy(alpha=.02f))))
     .directionalRim(1.1.dp, null, still)
@@ -216,7 +216,7 @@ fun GlassRoundButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    size: Dp = 46.dp,
+    size: Dp = com.cyclone.mobile.ui.overlay.OverlayStackGeometry.BAR_BUTTON_DP.dp,
     dockWell: (@Composable ()->Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -279,7 +279,7 @@ fun VoiceOrbButton(
         tween(if (com.cyclone.mobile.ui.overlay.OverlayLite.active) 0 else VOICE_ON_MS), label = "Voice on")
     val onFill = if (cobalt) palette.rim else Ink
     Box(
-        Modifier.size(46.dp)
+        Modifier.size(com.cyclone.mobile.ui.overlay.OverlayStackGeometry.BAR_BUTTON_DP.dp)
             .pressGlow(interaction)
             .clip(CircleShape)
             .then(if (dockWell != null) Modifier else Modifier.drawBehind {

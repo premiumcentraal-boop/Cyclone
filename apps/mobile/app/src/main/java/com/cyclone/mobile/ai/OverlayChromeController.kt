@@ -136,7 +136,9 @@ internal object OverlayChromeWindowPolicy {
         // Keep the Secrets Card protected; it is never exposed to the desktop stream.
         var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         if (secretVisible) flags = flags or WindowManager.LayoutParams.FLAG_SECURE
-        if (spec.notTouchModal) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        // The window is only told that a touch happened beside it; the touch itself goes to the app.
+        if (spec.notTouchModal) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         if (spec.notFocusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         if (spec.notTouchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         return flags
@@ -309,6 +311,7 @@ class OverlayChromeController(
     private var touchParams: WindowManager.LayoutParams? = null
     /** The last layout wanted the touch layer up; it comes up once the card is laid out. */
     private var touchWanted = false
+    private var touchSizeOwed = false
     private var sheetRoot: android.widget.FrameLayout? = null
     private var sheetCompose: ComposeView? = null
     private var sheetParams: WindowManager.LayoutParams? = null
@@ -374,6 +377,12 @@ class OverlayChromeController(
             }
             val view = ComposeView(service).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                // Android's own grey box around a focused window, after any hardware key.
+                defaultFocusHighlightEnabled = false
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) main.post(::touchedBeside)
+                    false
+                }
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setViewTreeLifecycleOwner(lifecycle)
                 setViewTreeViewModelStoreOwner(lifecycle)
@@ -457,6 +466,7 @@ class OverlayChromeController(
                 // Above the card: the owner's touch goes in here and on to the card.
                 val touch = com.cyclone.mobile.ui.overlay.OverlayTouchLayer(service) { root }.apply {
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    defaultFocusHighlightEnabled = false
                     visibility = View.GONE
                     // The background glass is never focused, so screen readers reach its one action here.
                     setOnClickListener { if (glass()) onAction(OverlayUserAction.ASK_CYCLONE) }
@@ -470,6 +480,11 @@ class OverlayChromeController(
                     fitInsetsTypes = 0
                     title = "Cyclone touch"
                 }
+                touch.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) { main.post(::syncTouchLayer) }
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                })
+                touchSizeOwed = false
                 touchLayer = touch
                 touchParams = touchLayout
                 addWindow(touch, touchLayout)
@@ -479,7 +494,7 @@ class OverlayChromeController(
                     override fun onViewAttachedToWindow(v: View) { if (root === view) rootAttachedOnce = true }
                     override fun onViewDetachedFromWindow(v: View) = Unit
                 })
-            } catch (_: Exception) { dismiss(); return@onMain }
+            } catch (failure: Exception) { android.util.Log.w("CycloneAssist", "bar window", failure); dismiss(); return@onMain }
         }
     }
 
@@ -490,20 +505,25 @@ class OverlayChromeController(
     /** A role assignment alone is not proof of a working alternative. For the owner's optional
      * bolt preference, acknowledge the trusted typed shortcut only after its real window is shown. */
     private fun idleSuppressed(s:OverlayChromeSnapshot,protected:Boolean=cardVisible()):Boolean =
-        isCompact(s) && com.cyclone.mobile.ui.overlay.IdleLauncherChoice.hidden(service) &&
-        com.cyclone.mobile.ui.overlay.IdleLauncherChoice.suppress(true,s,taskActive(),protected,glass())
+        isCompact(s) && !com.cyclone.mobile.ui.overlay.AssistChoice.showsButton(service) &&
+        com.cyclone.mobile.ui.overlay.AssistChoice.suppress(true,s,taskActive(),protected,glass())
 
     private fun taskActive():Boolean = backgroundTask?.working==true ||
         com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value?.working==true ||
         com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live==true
 
-    fun whenTypedAskShown(onShown:()->Unit) = onMain {
-        val view=root ?: return@onMain
-        view.doOnPreDraw {
-            if(root===view && view.isAttachedToWindow && view.isShown && view.width>0 && view.height>0 &&
-                !lockScreenBlocked() && !cardVisible() && !OverlayExternalInteraction.active.value &&
-                latest.state==OverlayChromeState.ANALYSIS && !latest.minimized && !latest.launcherCollapsed)onShown()
-        }
+    /**
+     * You touched the app beside an empty bar: the bar goes away, like the phone's own assistant. Typed words, work, a
+     * question or voice keep it, and so do the keyboard's keys, which also lie beside it.
+     */
+    private fun touchedBeside() {
+        val s = latest
+        if (com.cyclone.mobile.ui.overlay.AssistChoice.showsButton(service) || !com.cyclone.mobile.ui.overlay.AssistChoice.barIsOpen(s)) return
+        if (reportedImeBottomPx > 0 || OverlayGesturePassthrough.active() || OverlayExternalInteraction.active.value ||
+            com.cyclone.mobile.ui.overlay.OverlayToolsSheetState.page.value != com.cyclone.mobile.ui.overlay.ComposerAccessory.NONE) return
+        if (!com.cyclone.mobile.ui.overlay.AssistChoice.suppress(true, s.copy(launcherCollapsed = true), taskActive(), cardVisible(), glass())) return
+        if (!s.minimized) onAction(OverlayUserAction.MINIMIZE)
+        onAction(OverlayUserAction.MINIMIZE)
     }
 
     fun render(snapshot: OverlayChromeSnapshot) {
@@ -740,13 +760,15 @@ class OverlayChromeController(
         val laidOut = view.isAttachedToWindow && view.visibility == View.VISIBLE && view.width > 0 && view.height > 0
         val on = touchWanted && laidOut
         if (on) {
-            var changed = false
+            var changed = touchSizeOwed
             if (tp.width != view.width) { tp.width = view.width; changed = true }
             if (tp.height != view.height) { tp.height = view.height; changed = true }
             if (tp.gravity != layout.gravity) { tp.gravity = layout.gravity; changed = true }
             if (tp.x != layout.x) { tp.x = layout.x; changed = true }
             if (tp.y != layout.y) { tp.y = layout.y; changed = true }
-            if (changed && touch.isAttachedToWindow) runCatching { wm.updateViewLayout(touch, tp) }
+            // The card can be laid out before this layer's own window is up. Its size is then still owed: a layer left at
+            // one pixel leaves every button on the card dead, Stop included.
+            touchSizeOwed = changed && !(touch.isAttachedToWindow && runCatching { wm.updateViewLayout(touch, tp) }.isSuccess)
         }
         val next = if (on) View.VISIBLE else View.GONE
         if (touch.visibility != next) {
@@ -1158,10 +1180,15 @@ class OverlayChromeController(
      * Live voice (the empty Ask bar's button): a spoken conversation with Cyclone, the one Driver mode's button opens.
      * The Ask overlay steps aside while the voice panel is up ([applyLayout]) and comes back as it was.
      */
-    fun beginLiveVoice() {
+    fun beginLiveVoice() = talk("Live voice") { com.cyclone.mobile.ui.overlay.DriverOverlay.live(service) }
+
+    /** The mic on a running task's overlay: the same voice panel, for a change to that one task. */
+    fun beginCorrection(taskId: String) = talk("the microphone") { com.cyclone.mobile.ui.overlay.DriverOverlay.correct(service, taskId) }
+
+    private fun talk(button: String, open: () -> Unit) {
         onMain {
             if (ContextCompat.checkSelfPermission(service, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                onVoiceStateChanged(false, null, "Allow microphone access once, then tap Live voice again.")
+                onVoiceStateChanged(false, null, "Allow microphone access once, then tap $button again.")
                 service.startActivity(
                     Intent(service, MainActivity::class.java)
                         .setAction(MainActivity.ACTION_REQUEST_OVERLAY_VOICE)
@@ -1172,7 +1199,7 @@ class OverlayChromeController(
             if (voiceSession) { glassAudio.clear(); speechRecognizer?.cancel(); voiceSession = false; onVoiceStateChanged(false, null, null) }
             // The keyboard leaves with the Ask bar.
             root?.let { v -> runCatching { service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0) } }
-            com.cyclone.mobile.ui.overlay.DriverOverlay.live(service)
+            open()
         }
     }
 

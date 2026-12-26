@@ -145,15 +145,18 @@ class ClassicBlueTest {
 
     @Test fun classicDictationIsCleanAndFollowsLoudnessOnly() {
         val bar = source("ui/overlay/OverlayAppleLiquidComposer.kt")
-        assertTrue(bar.contains("val dictation=if(!selectedGlass && voiceListening)rememberVoiceTide(level={DictationLevel.level.value})else null"))
-        // No tide over the bar: the bar keeps its glass, and the voice button shows the level as five bars.
-        assertFalse(bar.contains("voiceTide(dictation"))
-        assertTrue(bar.contains("VoiceBars(dictation,warm=false,Modifier.size(20.dp),color=tint)"))
-        // The voice button turns solid while listening, with no orb, glow or swirl.
-        val kit = source("ui/overlay/glass/GlassKit.kt")
-        assertFalse(kit.contains("drawVoiceOrb"))
-        assertFalse(kit.contains("rememberInfiniteTransition(label = \"Voice orb\")"))
-        assertTrue(kit.contains("if (on > 0f) drawCircle(onFill, alpha = on)"))
+        // One listening look: while it listens the bar wears the voice panel, whose bars move with the voice.
+        assertTrue(bar.contains("if (voiceListening) ListeningPanel(text, onStopDictation"))
+        val panel = source("ui/overlay/ListeningPanel.kt")
+        assertTrue(panel.contains("AiModePanel(ListeningWords.face(heard, waiting), { DictationLevel.level.value }"))
+        for (page in listOf("ui/v32/CycloneHomeComposer.kt", "ui/v32/CycloneV39AiChatPage.kt")) {
+            assertTrue(page, source(page).contains("rememberOwnDictation()"))
+            assertFalse(page, source(page).contains("Listening…"))
+        }
+        assertEquals("Listening…", ListeningWords.face("", "Listening…").cyclone)
+        assertEquals("Done", ListeningWords.face("a", "").button)
+        val long = (1..40).joinToString(" ") { "word$it" }
+        assertTrue(ListeningWords.tail(long).let { it.startsWith("…word") && it.endsWith("word40") && it.length <= ListeningWords.SHOWN + 1 })
         assertTrue(contrast(GlassPalette.ASK_COBALT.body.third, GlassPalette.ASK_COBALT.rim) >= 7f)
         val controller = source("ai/OverlayChromeController.kt")
         assertTrue(controller.contains("if (voiceSession && glassAudio.current(epoch)) com.cyclone.mobile.ui.overlay.DictationLevel.rms(rmsdB)"))

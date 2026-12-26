@@ -71,6 +71,7 @@ fun CycloneHomeComposer(
     var modelControls by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
+    val dictation = com.cyclone.mobile.ui.overlay.rememberOwnDictation()
     val voice = if (presentationOnly) null else rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
@@ -150,7 +151,8 @@ fun CycloneHomeComposer(
             placeholder = "Ask Cyclone.",
             onAdd = { modelControls = false; tools = !tools },
             onVoice = {
-                runCatching {
+                val words = { it: String -> text = listOf(text, it).filter(String::isNotBlank).joinToString(" ") }
+                if (!presentationOnly && !dictation.start(words)) runCatching {
                     voice?.launch(
                         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM),
@@ -160,7 +162,9 @@ fun CycloneHomeComposer(
             onSend = { send() },
             sendEnabled = text.isNotBlank(),
             busy = false,
-            voiceActive = false,
+            onVoiceStop = dictation::done,
+            voiceActive = dictation.active,
+            heard = dictation.heard,
             addSelected = tools,
             fieldDescription = "Home request composer",
             premiumIdle = !presentationOnly,
@@ -198,7 +202,11 @@ internal fun GlassComposerBar(
     onExpand: (() -> Unit)? = null,
     addSelected: Boolean = false,
     focusRequester: FocusRequester? = null,
+    /** What the microphone has understood so far, while [voiceActive]. */
+    heard: String = "",
 ) {
+    // One listening look everywhere: the voice panel, in the bar's own place.
+    if (voiceActive) { com.cyclone.mobile.ui.overlay.ListeningPanel(heard, onVoiceStop, modifier); return }
     var focused by remember { mutableStateOf(false) }
     val askBackdrop = com.cyclone.mobile.ui.v32.ask.LocalAskBackdrop.current
     val selectedGlass=premiumIdle && com.cyclone.mobile.ui.overlay.water.waterSelected()

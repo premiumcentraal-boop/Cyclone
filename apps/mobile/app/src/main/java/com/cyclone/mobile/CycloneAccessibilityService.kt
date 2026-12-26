@@ -282,8 +282,16 @@ class CycloneAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < 34) return
         com.cyclone.mobile.ui.overlay.water.GlassSource.connect(
             busy = {
-                DeviceState.controller == DeviceState.Controller.AGENT ||
-                    com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live == true
+                // Work that is really going on. The controller alone says only that an agent may act, and that is so on a
+                // phone at rest too: read as "busy" it kept the glass without its picture whenever no task ran.
+                com.cyclone.mobile.mind.mission.MindMissions.live.value?.status?.live == true ||
+                    com.cyclone.mobile.runtime.background.WorkspaceTasks.state.value?.let { it.foreground && it.working } == true ||
+                    (DeviceState.controller == DeviceState.Controller.AGENT &&
+                        com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough.injectedRecently())
+            },
+            wallpaper = {
+                android.app.WallpaperManager.getInstance(this)
+                    .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
             },
         ) { callback ->
             val id = foregroundTaskWindowId() ?: return@connect false

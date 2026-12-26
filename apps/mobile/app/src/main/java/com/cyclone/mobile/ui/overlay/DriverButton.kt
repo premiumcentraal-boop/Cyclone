@@ -45,7 +45,7 @@ internal fun DriverButtonFace(face: VoiceFace, level: Float, size: Dp) {
     Box(Modifier.size(size + DRIVER_GLOW * 2), contentAlignment = Alignment.Center) {
         if (face.warm || face.motion == OrbMotion.WORK) DriveHalo(face, Modifier.size(size + DRIVER_GLOW * 2))
         Box(Modifier.size(size).tiltGlass(size / 2, dots = false, thin = true, seeThrough = 0.78f,
-            palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT), contentAlignment = Alignment.Center) {
+            palette = hostGlassPalette()), contentAlignment = Alignment.Center) {
             DriveOrb(face.motion, level, face.warm, Modifier.size(size * 0.8f))
         }
     }

@@ -34,6 +34,8 @@ data class VoiceFace(
     /** The button's TalkBack description and state. */
     val description: String,
     val stateDescription: String,
+    /** What the panel's button says: "Stop" ends it all, "Cancel" takes back a correction, "Done" ends a dictation. */
+    val button: String = "Stop",
 ) {
     /** The small status word shows only when neither caption already says it: one word, said once. */
     val showStatus: Boolean get() = status.isNotBlank() && listOf(you, cyclone).none { repeats(it, status) }
@@ -69,7 +71,8 @@ data class VoiceFace(
                 else -> "Cyclone"
             }
             val cyclone = when {
-                turn.phase == VoicePhase.LISTENING && turn.said.isBlank() -> VoiceCopy.CAPTION_LISTENING
+                turn.phase == VoicePhase.LISTENING && turn.said.isBlank() ->
+                    if (turn.correcting && !turn.answering) VoiceCopy.CAPTION_CORRECTING else VoiceCopy.CAPTION_LISTENING
                 turn.phase in setOf(VoicePhase.TRANSCRIBING, VoicePhase.UNDERSTANDING) && turn.said.isBlank() -> VoiceCopy.CAPTION_THINKING
                 else -> turn.said
             }
@@ -94,6 +97,7 @@ data class VoiceFace(
                 notNow = asking && turn.moment != null,
                 description = "Cyclone voice. Tap to talk. Hold one second to move.",
                 stateDescription = stateDescription,
+                button = if (turn.correcting) "Cancel" else "Stop",
             )
         }
     }

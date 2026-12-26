@@ -76,6 +76,8 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
     private var stoppedTalkingAt = 0L
     private var awaitingAckSound = false
     private var liveTaskId: String? = null
+    /** The task whose overlay opened the mic: a change goes to that task only, never to one that took its place. */
+    private var correctTaskId: String? = null
     private var ear = VoiceEars.Ear.RECORDER
 
     init {
@@ -124,15 +126,25 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
         }
     }
 
+    /** The mic on a running task's overlay. A second touch while it listens ends the sentence, like the voice button. */
+    fun correct(taskId: String) {
+        if (_turn.value.phase == VoicePhase.LISTENING) return tap()
+        correctTaskId = taskId
+        lastPressAt = SystemClock.uptimeMillis()
+        dispatch(VoiceEvent.Correct)
+        runLog.note("CORRECT", "Opened to change the running task $taskId")
+    }
+
     fun stop() {
         workJob?.cancel()
         clearHeadStarts()
         cancelCalls()
-        runLog.note("STOP", "Stop pressed", ok = true)
+        val correcting = _turn.value.correcting
+        runLog.note("STOP", if (correcting) "Correction cancelled; the task goes on" else "Stop pressed", ok = true)
         // Alpha.78: a quick action the owner started by voice stops with the same Stop, at once.
         if (_turn.value.quickLive) OverlayChromeRuntime.stopVoiceRequest()
         dispatch(VoiceEvent.Stop)
-        runLog.end("Stopped by the owner")
+        runLog.end(if (correcting) "Cancelled by the owner" else "Stopped by the owner")
     }
     fun notNow() = dispatch(VoiceEvent.NotNow)
 
@@ -190,6 +202,7 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
                 }
             }
             is VoiceEffect.KeepListening -> listen(effect.ms)
+            is VoiceEffect.Correct -> correctTask(effect.text)
             is VoiceEffect.Send -> { runLog.note("SEND", "Answer to the task: ${effect.answer::class.simpleName}"); send(effect.answer) }
         }
     }
@@ -476,6 +489,17 @@ class VoiceSession(context: Context, sink: VoiceRunSink = VoiceRunSink.NONE) {
         }
         speakJob = job
         job.invokeOnCompletion { cause -> if (cause == null) scope.launch { if (speakJob === job) dispatch(VoiceEvent.SpeechEnded) } }
+    }
+
+    /** Hands the owner's words to the task, and says "changing course" only when that task really took them. */
+    private fun correctTask(text: String) {
+        val result = correctTaskId?.let { TaskCommands.send(app, it, TaskCommand.Steer(text.take(2_000))) }
+        val taken = result?.handled == true
+        runLog.note("CORRECTION", "\"${text.take(160)}\" " + (if (taken) "given to" else "not taken by") + " $correctTaskId", ok = taken,
+            detail = result?.detail)
+        runLog.outcome(if (taken) "Changed the running task" else "The task had already ended", taken)
+        // The effect runs inside a dispatch; its answer is the next event, not a nested one.
+        scope.launch { dispatch(VoiceEvent.Corrected(taken)) }
     }
 
     private fun send(answer: VoiceAnswer) {

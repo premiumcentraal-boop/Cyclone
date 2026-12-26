@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -113,7 +114,6 @@ internal val GlassAccent = Color(0xFFAFC8F4)
 /** Dark blue ink on an accent fill (a primary capsule, a finished badge). */
 internal val GlassAccentInk = Color(0xFF0F2248)
 internal val GlassWarm = Color(0xFFE9C78B)
-private val VeilTint = Color(0x47000000)
 
 /**
  * The glass a host-tinted surface uses (the working card, the island, the plane pill, the Ask options): the host's own
@@ -132,9 +132,11 @@ object OverlayStackGeometry {
     const val PILL_GAP_DP = 10
     const val CARD_GAP_DP = 14
     const val PILL_HEIGHT_DP = 34
-    const val CARD_RADIUS_DP = 30
-    const val BAR_RADIUS_DP = 33
-    const val BAR_HEIGHT_DP = 66
+    /** Corners run on into the sides (a squircle), so they are drawn a little larger than a plain round corner. */
+    const val CARD_RADIUS_DP = 36
+    const val BAR_RADIUS_DP = 38
+    const val BAR_HEIGHT_DP = 76
+    const val BAR_BUTTON_DP = 50
 }
 
 // ---- the plane pill: a third, smaller capsule on top of the stack ----------------------------------------------
@@ -231,7 +233,7 @@ internal fun GlassSpinner(size: Int = 14, color: Color = GlassAccent) {
 @Composable
 private fun StatusChip(state: CycloneTaskVisualState, label: String? = null, question:Boolean=false) {
     Row(
-        Modifier.height(30.dp).background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(15.dp)).padding(horizontal = 12.dp),
+        Modifier.height(30.dp).padding(start = 2.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -325,7 +327,9 @@ private fun OverlayQuestion(moment: OwnerMoment) {
 internal fun GlassCapsuleButton(
     label: String, primary: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, wrapLabel: Boolean = false,
-    primaryTint: Color = GlassAccent, primaryInk: Color = GlassAccentInk, secondaryInk: Color = GlassInk,
+    /** Clear glass has no colour of its own: there the one solid thing on a card is white. Classic keeps its ice blue. */
+    primaryTint: Color = if (waterSelected()) Color(0xFFF7F8FA) else GlassAccent,
+    primaryInk: Color = if (waterSelected()) Color(0xFF14171C) else GlassAccentInk, secondaryInk: Color = GlassInk,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
@@ -513,6 +517,7 @@ internal fun WorkCard(task: WorkspaceTaskUi, diversion: PlanDiversion?, appsOpen
             AnimatedVisibility(showDetailApps && !trailOpen, enter = fadeIn(), exit = fadeOut()) {
                 DepthAppStack(apps, onClick = if (apps.size > 1) ({ trailOpen = true }) else null)
             }
+            if (state == CycloneTaskVisualState.WORKING) rememberRunTalk(task.taskId, byOwner)?.let { RunTalkButton(it, size = 40.dp) }
             CollapseButton(onMinimize)
         }
         // A tap on the stack fans it out into the strip of every app visited, newest at the right.
@@ -714,31 +719,41 @@ internal fun WorkIsland(
                 RingedLogo(if(waterSelected())appPackage.takeIf { finished != null }else appPackage, working, paused, finished = finished?.let { if (warm) false else true }, thinking = thinking)
                 if (finished != null) FinishedBadge(warm)
             }
+            // The words stand on the glass itself, where every other bar has them. No plate of its own.
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(percent = 50)).background(VeilTint)
-                    .clickable(onClickLabel = if (finished != null) "Open the result" else "Open the task", onClick = onOpen)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                Modifier.weight(1f).fillMaxHeight().clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button,
+                    onClickLabel = if (finished != null) "Open the result" else "Open the task", onClick = onOpen).padding(start = 6.dp, end = 4.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
-                Text(lines.first, color = if (warm) GlassWarm else GlassInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                Text(lines.second, color = GlassMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center)
+                Text(lines.first, color = if (warm) GlassWarm else GlassInk, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    if (finished == null) fraction?.let { IslandProgress(it) }
+                    if (lines.second.isNotBlank()) Text(lines.second, color = GlassInk.copy(alpha = .78f), fontSize = 13.sp, lineHeight = 16.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (finished != null) {
                 com.cyclone.mobile.ui.overlay.glass.GlassRoundButton("Close", onClose) {
                     com.cyclone.mobile.ui.v32.SignatureIcon(com.cyclone.mobile.ui.v32.SignatureGlyph.ADD, Modifier.rotate(45f))
                 }
-            } else OverlayRequestAction(working = working, paused = paused, taskKey = taskKey, canSend = false,
-                onSend = {}, onPauseOrResume = onPause, onStop = onStop)
-        }
-        Canvas(Modifier.align(Alignment.BottomCenter).padding(horizontal = 30.dp, vertical = 5.dp).fillMaxWidth().height(2.dp)) {
-            drawRoundRect(Color.White.copy(alpha = 0.08f), cornerRadius = CornerRadius(1.dp.toPx()))
-            fraction?.let {
-                drawRoundRect(if (warm) GlassWarm else GlassAccent, size = Size(size.width * it.coerceIn(0.02f, 1f), size.height),
-                    cornerRadius = CornerRadius(1.dp.toPx()))
+            } else {
+                if (working) rememberRunTalk(taskKey, paused)?.let { RunTalkButton(it) }
+                OverlayRequestAction(working = working, paused = paused, taskKey = taskKey, canSend = false,
+                    onSend = {}, onPauseOrResume = onPause, onStop = onStop)
             }
         }
+    }
+}
+
+/** How far the task is: a short line of light under the step, not a rule across the edge of the glass. */
+@Composable
+private fun IslandProgress(fraction: Float) {
+    val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(420), label = "Island progress")
+    Canvas(Modifier.width(58.dp).height(4.dp)) {
+        val round = CornerRadius(size.height / 2)
+        drawRoundRect(Color.White.copy(alpha = .22f), cornerRadius = round)
+        drawRoundRect(Color.White, size = Size((size.width * shown).coerceAtLeast(size.height), size.height), cornerRadius = round)
     }
 }
 
@@ -833,6 +848,7 @@ internal fun WhisperCapsule(
     sideReopen:(()->Unit)?=null,
     sideCommand:((Boolean)->Boolean)?=null,
 ) {
+    val talk = rememberRunTalk(taskKey, paused).takeIf { ending == null && notice == null }
     if (!waterSelected() && sideReopen==null) { Alpha5WhisperCapsule(appPackage,ending,taskKey,onPause,onStop,paused,notice,onOpenAsk); return }
     val side=sideReopen!=null
     val palette = if(side)com.cyclone.mobile.ui.overlay.glass.GlassPalette.SMOKE else com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT
@@ -855,6 +871,7 @@ internal fun WhisperCapsule(
         GlassTaskMini(supplied,route,LocalWaterCut.current,cy,paused,still,controlEnabled,
             {if(valid())onOpenAsk()},openLabel="Open Ask Cyclone"){inlay ->
             val state=if(paused)"Paused"else "Working"
+            if(talk!=null)Mic(true,inlay,controlEnabled,still,RunTalk.LABEL,RunTalk.DESCRIPTION){if(valid())talk()}
             Box(Modifier.size(48.dp).dockFocus().then(intentTarget(controlScope to paused,controlEnabled,
                 if(paused)"Resume request"else "Pause request",state+". Hold, then release to stop.",{held=it},
                 {if(!valid())false else {onPause();true}},{if(!valid())false else {onStop();true}},cue)),contentAlignment=Alignment.Center){
@@ -900,6 +917,7 @@ internal fun WhisperCapsule(
                 // A short, explicit cancellation window must keep its one-tap Stop, not a hold requirement.
                 GlassCapsuleButton("Stop", primary = false, onClick = onStop, secondaryInk = palette.rim)
             } else if (ending == null) {
+                if(talk!=null)RunTalkButton({if(controlEnabled&&controlCurrent())talk()},enabled=controlEnabled)
                 if(sideCommand!=null)CompactIntentButton(controlScope,paused,controlEnabled,controlCurrent,onPause,onStop,sideCommand)
                 else CompactIntentButton(controlScope,paused,controlEnabled,controlCurrent,onPause,onStop,fullTarget=premium)
             }
@@ -949,6 +967,7 @@ private fun Alpha5WhisperCapsule(
                 // A short, explicit cancellation window must keep its one-tap Stop, not a hold requirement.
                 GlassCapsuleButton("Stop", primary = false, onClick = onStop, secondaryInk = palette.rim)
             } else if (ending == null) {
+                rememberRunTalk(taskKey, paused)?.let { RunTalkButton(it) }
                 OverlayRequestAction(working = true, paused = paused, taskKey = taskKey, canSend = false,
                     onSend = {}, onPauseOrResume = onPause, onStop = onStop)
             }
@@ -997,7 +1016,12 @@ internal fun OverlayOwnerCard(moment: OwnerMoment, statusLabel: String? = null) 
             OverlayQuestion(moment)
         } else {
             Spacer(Modifier.height(12.dp))
-            com.cyclone.mobile.ui.v32.CycloneOwnerCard(moment, framed = false)
+            // The card is shared with the app's own pages; on clear glass its buttons are white, like every other card here.
+            val colors = androidx.compose.material3.MaterialTheme.colorScheme
+            androidx.compose.material3.MaterialTheme(
+                colorScheme = if (waterSelected()) colors.copy(primary = Color(0xFFF7F8FA), onPrimary = Color(0xFF14171C)) else colors,
+                typography = androidx.compose.material3.MaterialTheme.typography, shapes = androidx.compose.material3.MaterialTheme.shapes,
+            ) { com.cyclone.mobile.ui.v32.CycloneOwnerCard(moment, framed = false) }
         }
     }
 }

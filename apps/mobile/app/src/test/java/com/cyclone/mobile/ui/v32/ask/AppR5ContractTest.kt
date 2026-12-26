@@ -82,8 +82,9 @@ class AppR5ContractTest {
         assertTrue(watch.contains("window.removeOnFrameMetricsAvailableListener(listener)"))
         assertFalse(watch.contains("withFrameNanos"))
         val settings = v32("CycloneSettings426.kt")
-        assertTrue(settings.contains("Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, visualQualityValue())"))
-        assertTrue(settings.contains("onSelect = { index -> com.cyclone.mobile.ui.v32.ask.VisualQuality.setMode(context, modes[index]) }"))
+        assertTrue(settings.contains("Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, look.label)"))
+        assertTrue(settings.contains("com.cyclone.mobile.ui.overlay.LookSetting(context)"))
+        assertFalse("one choice, not two", settings.contains("QualityMode.entries"))
         assertEquals(listOf("Auto", "Premium", "Standard", "Lite"), QualityMode.entries.map { it.label })
         // Only the choice is stored: a plain preference, nothing about the phone or the frames.
         val quality = ask("AskQuality.kt")

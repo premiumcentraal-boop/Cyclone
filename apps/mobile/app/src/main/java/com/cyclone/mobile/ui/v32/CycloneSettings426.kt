@@ -117,8 +117,7 @@ internal fun CycloneSettingsPage426(
     val setupCards = remember { com.cyclone.mobile.setup.SetupState.cards(context) }
     val setupDone = remember(refreshTick) { com.cyclone.mobile.setup.SetupState.done(context).size }
     LaunchedEffect(context) { com.cyclone.mobile.ui.v32.ask.VisualQuality.load(context) }
-    val qualityMode by com.cyclone.mobile.ui.v32.ask.VisualQuality.mode.collectAsState()
-    val resolvedQuality by com.cyclone.mobile.ui.v32.ask.VisualQuality.resolved.collectAsState()
+    val look = com.cyclone.mobile.ui.overlay.rememberLook(context)
 
     fun modelValue(): String = V39AiChatContract.modelForStored(selectedModel).label
     fun phoneValue(): String = when {
@@ -134,11 +133,6 @@ internal fun CycloneSettingsPage426(
             com.cyclone.mobile.ui.overlay.tracefield.TraceFieldMode.FIELD ->
                 com.cyclone.mobile.ui.overlay.tracefield.TraceFieldPrefs.style(context).label
         }
-    }
-    fun visualQualityValue(): String = when (qualityMode) {
-        com.cyclone.mobile.ui.v32.ask.QualityMode.AUTO ->
-            "Auto · " + resolvedQuality.label
-        else -> qualityMode.label
     }
     fun backgroundValue(): String = if (background.setupFailure == null) "Ready" else "Setup"
 
@@ -166,7 +160,7 @@ internal fun CycloneSettingsPage426(
                     Settings426Row("Permissions", "Permissions", CycloneIcons.Security, "$essentialsReady of 4"),
                 ),
                 "Look" to listOf(
-                    Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, visualQualityValue()),
+                    Settings426Row(VISUAL_QUALITY, VISUAL_QUALITY, CycloneIcons.AutoAwesome, look.label),
                     Settings426Row("Working indicator", "Working indicator", CycloneIcons.Tune, workingIndicatorValue()),
                 ),
                 "Your data" to listOf(
@@ -226,36 +220,10 @@ internal fun CycloneSettingsPage426(
 
             VISUAL_QUALITY -> item {
                 Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    Settings426Heading("Ask and working card material")
-                    com.cyclone.mobile.ui.overlay.WorkingCardMaterialChoice(context)
+                    com.cyclone.mobile.ui.overlay.LookSetting(context)
+                    Settings426Footer("When the phone gets hot, Cyclone uses fewer effects until it has cooled down. Over other apps, Premium bends a small picture of that app: kept only in memory, never saved. Apps that block screenshots get frosted glass.")
                     IdleLauncher426(context)
-                    Settings426Heading("Rendering quality")
-                Settings426Surface {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val modes = com.cyclone.mobile.ui.v32.ask.QualityMode.entries
-                        CycloneLiquidChoiceBar(
-                            options = modes.map { it.label },
-                            selectedIndex = modes.indexOf(qualityMode).coerceAtLeast(0),
-                            onSelect = { index -> com.cyclone.mobile.ui.v32.ask.VisualQuality.setMode(context, modes[index]) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            com.cyclone.mobile.ui.v32.ask.QualityPolicy.explain(
-                                qualityMode, resolvedQuality,
-                                com.cyclone.mobile.ui.v32.ask.VisualQuality.device,
-                                com.cyclone.mobile.ui.v32.ask.VisualQuality.steps,
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            "Premium uses every effect. Standard keeps the look without the always-on effects. Lite reduces blur and motion. Auto picks for this phone and steps down when it runs hot, in Battery Saver or when frames slow down.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
-            }
-
             }
 
             "Live voice" -> item { DriverModeSettings(context, refresh, openVoice = { onSection("Voice") }) }
@@ -999,7 +967,7 @@ internal fun Settings426Surface(focus: Boolean = false, content: @Composable () 
 private fun Settings426DetailSubtitle(section: String): String? = when (section) {
     "Live voice" -> "Voice controls on your phone and in the car."
     "Voice" -> "Choose how Cyclone listens and sounds."
-    VISUAL_QUALITY -> "Choose the best balance for your phone."
+    VISUAL_QUALITY -> "Three looks, from fastest to finest."
     "Working indicator" -> "Choose what shows while Cyclone works."
     "Phone autonomy" -> "Choose when Cyclone should ask."
     "User notes" -> "Give Cyclone context for your tasks."
@@ -1093,32 +1061,33 @@ private fun Notes426Field(label: String, hint: String, text: String, onChange: (
 }
 
 @Composable private fun IdleLauncher426(context:Context){
-    val store=com.cyclone.mobile.ui.overlay.IdleLauncherChoice
+    val store=com.cyclone.mobile.ui.overlay.AssistChoice
     val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var edit by remember{mutableStateOf(0)}
-    val canHide=remember(context,lifecycle,edit){store.alternateWorks(context)}
-    val hidden=remember(context,lifecycle,edit){store.hidden(context)}
-    val typed=remember(context,lifecycle,edit){store.opensTyped(context)}
-    Settings426Heading("Phone assistant shortcut")
+    val button=remember(context,edit){store.showsButton(context)}
+    val voice=remember(context,edit){store.startsVoice(context)}
+    val assistant=remember(context,lifecycle){runCatching{context.getSystemService(android.app.role.RoleManager::class.java)
+        ?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)==true}.getOrDefault(false)}
+    Settings426Heading("Hold the power button")
     Settings426Surface {
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             CycloneSettingsReadableChoices(
-                options=listOf("Live voice when available","Open typed Ask"),selectedIndex=if(typed)1 else 0,
-                onSelect={index->store.setTyped(context,index==1);edit++})
-            Text("Used when Android sends Cyclone its Assistant gesture. Typed Ask never activates your microphone or sends a request.",
+                options=listOf("Open the Ask bar","Start talking at once"),selectedIndex=if(voice)1 else 0,
+                onSelect={index->store.startVoice(context,index==1);edit++})
+            Text(if(assistant)"Cyclone comes up over the app you are in. The Ask bar never turns on your microphone by itself."
+                else "Cyclone is not your phone's assistant yet. Choose it under Setup, Assistant shortcut; until then you ask from the Cyclone app.",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Settings426Surface {
         Row(verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f).padding(end=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text("Floating Ask shortcut",style=MaterialTheme.typography.titleSmall)
-                Text(if(canHide)"Only the idle bolt. Working, questions and the Ask page stay available."
-                    else "Try your phone’s Assistant shortcut first. On Pixel, use the bottom corner or the configured power button, not the navigation handle.",
+                Text("Floating button",style=MaterialTheme.typography.titleSmall)
+                Text("A small button over your apps. Work, questions and answers show themselves either way.",
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            CycloneLiquidToggle(!hidden,{visible->store.setHidden(context,!visible);edit++},
-                modifier=Modifier.semantics{contentDescription="Show floating Ask shortcut"},enabled=canHide||hidden)
+            CycloneLiquidToggle(button,{show->store.showButton(context,show);edit++},
+                modifier=Modifier.semantics{contentDescription="Show the floating button"})
         }
     }
 }

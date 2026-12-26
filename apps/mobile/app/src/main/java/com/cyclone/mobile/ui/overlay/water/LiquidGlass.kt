@@ -1,6 +1,5 @@
 package com.cyclone.mobile.ui.overlay.water
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -13,9 +12,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.cyclone.mobile.ui.overlay.OverlayLite
 import com.cyclone.mobile.ui.overlay.glass.BlurPanel
+import com.cyclone.mobile.ui.overlay.glass.GlassLight
+import com.cyclone.mobile.ui.overlay.glass.GlassOptics
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.effect
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.highlight.Highlight
@@ -121,56 +123,69 @@ internal fun liquidLook(decor: WaterDecor, adapt: Boolean): () -> LiquidLook {
     return { LiquidLook.of(screen.toneUnder()) }
 }
 
-/** The same glass under several lines of text (the working card, the opened card, voice): the picture behind is blurred
- * more, so its letters never mix with ours, and the film is a step denser and even from top to bottom. */
-internal object ReadingGlass {
-    val SOFTEN: Dp = 11.dp
-    const val EXTRA = .26f
-    /** One line of type in a bar needs less than a panel with several. */
-    const val LINE = .08f
-    fun film(film: Float): Float = (film + EXTRA).coerceAtMost(.78f)
-    fun line(film: Float): Float = (film + LINE).coerceAtMost(.66f)
-}
-
 /**
- * The one glass of every floating surface. [reading] is for panels with lines of text. [wave] runs 0..1 once when a step
- * is checked: a thin front of light from the mark at the top start.
+ * The one glass of every floating surface ([ClearGlass]). [reading] is for panels with several lines of text. [wave] runs 0..1
+ * once when a step is checked: a ring of light from the mark at the top start. [still] keeps the light where it is when the
+ * phone is tilted. A phone that cannot run the glass program gets the library's plain lens.
  */
 internal fun Modifier.liquidGlass(backdrop: Backdrop, corner: Dp, look: () -> LiquidLook, reading: Boolean = false,
-                                  wave: (() -> Float)? = null): Modifier {
-    val shape = RoundedCornerShape(corner)
+                                  still: Boolean = false, program: android.graphics.RuntimeShader? = null, wave: (() -> Float)? = null): Modifier {
+    val shape = Squircle(corner)
+    if (program == null) return plainLens(backdrop, shape, look, reading, wave)
     return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
             val l = look()
-            colorControls(brightness = l.lift, contrast = 1f, saturation = l.saturation)
-            blur((if (reading) ReadingGlass.SOFTEN else LiquidRecipe.SOFTEN).toPx())
+            blur(ClearGlass.SMOOTH.toPx())
             val short = size.minDimension
-            lens(
-                refractionHeight = min(short * LiquidRecipe.BEND_SHARE, LiquidRecipe.BEND_MAX.toPx()),
-                refractionAmount = short * LiquidRecipe.PULL,
-                depthEffect = true,
-                chromaticAberration = true,
-            )
+            program.setFloatUniform("extent", size.width, size.height)
+            program.setFloatUniform("corner", corner.toPx())
+            program.setFloatUniform("dp", density)
+            program.setFloatUniform("edge", ClearGlass.edge(short, ClearGlass.EDGE_MAX.toPx()))
+            program.setFloatUniform("soft", (if (reading) ClearGlass.SOFT_CARD else ClearGlass.SOFT_LINE).toPx())
+            program.setFloatUniform("ceiling", if (reading) ClearGlass.CEILING_CARD else ClearGlass.CEILING_LINE)
+            program.setFloatUniform("light", if (still) GlassOptics.REST_X else GlassLight.x, if (still) GlassOptics.REST_Y else GlassLight.y)
+            program.setFloatUniform("saturation", l.saturation)
+            program.setFloatUniform("tint", l.tint.red, l.tint.green, l.tint.blue)
+            program.setFloatUniform("film", if (reading) ClearGlass.FILM_CARD else ClearGlass.FILM_LINE)
+            program.setFloatUniform("rtl", if (layoutDirection == LayoutDirection.Rtl) 1f else 0f)
+            program.setFloatUniform("phase", wave?.invoke() ?: -1f)
+            effect(ClearGlass.effect(program))
         },
-        highlight = { Highlight.Default.copy(width = LiquidRecipe.RIM, alpha = LiquidRecipe.RIM_ALPHA,
-            style = HighlightStyle.Default(intensity = LiquidRecipe.RIM_LIGHT, angle = 45f, falloff = 1f)) },
+        highlight = { null },
         shadow = { null },
-        innerShadow = { InnerShadow(radius = 10.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 2.dp), alpha = .5f) },
-        onDrawSurface = {
-            val l = look()
-            // A soft top-to-bottom film: a little clearer at the top where the light enters, denser under the type.
-            val film = if (reading) ReadingGlass.film(l.film) else ReadingGlass.line(l.film)
-            drawRect(Brush.verticalGradient(listOf(l.tint.copy(alpha = film * if (reading) .95f else .82f),
-                l.tint.copy(alpha = (film * if (reading) 1.05f else 1.12f).coerceAtMost(1f)))))
-            // A faint inner sheen across the top third, inside the glass only.
-            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = .10f), .38f to Color.Transparent),
-                topLeft = Offset.Zero)
-            stepLight(wave?.invoke() ?: -1f)
-        },
+        innerShadow = { null },
     )
 }
+
+/** Without a glass program: the library's lens under an even film. */
+private fun Modifier.plainLens(backdrop: Backdrop, shape: androidx.compose.ui.graphics.Shape, look: () -> LiquidLook, reading: Boolean, wave: (() -> Float)?) = drawBackdrop(
+    backdrop = backdrop,
+    shape = { shape },
+    effects = {
+        val l = look()
+        colorControls(brightness = l.lift, contrast = 1f, saturation = l.saturation)
+        blur((if (reading) 11.dp else LiquidRecipe.SOFTEN).toPx())
+        val short = size.minDimension
+        lens(
+            refractionHeight = min(short * LiquidRecipe.BEND_SHARE, LiquidRecipe.BEND_MAX.toPx()),
+            refractionAmount = short * LiquidRecipe.PULL,
+            depthEffect = true,
+            chromaticAberration = true,
+        )
+    },
+    highlight = { Highlight.Default.copy(width = LiquidRecipe.RIM, alpha = LiquidRecipe.RIM_ALPHA,
+        style = HighlightStyle.Default(intensity = LiquidRecipe.RIM_LIGHT, angle = 45f, falloff = 1f)) },
+    shadow = { null },
+    innerShadow = { InnerShadow(radius = 10.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 2.dp), alpha = .5f) },
+    onDrawSurface = {
+        val l = look()
+        val film = (l.film + if (reading) .26f else .08f).coerceAtMost(.78f)
+        drawRect(Brush.verticalGradient(listOf(l.tint.copy(alpha = film * .9f), l.tint.copy(alpha = (film * 1.08f).coerceAtMost(1f)))))
+        stepLight(wave?.invoke() ?: -1f)
+    },
+)
 
 /** One quiet front of light that leaves the mark when a step is checked, and is gone before it reaches the far edge. */
 private fun DrawScope.stepLight(phase: Float) {

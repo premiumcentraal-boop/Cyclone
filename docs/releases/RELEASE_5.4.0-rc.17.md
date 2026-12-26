@@ -1,6 +1,15 @@
-# Cyclone 5.4.0 RC16 (540), Driver 9.6
+# Cyclone 5.4.0 RC17 (541), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
+
+## New in RC17
+
+- **One choice of three looks**: Fast, a middle one and Premium, instead of two settings that could be combined eight ways.
+- **Hold the power button to call Cyclone**, once you choose Cyclone as the assistant in Android. The small floating button is off;
+  you can turn it back on.
+- **A microphone on every overlay of a running task.** What you say goes to that task and can change its course.
+- **A run writes down how much of it could be repeated without the AI.** Only counts and a fixed reason, no words from the screen.
+  Nothing is repeated yet.
 
 ## One Cyclone
 

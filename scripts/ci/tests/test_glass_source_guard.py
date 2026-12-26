@@ -47,8 +47,10 @@ def test_looks_never_take_a_screenshot_while_an_agent_acts():
     assert "MIN_INTERVAL_MS" in request
     service = read(SERVICE)
     assert "DeviceState.controller == DeviceState.Controller.AGENT" in service[service.index("private fun connectGlassSource()"):]
+    # The controller is AGENT on a phone at rest too; alone it is not "busy", or the glass never gets its picture.
+    assert "injectedRecently()" in service[service.index("private fun connectGlassSource()"):service.index("override fun onDestroy()")]
     # A run's own window observation feeds the glass instead.
-    assert "GlassSource.ingest(bitmap, rect.left, rect.top)" in read(LIVE)
+    assert "GlassSource.ingest(bitmap, rect.left, rect.top, target.id)" in read(LIVE)
 
 
 def test_a_window_that_refuses_capture_gets_the_frosted_look():

@@ -234,8 +234,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="cyclone" android:host="pair" />
             </intent-filter>
-            <!-- The Android Assistant role can route the system-owned assistant gesture here.
-                 Cyclone never intercepts KEYCODE_POWER directly. -->
+        </activity>
+
+        <!-- The Android Assistant role routes the system-owned assistant gesture here: an empty, see-through window that
+             brings up Cyclone's bar over the app in front. Cyclone never intercepts KEYCODE_POWER directly. -->
+        <activity
+            android:name=".AssistActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/AssistTheme">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

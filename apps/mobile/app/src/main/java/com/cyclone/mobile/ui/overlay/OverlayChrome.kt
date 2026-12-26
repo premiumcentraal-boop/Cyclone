@@ -325,7 +325,7 @@ internal fun OverlayIdleHalo(
                     scaleY = pulseScale.value
                 }
                 .tiltGlass(25.dp, dots = false, thin = true, seeThrough = 0.42f + 0.3f * response,
-                    palette = com.cyclone.mobile.ui.overlay.glass.GlassPalette.ASK_COBALT),
+                    palette = hostGlassPalette()),
             contentAlignment = Alignment.Center,
         ) {
             androidx.compose.material3.Icon(
@@ -691,6 +691,7 @@ private fun ComposerPanel(
                             if (!foregroundWorking && !snapshot.userPaused && snapshot.composerText.isNotBlank()) submit()
                         },
                         onLive = onLiveVoice,
+                        onCorrect = rememberRunTalk(mindTask, mindPaused),
                     )
                     }
                 }

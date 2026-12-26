@@ -253,8 +253,7 @@ class CycloneV39AiChatPageTest {
         assertFalse(page.contains("Deep research"))
         assertFalse(page.contains("Explain this screen"))
         assertFalse(page.contains("Open app"))
-        assertTrue(page.contains("AskCycloneVoiceMode"))
-        assertTrue(page.contains("Listening…"))
+        assertTrue(page.contains("rememberOwnDictation()"))
         assertEquals(0, Regex("SignatureIcon\\(SignatureGlyph.ADD").findAll(page).count())
         assertEquals(1, Regex("SignatureGlyph.ADD").findAll(homeComposer).count())
     }
