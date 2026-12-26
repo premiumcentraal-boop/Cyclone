@@ -195,14 +195,20 @@ object OverlayChromeRuntime {
         }
     }
 
+    /** The run asked the owner to do something, so its pause ends with it. A takeover the owner chose lasts until they hand back. */
+    @Volatile private var handoffAsked = false
+
     /** The mission hands the phone to the owner: Cyclone's input stops and the overlay shows it paused. */
-    fun missionHandoff() {
+    fun missionHandoff(asked: Boolean = false) {
+        // Pressed by the owner first: then it stays theirs, also when the run asks for something afterwards.
+        if (!snapshot().userPaused) handoffAsked = asked
         DeviceState.setController(DeviceState.Controller.HUMAN)
         mutate { if (!it.snapshot().userPaused) it.dispatch(OverlayUserAction.TAKE_CONTROL) }
     }
 
     /** The owner handed the phone back from the mission's own card. */
     fun missionHandBack() {
+        handoffAsked = false
         mutate { if (it.snapshot().userPaused) it.dispatch(OverlayUserAction.TAKE_CONTROL) }
         DeviceState.setController(DeviceState.Controller.AGENT)
     }
@@ -211,7 +217,10 @@ object OverlayChromeRuntime {
      * [ending]: an Instant run's last moment (plan 70): a hop when it worked, a few words when something didn't happen
      * or there is an answer. Shown only when the run whispered.
      */
-    fun missionFinished(sessionId: String, ok: Boolean, message: String, ending: Pair<Boolean, String?>? = null, resultCard: Boolean = false) {
+    fun missionFinished(sessionId: String, ok: Boolean, message: String, ending: Pair<Boolean, String?>? = null, resultCard: Boolean = false,
+        cancelled: Boolean = false) {
+        val release = cancelled || handoffAsked
+        handoffAsked = false
         if (ending != null && RunPresentation.isInstant(sessionId) && snapshot().sessionId == sessionId) RunPresentation.ended(ending.first, ending.second)
         if (autoFolded == sessionId) autoFolded = null
         voiceOwnedAt = 0L
@@ -223,7 +232,7 @@ object OverlayChromeRuntime {
         }
         mutate { machine ->
             if (machine.state() == OverlayChromeState.GATE) machine.gateDecline()
-            if (ok) machine.completeDone(sessionId, resultCard) else machine.finishStopped(message, resultCard)
+            if (ok) machine.completeDone(sessionId, resultCard) else machine.finishStopped(message, resultCard, release)
         }
     }
 
@@ -453,7 +462,10 @@ object OverlayChromeRuntime {
             }
         }
         if (action == OverlayUserAction.TAKE_CONTROL) {
-            WorkspaceTasks.state.value?.takeIf { it.foreground && it.taskId == foregroundTaskId }?.let { task ->
+            WorkspaceTasks.state.value?.takeIf { it.foreground && it.taskId == foregroundTaskId &&
+                // A run that ended can't take the phone back; the button then only ends the pause.
+                it.phase !in setOf(com.cyclone.mobile.runtime.background.TaskPhase.DONE, com.cyclone.mobile.runtime.background.TaskPhase.FAILED,
+                    com.cyclone.mobile.runtime.background.TaskPhase.STOPPED) }?.let { task ->
                 val context = synchronized(lock) { service }
                 if (context != null) {
                     com.cyclone.mobile.task.TaskCommands.send(context, task.taskId,

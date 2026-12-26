@@ -51,4 +51,16 @@ class TaskHarnessStateTest {
             assertFalse(label.contains("abc123")); assertFalse(label.contains("secret")); assertFalse(label.contains("421"))
         }
     }
+
+    /** The card said only "Finish your changes" while Cyclone had asked for one tap; the words were lost on the way. */
+    @Test fun aHandoverKeepsWhatCycloneAskedTheOwnerToDo() {
+        val working = WorkspaceTaskUi(taskId = "mind:1", app = "Video", packageName = "video.app", goal = "Open it", phase = TaskPhase.WORKING)
+        val asked = TaskHarnessState.normalize(working, working.copy(phase = TaskPhase.HUMAN,
+            interruption = TaskInterruption("MIND_OWNER_HAS_PHONE", "Please choose on the question in front.", canResumeAfterHuman = true)))
+        org.junit.Assert.assertEquals("Please choose on the question in front.", asked.interruption?.prompt)
+        val later = TaskHarnessState.normalize(asked, asked.copy(message = "Still waiting"))
+        org.junit.Assert.assertEquals("Please choose on the question in front.", later.interruption?.prompt)
+        val plain = TaskHarnessState.normalize(working, working.copy(phase = TaskPhase.HUMAN))
+        org.junit.Assert.assertEquals("Finish your changes, then select I'm Done.", plain.interruption?.prompt)
+    }
 }

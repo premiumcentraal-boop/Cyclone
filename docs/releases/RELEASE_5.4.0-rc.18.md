@@ -1,6 +1,15 @@
-# Cyclone 5.4.0 RC17 (541), Driver 9.6
+# Cyclone 5.4.0 RC18 (542), Driver 9.6
 
 A prerelease for Android 13 and newer. Everything since 5.3.0 RC1. Nothing here knows an app, a site or a game by name.
+
+## New in RC18
+
+- **A finger no longer presses the bar that lies over a row.** Cyclone judged what is on top by how deep something is nested; it
+  now uses the order in which Android paints. A covered row is opened without a finger.
+- **A search on a page with a second search box no longer asks to approve a message.** Only when the page itself marked that part
+  as its search, and never for a box that takes messages too.
+- **Stopping a task that waited for you frees the bar.** It stayed paused and took no new task.
+- **The card says what Cyclone asks you to do**, not only that you have to finish.
 
 ## New in RC17
 

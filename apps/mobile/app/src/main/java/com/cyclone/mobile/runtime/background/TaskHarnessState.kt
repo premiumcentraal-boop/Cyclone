@@ -108,7 +108,10 @@ object TaskHarnessState {
             )
         }
         return when (task.phase) {
-            TaskPhase.HUMAN -> TaskInterruption("HUMAN_CONTROL", "Finish your changes, then select I'm Done.",
+            TaskPhase.HUMAN -> TaskInterruption("HUMAN_CONTROL",
+                // What Cyclone asks the owner to do, when it asked for something: the card used to say only that they had to finish.
+                task.interruption?.takeIf { it.reason == "MIND_OWNER_HAS_PHONE" || it.reason == "HUMAN_CONTROL" }?.prompt?.takeIf { it.isNotBlank() }
+                    ?: "Finish your changes, then select I'm Done.",
                 canResumeAfterHuman = bound && task.resumable)
             TaskPhase.PAUSED -> TaskInterruption("PAUSED", "Your task is paused.",
                 canTakeOver = bound, canResumeAfterHuman = bound && task.resumable && task.confirmation == null)

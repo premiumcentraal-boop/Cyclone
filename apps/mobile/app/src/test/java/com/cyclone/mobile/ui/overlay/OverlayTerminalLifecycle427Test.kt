@@ -36,6 +36,20 @@ class OverlayTerminalLifecycle427Test {
         assertEquals(OverlayChromeState.WORKING, machine.state())
     }
 
+    /** The Pixel run of 26 December 2026: stopped while it waited for the owner, and the bar took no new task afterwards. */
+    @Test fun aRunThatAskedForTheOwnerGivesThePhoneBackWhenItIsStopped() {
+        val effects = Effects()
+        val machine = OverlayChromeMachine(emit = {}, cycloneState = effects)
+        machine.enterWorking("first")
+        machine.dispatch(OverlayUserAction.TAKE_CONTROL)
+        machine.finishStopped("Stopped", release = true)
+        assertEquals("AGENT", effects.controller)
+        assertFalse(machine.snapshot().userPaused)
+        machine.dispatch(OverlayUserAction.ASK_CYCLONE)
+        machine.submitRequest("open Chrome")
+        assertEquals(listOf("open Chrome"), machine.snapshot().bullets)
+    }
+
     @Test fun terminalFailureKeepsExplicitOwnerTakeover() {
         val effects = Effects()
         val machine = OverlayChromeMachine(emit = {}, cycloneState = effects)

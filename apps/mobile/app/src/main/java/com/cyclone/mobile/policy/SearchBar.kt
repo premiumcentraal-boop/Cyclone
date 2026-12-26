@@ -29,13 +29,21 @@ object SearchBar {
     /**
      * Enter in this box only looks something up: the app or the page itself wrote "Search …" in it. A box in a web page has no
      * other name, so a search there asked the owner to approve a message nobody was sending. Not when it takes messages too,
-     * and not beside another box to fill in, for then Enter sends a form. A browser's own address bar is no such box.
+     * and not beside another box to fill in, for then Enter sends a form. A browser's own address bar is no such box, and
+     * neither is a box outside the search part the page itself marked off: a page of results has a second search box.
      */
     fun looksUp(nodes: List<UiNodeSnapshot>, box: UiNodeSnapshot): Boolean {
         val hint = box.hint.trim().lowercase()
         if (!box.editable || box.password || !lookUp.containsMatchIn(hint) || talks.containsMatchIn(hint)) return false
-        return nodes.none { it.windowId == box.windowId && it.visibleToUser && it.editable && it.path != box.path && !isAddressBar(it) }
+        val part = searchPart(nodes, box)
+        return nodes.none { it.windowId == box.windowId && it.visibleToUser && it.editable && it.path != box.path && !isAddressBar(it) &&
+            (part == null || it.path.startsWith("$part/")) }
     }
+
+    /** The part of a page that holds [box] and that the page or the app marked as its search: Enter in it sends only that part. */
+    private fun searchPart(nodes: List<UiNodeSnapshot>, box: UiNodeSnapshot): String? = nodes
+        .filter { it.windowId == box.windowId && box.path.startsWith(it.path + "/") && it.className.substringAfterLast('.') == "SearchView" }
+        .maxByOrNull { it.path.length }?.path
 
     private fun isAddressBar(node: UiNodeSnapshot) = addressBar.containsMatchIn(node.resourceId.lowercase().substringAfterLast('/'))
 

@@ -418,7 +418,7 @@ internal class AndroidMindOwner(
     override fun takeover(instruction: String, timeoutMs: Long): MindOwnerReply {
         val request = inbox.post(missionId, OwnerRequestKind.CONTROL, instruction)
         onHuman(instruction)
-        OverlayChromeRuntime.missionHandoff()
+        OverlayChromeRuntime.missionHandoff(asked = true)
         val started = System.currentTimeMillis()
         try {
             // Give the owner a moment to take the phone before the controller state can count as "handed back".

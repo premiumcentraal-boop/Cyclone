@@ -12,7 +12,7 @@ import com.cyclone.mobile.UiSnapshot
  * A touch is only chosen when it is as safe as the semantic click would be:
  * - the owner's Hands style is Natural or Relaxed and the caller did not ask for `humanize=off`;
  * - the target is visible, enabled, clickable itself, on screen and at least [MIN_SIZE_PX] in both directions;
- * - the deepest visible node under the tap area belongs to the target (nothing of the app covers it), and no
+ * - nothing of the app is painted over the tap area (Android's own order of painting, not how deep something is nested), and no
  *   control of its own inside it (a button within a row) sits under the tap area, since a finger would press that;
  * - no other window (another app, the keyboard, a system window) sits above the target's window there.
  * Otherwise the semantic click path runs as before.
@@ -57,13 +57,18 @@ object TouchFirst {
             b.left + b.width * 0.3f to b.top + b.height * 0.7f,
             b.left + b.width * 0.7f to b.top + b.height * 0.7f,
         )
+        val order = snapshot.nodes.filter { it.windowId == target.windowId }.associate { it.path to it.order }
         for ((x, y) in probes) {
             val xi = x.toInt()
             val yi = y.toInt()
             if (windowAbove(snapshot, target.windowId, xi, yi)) return Verdict.COVERED_BY_WINDOW
             val under = snapshot.nodes
                 .filter { it.windowId == target.windowId && it.visibleToUser && it.bounds.width > 0 && it.bounds.height > 0 && it.bounds.contains(xi, yi) }
-            val deepest = under.maxByOrNull { it.depth }
+            // A bar at the bottom is painted over a list whose rows are nested deeper than its buttons: a finger on such a
+            // row pressed the bar. So depth only decides between things whose order of painting is not known.
+            val others = under.filter { !belongsTo(it, target) && !paintedBelow(order, it.path, target.path) }
+            if (others.any { it.clickable || it.longClickable || it.editable || it.checkable }) return Verdict.COVERED_BY_APP
+            val deepest = (under.filter { belongsTo(it, target) } + others).maxByOrNull { it.depth }
             if (deepest != null && !belongsTo(deepest, target)) return Verdict.COVERED_BY_APP
             val innerControl = under.any {
                 it.path.startsWith(target.path + "/") && (it.clickable || it.longClickable || it.editable || it.checkable)
@@ -83,6 +88,17 @@ object TouchFirst {
         return snapshot.windows.any { window ->
             window.id != windowId && window.type != TYPE_ACCESSIBILITY_OVERLAY && window.layer > own.layer && window.bounds.contains(x, y)
         }
+    }
+
+    /** Android paints [other] before [target], so underneath it. Only a known order says so. */
+    private fun paintedBelow(order: Map<String, Int>, other: String, target: String): Boolean {
+        val a = other.split('/')
+        val b = target.split('/')
+        val same = a.zip(b).takeWhile { it.first == it.second }.size
+        if (same == 0 || same >= a.size || same >= b.size) return false
+        val mine = order[a.take(same + 1).joinToString("/")] ?: 0
+        val its = order[b.take(same + 1).joinToString("/")] ?: 0
+        return mine in 1 until its
     }
 
     private fun belongsTo(node: UiNodeSnapshot, target: UiNodeSnapshot): Boolean =

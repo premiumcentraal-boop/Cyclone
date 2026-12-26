@@ -79,6 +79,21 @@ class SearchBarTest {
         assertFalse(node("Send").let { SearchBar.owns(listOf(bar, search, it), it) })
     }
 
+    /** The Pixel run of 26 December 2026: a page of results has the site's search on top and its own search box below. */
+    @Test fun aSecondBoxElsewhereOnThePageDoesNotMakeASearchAForm() {
+        fun at(path: String, editable: Boolean, hint: String = "", type: String = "android.view.View") =
+            node("", editable = editable, hint = hint).copy(path = path, className = type)
+        val part = at("0/2", false, type = "android.widget.SearchView")
+        val search = at("0/2/0/0", true, "Search the site")
+        val second = at("0/3/1/0", true)
+        assertTrue(SearchBar.looksUp(listOf(bar, part, search, second), search))
+        assertFalse("not marked off by the page: still a form", SearchBar.looksUp(listOf(bar, part.copy(className = "android.view.View"), search, second), search))
+        assertFalse("a second box in the same part", SearchBar.looksUp(listOf(bar, part, search, at("0/2/0/1", true)), search))
+        assertFalse("the box outside it is not that search", SearchBar.looksUp(listOf(bar, part, search, second), second))
+        val chat = at("0/2/0/0", true, "Search or send a message")
+        assertFalse("a box that takes messages too", SearchBar.looksUp(listOf(bar, part, chat), chat))
+    }
+
     @Test fun theCrossOnAQuestionIsTheOwnersNo() {
         assertTrue(OverlayChromeMachine.saysNo(OverlayUserAction.EXIT, OverlayChromeState.GATE, null))
         assertFalse(OverlayChromeMachine.saysNo(OverlayUserAction.GATE_CONFIRM, OverlayChromeState.GATE, null))

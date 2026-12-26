@@ -117,15 +117,18 @@ class OverlayChromeMachine(
     private fun opensResult(): Boolean = !snapshot.minimized && !snapshot.launcherCollapsed && !snapshot.whisper
 
     /** A stopped run is terminal for the run, not for the composer. */
-    fun finishStopped(message: String, resultCard: Boolean = false) {
+    fun finishStopped(message: String, resultCard: Boolean = false, release: Boolean = false) {
         val open = resultCard && opensResult()
+        // [release]: the run itself had asked the owner to do something, or the owner stopped it. Nobody is left to hand the
+        // phone back to, and a pause that stayed left a bar that took no new task.
+        val held = snapshot.userPaused && !release
         // The stop path pauses input immediately so no queued action can race cancellation.
         // Once the run is terminal, release that temporary pause. An explicit owner takeover
         // remains human-owned until the owner hands the phone back.
-        if (!snapshot.userPaused) cycloneState.resumeAgent()
+        if (!held) cycloneState.resumeAgent()
         snapshot = snapshot.copy(
             state = OverlayChromeState.ANALYSIS,
-            userPaused = snapshot.userPaused,
+            userPaused = held,
             minimized = !open,
             launcherCollapsed = false,
             idleChipVisible = false,

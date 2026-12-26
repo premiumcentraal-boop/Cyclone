@@ -20,12 +20,13 @@ class TouchFirstTest {
         clickable: Boolean = false,
         scrollable: Boolean = false,
         visible: Boolean = true,
+        order: Int = 0,
     ) = UiNodeSnapshot(
         id = path, path = path, parentId = null, childIds = emptyList(), depth = depth, windowId = window,
         className = "android.view.View", role = "", text = "", contentDescription = "", resourceId = "",
         bounds = bounds, clickable = clickable, longClickable = false, editable = false, scrollable = scrollable,
         enabled = true, selected = false, checked = false, checkable = false, focused = false, focusable = false,
-        visibleToUser = visible,
+        visibleToUser = visible, order = order,
     )
 
     private val appWindow = UiWindowSnapshot(1, "App", 1, 0, true, true, UiBounds(0, 0, 1080, 2400))
@@ -65,6 +66,21 @@ class TouchFirstTest {
         val overlay = UiWindowSnapshot(3, "Cyclone", 4, 9, false, false, UiBounds(0, 0, 1080, 2400))
         assertEquals(TouchFirst.Verdict.TOUCH,
             TouchFirst.decide(snapshot(button, windows = listOf(appWindow, overlay)), button, HandsStyle.NATURAL, HumanizePreference.AUTO))
+    }
+
+    /** The Pixel run of 26 December 2026: the finger meant for a video pressed "Create" on the bar painted over it. */
+    @Test fun aRowBehindABarIsNotPressedWithAFingerHoweverDeepItIsNested() {
+        val page = node("w1/0/0", UiBounds(0, 0, 1080, 2400), order = 1)
+        val row = node("w1/0/0/2/1/4/0", UiBounds(0, 2043, 1080, 2400), clickable = true, order = 1)
+        val bar = node("w1/0/1", UiBounds(0, 2175, 1080, 2400), order = 16)
+        val create = node("w1/0/1/0/2", UiBounds(540, 2175, 810, 2325), clickable = true, order = 3)
+        fun verdict(target: UiNodeSnapshot, vararg nodes: UiNodeSnapshot) = TouchFirst.decide(snapshot(*nodes), target, HandsStyle.NATURAL, HumanizePreference.AUTO)
+        assertEquals(TouchFirst.Verdict.COVERED_BY_APP, verdict(row, page, row, bar, create))
+        assertEquals("the bar's own button lies on top", TouchFirst.Verdict.TOUCH, verdict(create, page, row, bar, create))
+        val unknown = create.copy(order = 0)
+        assertEquals("not known what is on top: no finger", TouchFirst.Verdict.COVERED_BY_APP,
+            verdict(row.copy(order = 0), page.copy(order = 0), row.copy(order = 0), bar.copy(order = 0), unknown))
+        assertEquals("a row above the bar", TouchFirst.Verdict.TOUCH, node("w1/0/0/2/1/3/0", UiBounds(0, 1600, 1080, 1950), clickable = true, order = 1).let { verdict(it, page, it, bar, create) })
     }
 
     @Test fun aRowWithItsOwnButtonInsideKeepsTheSemanticClick() {
