@@ -1046,6 +1046,10 @@ object MindMissions {
         // Recipes start automatically (plan 69 §10); Lab runs always plan, so a measurement is the mind's own.
         val recorder = if (run.mission.lab == null) com.cyclone.mobile.mind.one.RouteRecorder(
             { toolbox.lastScreen }, { appLabel(context, it) }) else null
+        // Known ways, round 1: it only listens; nothing is saved or walked yet. A continued run misses its first steps.
+        val ways = if (run.mission.lab == null && savedScore == null && resume == null) com.cyclone.mobile.mind.one.WayRecorder(
+            { toolbox.lastScreen }, { toolbox.lastRefs }, { appLabel(context, it) },
+            { com.cyclone.mobile.mind.one.WayWords.learn(run.mission.goal, it) != null }) else null
         val recipe = if (savedScore == null && run.mission.lab == null) runCatching {
             com.cyclone.mobile.mind.one.OneMindStore.recipe(context, run.mission.goal)
         }.getOrNull() else null
@@ -1115,10 +1119,16 @@ object MindMissions {
             recipe = (recipe as? com.cyclone.mobile.mind.one.Recipe)?.plan, route = recipe as? com.cyclone.mobile.mind.one.Route,
             backup = backupBrain, workingMs = workingMs, spentMs = resume?.workingMs ?: 0L, firstOfficer = officer,
             runFence = run.fence, afterResume = { if (run.front) toolbox.freshAfterResume() }, wheelFirst = true,
-            recorder = recorder)
+            recorder = recorder, ways = ways)
         worked = conductor::workedMs
         val result = conductor.run()
         com.cyclone.mobile.mind.one.OneMindLive.clear(run.taskId)
+        // Only numbers and a fixed reason, so a real run shows what would have been remembered. No page, name or word.
+        if (ways != null) runCatching {
+            val way = ways.way()
+            val said = "Known way: ${way?.steps?.size ?: 0} steps" + (if (way?.hasBlank == true) " with a blank" else "") + ", until ${way?.end ?: ways.ended ?: "nothing to repeat"}"
+            AgentTraceRuntime.event(context, trace, "ONEMIND_WAY", said, code = "ONEMIND_WAY")
+        }
         val recipeKind = when {
             conductor.usedRoute -> "route"
             recipe is com.cyclone.mobile.mind.one.Recipe -> "plan"
