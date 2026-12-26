@@ -216,6 +216,26 @@ class WaysTest {
         ends("typing failed", 2, Run("Search Videos for cat videos", home).opens(start()).taps("Search", search()).types("cat videos", "Search Videos", ok = false).taps("Voice", results()))
     }
 
+    @Test fun `a button that showed the words before they were typed is not written down`() {
+        val run = Run("Search Videos for cedar trail", home).opens(start(B("Cedar trail"))).taps("Cedar trail", search())
+            .types("cedar trail", "Search Videos", results(), enter = true)
+        ends("the end", 1, Run("Open Videos", home).opens(start()))
+        val way = run.way()!!
+        assertEquals(1, way.steps.size)
+        assertEquals("a button with the words", way.end)
+        assertFalse(way.json().toString().lowercase().contains("cedar"))
+    }
+
+    @Test fun `the same box is typed in once and two boxes without an id are not mixed up`() {
+        val filled = page("vid", B("cat videos", "edit_text", "search_edit_text", editable = true, focused = true), B("Voice", id = "voice"), B("Navigate up", id = "up"))
+        ends("the end", 3, Run("Search Videos for cat videos", home).opens(start()).taps("Search", search()).types("cat videos", "Search Videos", filled).types("Cat videos", "cat videos"))
+        fun two(vararg more: B) = page("vid", B("Search videos", "edit_text", editable = true), B("Voice", id = "voice"), B("Navigate up", id = "up"), B("Mic", id = "mic"), *more)
+        fun ran(card: AgentPageCard) = Run("Search Videos for cat videos", home).opens(card).types("cat videos", "Search videos").let {
+            it.does("press_enter", results(), args = arrayOf("ref" to it.ref("Search videos"))) }
+        ends("the end", 3, ran(two()))
+        ends("another text box", 2, ran(two(B("Search music", "edit_text", editable = true))))
+    }
+
     @Test fun `a choice from the results is left to the AI`() =
         ends("a choice from the results", 4, Run("Search Videos for cat videos", home).opens(start()).taps("Search", search())
             .types("cat videos", "Search Videos", results("Ten cat videos to watch"), enter = true).taps("Ten cat videos to watch", start()))
