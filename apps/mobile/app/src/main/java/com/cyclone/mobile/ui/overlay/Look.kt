@@ -93,8 +93,8 @@ internal enum class Look(val label: String, val line: String, val material: Wate
 
 @Composable
 internal fun rememberLook(context: Context): Look {
-    remember(context) { VisualQuality.load(context) }
-    val quality by VisualQuality.resolved.collectAsState()
+    // Loaded before it is read, so the first picture already has the right look.
+    val quality by remember(context) { VisualQuality.load(context); VisualQuality.resolved }.collectAsState()
     return Look.of(rememberWaterChoice(context), quality)
 }
 
