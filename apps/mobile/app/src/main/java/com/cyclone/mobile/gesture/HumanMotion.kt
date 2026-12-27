@@ -101,6 +101,14 @@ object HumanMotion {
         }
     }
 
+    /** How fast the finger still goes when it lifts, in pixels a second. */
+    fun liftSpeed(ending: StrokeEnding, length: Float, durationMs: Long, flickCut: Double): Float {
+        if (ending != StrokeEnding.FLICK || durationMs <= 0) return 0f
+        val cut = flickCut.coerceIn(0.55, 0.9)
+        val steepness = 30.0 * cut * cut * (1 - cut) * (1 - cut) * cut / minimumJerk(cut)
+        return (length / (durationMs / 1000.0) * steepness).toFloat()
+    }
+
     private fun minimumJerk(t: Double): Double = t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)
 
     fun planStroke(
@@ -114,6 +122,8 @@ object HumanMotion {
         rng: GestureRng,
         /** Plan 52 run 6: the path family the caller asked for (swipe `style`); null lets the planner choose. */
         preferredShape: StrokeShape? = null,
+        /** Where the curve of a flick is cut off; null lets the planner choose. */
+        lift: Double? = null,
     ): MotionPlan {
         require(viewport.width > 2f && viewport.height > 2f) { "Viewport must have positive size" }
         val margin = 1f
@@ -131,7 +141,7 @@ object HumanMotion {
             preferredShape == StrokeShape.OVERSHOOT && ending != StrokeEnding.HOLD -> chosen
             else -> preferredShape
         }
-        val flickCut = 0.62 + rng.nextUnit() * 0.12
+        val flickCut = (0.62 + rng.nextUnit() * 0.12).let { lift ?: it }
         val geometry = geometry(a, b, viewport, margin, profile, shape, handedness, rng)
         val resolvedShape = geometry.second
         val path = geometry.first

@@ -59,11 +59,15 @@ object ScrollTarget {
     private const val APPLICATION = 1
     private const val KEYBOARD = 2
 
-    fun canMove(node: UiNodeSnapshot, forward: Boolean): Boolean =
-        (if (forward) listOf("ACTION_SCROLL_FORWARD", DOWN) else listOf("ACTION_SCROLL_BACKWARD", UP)).any { it in node.actions }
+    fun canMove(node: UiNodeSnapshot, forward: Boolean): Boolean = canMove(node.actions, forward)
+
+    private fun canMove(actions: List<String>, forward: Boolean): Boolean =
+        (if (forward) listOf("ACTION_SCROLL_FORWARD", DOWN) else listOf("ACTION_SCROLL_BACKWARD", UP)).any { it in actions }
 
     /** The area says it can go back but not on (or the reverse). One that says neither is not known to be at its end. */
-    fun atEnd(node: UiNodeSnapshot, forward: Boolean): Boolean = !canMove(node, forward) && canMove(node, !forward)
+    fun atEnd(node: UiNodeSnapshot, forward: Boolean): Boolean = atEnd(node.actions, forward)
+
+    fun atEnd(actions: List<String>, forward: Boolean): Boolean = !canMove(actions, forward) && canMove(actions, !forward)
 
     /** The area's own description can miss the match (its label is borrowed from what is in it); its place can't. */
     private fun named(snapshot: UiSnapshot, selector: ElementSelector?): UiNodeSnapshot? {

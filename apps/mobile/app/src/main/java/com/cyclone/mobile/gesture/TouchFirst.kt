@@ -123,22 +123,29 @@ object NaturalScroll {
         viewport: GestureBounds,
         handedness: Handedness,
         rng: GestureRng,
-    ): PlannedSwipe? {
+        feel: ScrollFeel = ScrollFeel(),
+        purpose: ScrollPurpose = ScrollPurpose.READ,
+        density: Float = 2.625f,
+    ): PlannedScroll? {
         if (!style.natural || preference == HumanizePreference.OFF) return null
         if (!node.visibleToUser || !node.scrollable) return null
         val b = node.bounds
         if (b.height < MIN_HEIGHT_PX || b.width < MIN_WIDTH_PX || b.width > b.height * 1.6f) return null
         val region = GestureBounds(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
         val nested = snapshot.nodes.filter { it.scrollable && it.path.startsWith(node.path + "/") && it.visibleToUser }
-        repeat(3) {
-            val amount = if (rng.nextUnit() < 0.65) SwipeAmount.PAGE else SwipeAmount.HALF
-            val intent = SwipeIntent(if (forward) SwipeDirection.UP else SwipeDirection.DOWN, amount, SwipeSpeed.NORMAL, region)
-            val planned = HandModel.plan(intent, viewport, handedness, rng) ?: return null
-            val sx = planned.start.x.toInt()
-            val sy = planned.start.y.toInt()
-            val onNested = nested.any { it.bounds.contains(sx, sy) }
-            if (!onNested && !TouchFirst.windowAbove(snapshot, node.windowId, sx, sy)) return planned
+        // How far it goes and how hard is the feel's choice ([ScrollPlanner]); where it may not start is decided here.
+        return ScrollPlanner.plan(feel, purpose, forward, region, viewport, visible(snapshot, b).let { (top, bottom) -> (bottom - top).toFloat() },
+            density, handedness, rng) { start ->
+            val sx = start.x.toInt()
+            val sy = start.y.toInt()
+            nested.none { it.bounds.contains(sx, sy) } && !TouchFirst.windowAbove(snapshot, node.windowId, sx, sy)
         }
-        return null
+    }
+
+    /** The part of an area that is on the screen, above a keyboard. */
+    fun visible(snapshot: UiSnapshot, area: com.cyclone.mobile.UiBounds): Pair<Int, Int> {
+        val keyboard = snapshot.windows.filter { it.type == 2 && it.bounds.height > 0 }.minOfOrNull { it.bounds.top } ?: Int.MAX_VALUE
+        val top = maxOf(area.top, 0)
+        return top to minOf(area.bottom, snapshot.screenHeight.takeIf { it > 0 } ?: area.bottom, keyboard).coerceAtLeast(top + 1)
     }
 }

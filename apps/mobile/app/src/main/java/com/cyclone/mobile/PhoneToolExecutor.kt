@@ -405,13 +405,7 @@ object PhoneToolExecutor {
                     val node = com.cyclone.mobile.gesture.ScrollTarget.choose(snapshot, scrollSelector(p), !backwards)?.node
                         ?: error("UNSUPPORTED: no scrollable control")
                     // Plan 52: Natural hands pick the thumb's start, travel and speed; Precise keeps the fixed stroke.
-                    val natural = com.cyclone.mobile.gesture.NaturalScroll.plan(
-                        snapshot, node, !backwards, com.cyclone.mobile.gesture.Hands.style, humanize, viewport,
-                        com.cyclone.mobile.gesture.Hands.handedness,
-                        com.cyclone.mobile.gesture.SeededGestureRng(
-                            com.cyclone.mobile.gesture.HumanGestureSeed.derive(request.commandId, "workspace_scroll", System.nanoTime()),
-                        ),
-                    )
+                    val natural = naturalScrollPlan(service, snapshot, node, !backwards, humanize, request, viewport, "workspace_scroll")
                     val x = natural?.start?.x ?: node.bounds.centerX
                     val x2 = natural?.end?.x ?: x
                     val top = node.bounds.top + node.bounds.height * 0.25f
@@ -422,7 +416,7 @@ object PhoneToolExecutor {
                     val landed = HumanGestureDispatch.swipe(
                         service, x, y1, x2, y2,
                         duration, humanize, RuntimeGestureKind.SCROLL, request.commandId, scope.displayId, viewport,
-                        natural?.ending,
+                        natural?.ending, lift = natural?.lift,
                     ) || shellGesture(request.commandId, scope, generation, floatArrayOf(x, y1, x2, y2, duration.toFloat()))
                     workspaceTouchFailure(request, scope, snapshot, started, landed)?.let { return it }
                 }
@@ -624,6 +618,7 @@ object PhoneToolExecutor {
         // the Accessibility tree before every command, even phone.observe itself.
         val precisionCandidate = mutating && request.tool == "phone.swipe" &&
             com.cyclone.mobile.gesture.driver91.Driver91Foreground.selected(request.params)
+        val readAt = DeviceState.uiGeneration()
         val live = if (!mutating || precisionCandidate) null else service?.observe(markFresh = false)
         val before = when {
             !mutating -> null
@@ -655,7 +650,7 @@ object PhoneToolExecutor {
             return finish(request, started, before, before, error = PhoneToolError(PhoneToolErrorCode.DUPLICATE_ACTION, "Duplicate action suppressed"))
         }
 
-        val outcome = runCatching { dispatch(context, request, service, before) }
+        val outcome = runCatching { dispatch(context, request, service, before) { live?.takeIf { DeviceState.uiGeneration() == readAt } } }
             .getOrElse { err ->
                 if (err is PhoneToolException) Outcome(error = err.error)
                 else if (err is EmptySelectorException) Outcome(error = PhoneToolError(PhoneToolErrorCode.INVALID_REQUEST, err.message ?: "empty selector"))
@@ -784,7 +779,9 @@ object PhoneToolExecutor {
     private fun humanizePreference(params: JSONObject): HumanizePreference =
         HumanizePreference.parse(params.optString("humanize").takeIf { params.has("humanize") })
 
-    private fun dispatch(context: Context, request: PhoneToolRequest, service: CycloneAccessibilityService?, before: String?): Outcome {
+    private fun dispatch(context: Context, request: PhoneToolRequest, service: CycloneAccessibilityService?, before: String?,
+        /** The page as it was read for this very action, while nothing on it has moved since. */
+        justRead: () -> UiSnapshot? = { null }): Outcome {
         val p = request.params
         val humanize = if (request.tool in humanizeAwareTools) humanizePreference(p) else HumanizePreference.AUTO
         return when (request.tool) {
@@ -858,7 +855,7 @@ object PhoneToolExecutor {
                 HandGestureTools.facts(trace).let { facts -> facts.keys().forEach { evidence.put(it, facts.get(it)) } }
                 attachGestureEvidence(outcome, evidence)
             }
-            "phone.scroll" -> foregroundScroll(service, request, before, humanize)
+            "phone.scroll" -> foregroundScroll(service, request, before, humanize, justRead)
             "phone.swipe" -> {
                 if (com.cyclone.mobile.gesture.driver91.Driver91Foreground.selected(p)) {
                     // New in-process path. Even a rejected/uncertain gesture must never fall back to another stroke.
@@ -1090,20 +1087,31 @@ object PhoneToolExecutor {
         return com.cyclone.mobile.gesture.GestureBounds(0f, 0f, metrics.widthPixels.toFloat(), metrics.heightPixels.toFloat())
     }
 
+    /** The thumb's movement for this scroll, chosen by what is known of the list; remembered until the page has been seen again. */
     private fun naturalScrollPlan(
         service: CycloneAccessibilityService,
         snapshot: UiSnapshot,
         node: UiNodeSnapshot,
         forward: Boolean,
         humanize: HumanizePreference,
-        commandId: String?,
+        request: PhoneToolRequest,
+        viewport: com.cyclone.mobile.gesture.GestureBounds,
+        kind: String,
     ): com.cyclone.mobile.gesture.PlannedSwipe? {
         if (!com.cyclone.mobile.gesture.Hands.style.natural || humanize == HumanizePreference.OFF) return null
-        val seed = com.cyclone.mobile.gesture.HumanGestureSeed.derive(commandId, "natural_scroll", System.nanoTime())
-        return com.cyclone.mobile.gesture.NaturalScroll.plan(
-            snapshot, node, forward, com.cyclone.mobile.gesture.Hands.style, humanize, foregroundViewport(service),
-            com.cyclone.mobile.gesture.Hands.handedness, com.cyclone.mobile.gesture.SeededGestureRng(seed),
-        )
+        val seed = com.cyclone.mobile.gesture.HumanGestureSeed.derive(request.commandId, kind, System.nanoTime())
+        val key = com.cyclone.mobile.gesture.ScrollFeelBook.key(snapshot.packageName, node.resourceId, node.className)
+        val feel = com.cyclone.mobile.gesture.ScrollFeelBook.of(service, key)
+        val purpose = com.cyclone.mobile.gesture.ScrollPurpose.parse(request.params.optString("purpose")) ?: com.cyclone.mobile.gesture.ScrollPurpose.READ
+        val density = service.resources.displayMetrics.density
+        val planned = com.cyclone.mobile.gesture.NaturalScroll.plan(
+            snapshot, node, forward, com.cyclone.mobile.gesture.Hands.style, humanize, viewport,
+            com.cyclone.mobile.gesture.Hands.handedness, com.cyclone.mobile.gesture.SeededGestureRng(seed), feel, purpose, density,
+        ) ?: return null
+        val (top, bottom) = com.cyclone.mobile.gesture.NaturalScroll.visible(snapshot, node.bounds)
+        com.cyclone.mobile.gesture.ScrollSense.played(request.commandId,
+            com.cyclone.mobile.gesture.ScrollSense.Played(key, purpose, planned, top, bottom, density, feel, node.path, forward))
+        return planned.swipe
     }
 
     private fun swipeIntentError(request: PhoneToolRequest): String? =
@@ -1138,8 +1146,18 @@ object PhoneToolExecutor {
         request: PhoneToolRequest,
         before: String?,
         humanize: HumanizePreference,
+        justRead: () -> UiSnapshot? = { null },
     ): Outcome {
         val p = request.params
+        // To words further down (or up) a web page: the browser brings them into sight itself. Nothing is pressed.
+        p.optString("toText").takeIf { it.isNotBlank() }?.let { words ->
+            var there = false
+            val outcome = actionWithConfirmation(service, JSONObject(p.toString()).put("retries", 0).let { request.copy(params = it) }, before) {
+                service?.bringIntoSight(words).also { there = it == true } == true
+            }
+            return if (there || service == null || outcome.error?.code != PhoneToolErrorCode.ACTION_FAILED) outcome
+                else outcome.copy(error = PhoneToolError(outcome.error.code, "Not further along this page either.", plain = true))
+        }
         var semanticSucceeded = false
         var naturalScrolled = false
         var fallbackAttempted = false
@@ -1150,7 +1168,7 @@ object PhoneToolExecutor {
         val outcome = actionWithConfirmation(service, request, before) {
             val s = service ?: return@actionWithConfirmation false
             val forward = p.optString("direction", "forward") != "backward"
-            val snapshot = s.observe(markFresh = false)
+            val snapshot = justRead() ?: s.observe(markFresh = false)
             area = com.cyclone.mobile.gesture.ScrollTarget.choose(snapshot, scrollSelector(p), forward)
             val node = area?.node
             if (node == null) {
@@ -1164,6 +1182,14 @@ object PhoneToolExecutor {
                 fallbackAttempted = true
                 byThumb = true
                 val from = if (forward) page.bottom else page.top
+                val whole = UiNodeSnapshot("page", "", null, emptyList(), 0, -1, "page", "", "", "", "", page, false, false, false, true, true,
+                    false, false, false, false, false, true, emptyList())
+                naturalScrollPlan(s, snapshot, whole, forward, humanize, request, foregroundViewport(s), "page_scroll")?.let { planned ->
+                    s.guardPoint("phone.swipe", planned.start.x, planned.start.y)
+                    naturalScrolled = true
+                    return@actionWithConfirmation s.swipe(planned.start.x, planned.start.y, planned.end.x, planned.end.y,
+                        planned.durationMs, humanize, request.commandId, planned.ending, RuntimeGestureKind.SCROLL, lift = planned.lift)
+                }
                 s.guardPoint("phone.swipe", page.centerX.toFloat(), from.toFloat())
                 return@actionWithConfirmation s.swipe(page.centerX.toFloat(), from.toFloat(), page.centerX.toFloat(),
                     (if (forward) page.top else page.bottom).toFloat(), 380L, humanize, request.commandId)
@@ -1176,11 +1202,11 @@ object PhoneToolExecutor {
             }
             // Plan 52: with Natural hands, a large upright list is scrolled by the thumb. The channel is chosen here,
             // before acting; a thumb scroll that changes nothing is not followed by a semantic one.
-            naturalScrollPlan(s, snapshot, node, forward, humanize, request.commandId)?.let { planned ->
+            naturalScrollPlan(s, snapshot, node, forward, humanize, request, foregroundViewport(s), "natural_scroll")?.let { planned ->
                 naturalScrolled = true
                 return@actionWithConfirmation s.swipe(
                     planned.start.x, planned.start.y, planned.end.x, planned.end.y,
-                    planned.durationMs, humanize, request.commandId, planned.ending, RuntimeGestureKind.SCROLL,
+                    planned.durationMs, humanize, request.commandId, planned.ending, RuntimeGestureKind.SCROLL, lift = planned.lift,
                 )
             }
             // The same area on every channel, found back by its place on the page.
@@ -1224,6 +1250,7 @@ object PhoneToolExecutor {
             correctedOrRejected = fallbackUnavailableReason != null || (fallbackAttempted && outcome.error != null),
             reason = fallbackUnavailableReason ?: trace?.reason,
         )
+        if (naturalScrolled) com.cyclone.mobile.gesture.ScrollSense.last(request.commandId)?.let { evidence.put("scroll", it.toJson()) }
         if (byThumb) evidence.put("scrollArea", JSONObject().put("chosenBy", "page_by_thumb"))
         area?.let { evidence.put("scrollArea", JSONObject().put("chosenBy", it.chosenBy).put("path", it.node.path).put("resourceId", it.node.resourceId)) }
         // Said plainly, so an agent stops scrolling instead of trying again.
@@ -1496,7 +1523,11 @@ object PhoneToolExecutor {
         // and the extra reading here told nobody anything and were a third of the time of every move.
         if (tool != null && params.optBoolean("callerSettles", false) && params.optJSONObject("expect") == null) {
             val waited = if (com.cyclone.mobile.gateway.GatewayV33ActionAdapter.waitsForItsPage(tool)) 0L
-                else com.cyclone.mobile.record.StepClock.time("own_wait") { FastPathLoop.comeToRest({ System.currentTimeMillis() - DeviceState.lastUiEventAtMs }) }
+                else com.cyclone.mobile.record.StepClock.time("own_wait") {
+                    val quiet = { System.currentTimeMillis() - DeviceState.lastUiEventAtMs }
+                    if (tool == "phone.scroll") FastPathLoop.comeToRest(quiet, atMostMs = FastPathLoop.ROLL_AT_MOST_MS, quietMs = FastPathLoop.ROLL_QUIET_MS)
+                    else FastPathLoop.comeToRest(quiet)
+                }
             return null to FastPathSettleResult(changed = null, verified = false, observations = 0, elapsedMs = waited, warning = null, afterFingerprint = null)
         }
         var lastSnapshot: UiSnapshot? = null

@@ -132,6 +132,8 @@ data class AgentStateDelta(
      * by itself, so a tap on Profile that did nothing was reported done (field test 143).
      */
     val screenProof: String? = null,
+    /** How far a scroll brought the page, in one short sentence; null when it can't be told. */
+    val moved: String? = null,
 )
 
 data class AgentLearningResult(

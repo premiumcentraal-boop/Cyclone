@@ -238,6 +238,8 @@ object HumanGestureDispatch {
         ending: StrokeEnding? = null,
         /** Plan 52 run 6: the path family the caller asked for (swipe `style`); null lets the planner choose. */
         shape: StrokeShape? = null,
+        /** Where in its curve a flick is cut off; null lets the planner choose. */
+        lift: Double? = null,
     ): Boolean {
         val profile = HumanGestureRuntimePolicy.resolve(preference, kind)
         if (profile == HumanizeProfile.OFF) {
@@ -248,7 +250,7 @@ object HumanGestureDispatch {
         val viewport = viewportBounds ?: viewport(service)
         val ordinal = localOrdinal.incrementAndGet()
         if (Hands.style.natural) {
-            return naturalSwipe(service, x1, y1, x2, y2, durationMs, profile, kind, commandId, displayId, viewport, ending, ordinal, shape)
+            return naturalSwipe(service, x1, y1, x2, y2, durationMs, profile, kind, commandId, displayId, viewport, ending, ordinal, shape, lift)
         }
         val plan = runCatching {
             HumanGestureEngine.planSwipe(
@@ -339,6 +341,7 @@ object HumanGestureDispatch {
         ending: StrokeEnding?,
         ordinal: Long,
         shape: StrokeShape?,
+        lift: Double?,
     ): Boolean {
         val bounded = durationMs.coerceIn(70L, 3_000L)
         val resolvedEnding = ending ?: if (bounded >= 600L) StrokeEnding.GLIDE else StrokeEnding.FLICK
@@ -354,6 +357,7 @@ object HumanGestureDispatch {
                 handedness = Hands.handedness,
                 rng = SeededGestureRng(seed),
                 preferredShape = shape,
+                lift = lift,
             )
         }.getOrElse {
             return record(commandId, HumanGestureDispatchTrace(profile, "plan_rejected", 0L, false, it.message, displayId))

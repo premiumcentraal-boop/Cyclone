@@ -76,6 +76,7 @@ object PortableSettings {
         never("cyclone_hive_v1", "The hive key (plan 59): kept in Main only"),
         never("cyclone_codes", "Codes"),
         never("cyclone_visual_auto_v2", "Measured visual slowdown belongs to this phone"),
+        never("cyclone_scroll_feel", "How lists answer a finger on this screen; learned again in a few scrolls"),
         never("cyclone_sealed_leases", "Sealed leases"),
         never("cyclone_gateway_trust_v33", "PC pairing"),
         never("cyclone_pc_gateway_v293", "PC sessions"),

@@ -69,6 +69,8 @@ data class PlannedSwipe(
     val ending: StrokeEnding,
     /** Plan 52 run 6: the path family the caller asked for (`style`), or null for the planner's own choice. */
     val shape: StrokeShape? = null,
+    /** Where in its curve a flick is cut off, which sets the speed at lift-off; null lets the planner choose. */
+    val lift: Double? = null,
 )
 
 /**

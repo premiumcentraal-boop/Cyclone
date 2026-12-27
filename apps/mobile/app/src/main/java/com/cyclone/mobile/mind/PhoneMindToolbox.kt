@@ -1009,11 +1009,18 @@ class PhoneMindToolbox(
         if (query.isBlank()) return MindToolResult.error("query is required.")
         val first = findOnce(query)
         if (!scroll || first.ok == false || !first.text.startsWith("Nothing matching")) return first
+        // A web page can be asked for the words wherever they are, so it isn't leafed through.
+        if ((screen?.pageEvidence?.optInt("pastTheEdge") ?: 0) > 0) {
+            if (act("phone.scroll", JSONObject().put("direction", "forward").put("toText", query), "Went to \"$query\" on this page").ok) {
+                val there = findOnce(query)
+                if (!there.text.startsWith("Nothing matching")) return there.copy(text = "Found further along the page; it is on the screen now.\n" + there.text)
+            }
+        }
         // Alpha 92: the row is often just below the fold (About phone › Android version). Look further down the page,
         // a few screens at most, before telling the model it isn't there.
         repeat(FIND_SCROLLS) { page ->
-            val moved = act("phone.scroll", JSONObject().put("direction", "forward"), "Scrolled down to look for \"$query\"")
-            if (!moved.ok || !moved.changedScreen) {
+            val moved = act("phone.scroll", JSONObject().put("direction", "forward").put("purpose", "search"), "Scrolled down to look for \"$query\"")
+            if (!moved.ok || !moved.changedScreen || com.cyclone.mobile.gesture.ScrollSense.STILL in moved.text) {
                 return MindToolResult("Nothing matching \"$query\" on this screen, even after scrolling to the end " +
                     "(${page + 1} scroll${if (page == 0) "" else "s"}). Try other words, or screen_look.", "find \"$query\": nothing after scrolling")
             }
@@ -1267,6 +1274,11 @@ class PhoneMindToolbox(
         if (direction !in setOf("down", "up")) return MindToolResult.error("direction must be down or up.")
         val params = JSONObject().put("direction", if (direction == "down") "forward" else "backward")
         var label = "Scrolled $direction"
+        when (val distance = arguments.optString("distance").lowercase()) {
+            "" -> {}
+            "short", "page", "far" -> { params.put("purpose", distance); if (distance != "page") label += if (distance == "short") " a little" else " far" }
+            else -> return MindToolResult.error("distance must be short, page or far.")
+        }
         if (arguments.optString("ref").isNotBlank()) {
             val (ref, error) = target(arguments)
             if (ref == null) return error!!
@@ -1613,6 +1625,7 @@ class PhoneMindToolbox(
                     "before sending."
             tool == "phone.type" && message.orEmpty().contains("TYPE_METHOD=paste") -> "$done (pasted)."
             tool == "phone.type" -> "$done."
+            envelope.delta.moved != null -> "$done. ${envelope.delta.moved}"
             envelope.delta.screenProof != null -> "$done. The screen changed."
             // Alpha 144: a feed that moves by itself is not the action working; the model must not take it as proof.
             envelope.pageChanged -> "$done$SAME_SCREEN"

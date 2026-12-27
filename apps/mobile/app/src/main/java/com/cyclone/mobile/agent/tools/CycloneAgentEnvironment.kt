@@ -609,7 +609,13 @@ class CycloneAgentEnvironment internal constructor(
             )
         }
 
-        val delta = stateDelta(before, after, verification)
+        // What the thumb's movement did to the page corrects the feel for that list and is told with the result.
+        val felt = if (tool != "phone.scroll" || !androidExecutionOk || after == null) null else runCatching {
+            fun nodes(of: GatewayObservation) = of.payload.optJSONObject("rawAccessibility")?.optJSONArray("nodes")
+            com.cyclone.mobile.gesture.ScrollSense.felt(requestId, nodes(before), nodes(after))
+        }.getOrNull()
+        felt?.let { com.cyclone.mobile.record.StepClock.say("scrolled", it.toJson()) }
+        val delta = stateDelta(before, after, verification).let { if (felt == null) it else it.copy(moved = felt.words()) }
         val envelope = AgentActionEnvelope(
             tool = tool,
             goal = effectiveGoal,

@@ -382,6 +382,7 @@ internal object GatewayObservationAdapter {
                 .put("currentControls", page.controls.size).put("learnedControls", learned.controls.size))
             .put("captureEndMonotonicMs", captureEnd).put("captureDurationMs", captureEnd - captureStart)
             .put("captureWidth", snapshot.screenWidth).put("captureHeight", snapshot.screenHeight)
+            .put("pastTheEdge", snapshot.pastTheEdge)
             .put("imageState", "unavailable")
         boundedPageEvidence.put("windowSignature", captured.surface.windowSignature)
             .put("rotation", captured.surface.rotation).put("semanticRevision", captured.surface.revision)

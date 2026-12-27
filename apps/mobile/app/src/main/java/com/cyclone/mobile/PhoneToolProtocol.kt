@@ -117,6 +117,8 @@ data class UiSnapshot(
     val controller: String,
     val windows: List<UiWindowSnapshot>,
     val nodes: List<UiNodeSnapshot>,
+    /** Items of a web page this reading left out because they were scrolled away ([PastTheEdge]). */
+    val pastTheEdge: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("package", packageName ?: JSONObject.NULL)
@@ -124,6 +126,7 @@ data class UiSnapshot(
         .put("screen", JSONObject().put("width", screenWidth).put("height", screenHeight))
         .put("timestampMs", timestampMs)
         .put("fingerprint", fingerprint)
+        .also { if (pastTheEdge > 0) it.put("pastTheEdge", pastTheEdge) }
         .put("controller", controller)
         .put("windows", JSONArray().also { array -> windows.forEach { array.put(it.toJson()) } })
         .put("nodes", JSONArray().also { array -> nodes.forEach { array.put(it.toJson()) } })

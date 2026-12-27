@@ -97,14 +97,14 @@ class TouchFirstTest {
         val planned = NaturalScroll.plan(snapshot(list), list, true, HandsStyle.NATURAL, HumanizePreference.AUTO, screen,
             Handedness.RIGHT, SeededGestureRng(4L))
         assertNotNull(planned)
-        assertTrue("forward means the finger moves up", planned!!.end.y < planned.start.y)
+        assertTrue("forward means the finger moves up", planned!!.swipe.end.y < planned.swipe.start.y)
         assertNull(NaturalScroll.plan(snapshot(list), list, true, HandsStyle.PRECISE, HumanizePreference.AUTO, screen,
             Handedness.RIGHT, SeededGestureRng(4L)))
         // A carousel across the whole lower part of the list: starts there are refused, so a start must land above it.
         val carousel = node("w1/0/1/5", UiBounds(0, 900, 1080, 2200), scrollable = true)
         repeat(50) { seed ->
             NaturalScroll.plan(snapshot(list, carousel), list, true, HandsStyle.NATURAL, HumanizePreference.AUTO, screen,
-                Handedness.RIGHT, SeededGestureRng(seed.toLong()))?.let { assertTrue(it.start.y < 900f) }
+                Handedness.RIGHT, SeededGestureRng(seed.toLong()))?.let { assertTrue(it.swipe.start.y < 900f) }
         }
         val sideways = node("w1/0/8", UiBounds(0, 1000, 1080, 1300), scrollable = true)
         assertNull("a short wide strip is a carousel: semantic", NaturalScroll.plan(snapshot(sideways), sideways, true,

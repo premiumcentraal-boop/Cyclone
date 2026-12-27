@@ -114,6 +114,8 @@ class CycloneAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val PASTE_SETTLE_MS = 150L
+        /** How long a web page is searched for words past the edge. */
+        private const val SEEK_MS = 8_000L
         private const val SHOT_SPACING_MS = 340L
         /** Alpha 93: the wait before a typed field is read back a second time. */
         private const val TYPE_SETTLE_MS = 150L
@@ -350,7 +352,8 @@ class CycloneAccessibilityService : AccessibilityService() {
         guidedOverlay = null
     }
 
-    fun observe(markFresh: Boolean = true): UiSnapshot {
+    /** [whole] also reads what was scrolled past the edge of a web page ([PastTheEdge]): for a check that must know every field. */
+    fun observe(markFresh: Boolean = true, whole: Boolean = false): UiSnapshot {
         if (markFresh) waitForUiQuiet()
         var root = preferredForegroundRoot()
         // A focused Ask window can make Android's permission-dialog root unreadable. Yield only
@@ -360,26 +363,27 @@ class CycloneAccessibilityService : AccessibilityService() {
             com.cyclone.mobile.secrets.SecretsCardRuntime.state.value?.visible != true) {
             // Rare (an unreadable host, e.g. a permission dialog): this one still hides, to be sure the read works.
             return com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough.withHostPassthrough {
-                observe(markFresh)
+                observe(markFresh, whole)
             }
         }
+        val past = if (whole) null else Past()
         val metrics = resources.displayMetrics
         val nodes = mutableListOf<UiNodeSnapshot>()
         val consumedWindows = mutableSetOf<Int>()
         root?.let { first ->
-            collectNode(first, "0", null, 0, nodes)
+            collectNode(first, "0", null, 0, nodes, past = past)
             // Android hands out its stored copy of a page until the app reports a change. A page that was read in the moment it
             // was still empty, of an app that reports nothing, stayed empty for as long as it was open. Then the copy is dropped.
             if (com.cyclone.mobile.agent.SemanticCaptureBoundary.tellsNothing(nodes) && clearCache()) preferredForegroundRoot()?.let { again ->
                 val had = nodes.size
                 nodes.clear()
-                collectNode(again, "0", null, 0, nodes)
+                collectNode(again, "0", null, 0, nodes, past = past)
                 root = again
                 com.cyclone.mobile.record.StepClock.say("reread", "$had -> ${nodes.size}")
             }
             consumedWindows += (root ?: first).windowId
         }
-        includeSiblingApplicationWindows(nodes, consumedWindows, root?.packageName?.toString().orEmpty())
+        includeSiblingApplicationWindows(nodes, consumedWindows, root?.packageName?.toString().orEmpty(), past)
         val folded = AccessibilityRoles.foldTalkBackHosts(nodes)
         nodes.clear()
         nodes.addAll(folded)
@@ -414,7 +418,9 @@ class CycloneAccessibilityService : AccessibilityService() {
             controller = DeviceState.controller.name.lowercase(),
             windows = windowsSnapshot,
             nodes = nodes,
+            pastTheEdge = past?.left ?: 0,
         )
+        past?.left?.takeIf { it > 0 }?.let { com.cyclone.mobile.record.StepClock.say("past_the_edge", it) }
         if (markFresh) {
             DeviceState.markObserved()
             TraceField.observed(fingerprint)
@@ -482,8 +488,8 @@ class CycloneAccessibilityService : AccessibilityService() {
             val activation = AccessibilityRoles.resolveActivationTarget(snapshot.nodes, snapshotNode)
             val labels = ClickGateIntercept.labelsFor(snapshotNode, activation, selector, packageName = snapshot.packageName)
             val decision = ClickGateIntercept.decide("phone.click", labels, OverlayChromeRuntime.snapshot().state,
-                onlySearches = com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, snapshotNode) ||
-                    com.cyclone.mobile.policy.KeyPad.erases(snapshot.nodes, snapshotNode))
+                onlySearches = holdsForWholePage(snapshot) { com.cyclone.mobile.policy.SearchBar.owns(it, snapshotNode) ||
+                    com.cyclone.mobile.policy.KeyPad.erases(it, snapshotNode) })
             if (!decision.performClick) {
                 if (decision.enterGate && decision.gateClass != null) {
                     OverlayChromeRuntime.enterGate(decision.gateClass)
@@ -587,7 +593,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun includeSiblingApplicationWindows(nodes: MutableList<UiNodeSnapshot>, consumedWindows: MutableSet<Int>, hostPackage: String) {
+    private fun includeSiblingApplicationWindows(nodes: MutableList<UiNodeSnapshot>, consumedWindows: MutableSet<Int>, hostPackage: String, past: Past? = null) {
         // GATE is added separately as bounded synthetic state, never as the animated Compose tree.
         for (window in windowsOnAllDisplays.get(0).orEmpty()) {
             val wroot = window.root ?: continue
@@ -596,7 +602,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             val isWeb = isWebishWindow(window, wroot)
             if (!TaskSurfaceWindows.includeSibling(window.type, pkg, hostPackage)) continue
             if (!OverlayChromeObservation.shouldCollectSiblingWindow(window.type, pkg, isWeb)) continue
-            collectNode(wroot, "w${window.id}/0", null, 0, nodes)
+            collectNode(wroot, "w${window.id}/0", null, 0, nodes, past = past)
             consumedWindows += wroot.windowId
         }
     }
@@ -681,7 +687,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         // A page that is still filling its list of suggestions can move the box between the two looks.
         val (seen, node) = resolveLiveTarget(selector) ?: resolveLiveTarget(selector) ?: return false
         if (!node.isEditable || node.isPassword || !node.isFocused) return false
-        if (com.cyclone.mobile.policy.SearchBar.looksUp(observe(markFresh = false).nodes, seen)) return true
+        if (holdsForWholePage(observe(markFresh = false)) { com.cyclone.mobile.policy.SearchBar.looksUp(it, seen) }) return true
         val method = runCatching { inputMethod }.getOrNull()?.takeIf { it.currentInputStarted } ?: return false
         val info = method.currentInputEditorInfo ?: return false
         return info.packageName == node.packageName?.toString() &&
@@ -692,8 +698,15 @@ class CycloneAccessibilityService : AccessibilityService() {
     fun pressesSearchBar(selector: ElementSelector): Boolean {
         val snapshot = observe(markFresh = false)
         val node = SelectorEngine.resolve(snapshot, selector, 1).firstOrNull()?.node ?: return false
-        return com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, node) || com.cyclone.mobile.policy.KeyPad.erases(snapshot.nodes, node)
+        return holdsForWholePage(snapshot) { com.cyclone.mobile.policy.SearchBar.owns(it, node) || com.cyclone.mobile.policy.KeyPad.erases(it, node) }
     }
+
+    /**
+     * An approval is only left out when the whole page agrees. A quick reading leaves out what was scrolled away, and a form's
+     * other fields can be there, so its "this only searches" is asked again of everything the page holds.
+     */
+    private fun holdsForWholePage(snapshot: UiSnapshot, holds: (List<UiNodeSnapshot>) -> Boolean): Boolean =
+        holds(snapshot.nodes) && (snapshot.pastTheEdge == 0 || holds(observe(markFresh = false, whole = true).nodes))
 
     /** Presses the keyboard action key (Enter, Search, Go) on the grounded editable field. */
     fun imeEnter(selector: ElementSelector): Boolean {
@@ -1039,6 +1052,37 @@ class CycloneAccessibilityService : AccessibilityService() {
         return node.performAction(action)
     }
 
+    /**
+     * Words of a web page that are past the edge: the browser itself brings them into sight, however far away. A heading goes
+     * before a line that only mentions them. False when the page doesn't hold them; it was then read to its end, or for as
+     * long as a person would wait.
+     */
+    fun bringIntoSight(words: String): Boolean {
+        if (!agentCanAct()) return false
+        val wanted = words.trim().lowercase().replace(Regex("\\s+"), " ").ifBlank { return false }
+        val until = android.os.SystemClock.uptimeMillis() + SEEK_MS
+        var best: AccessibilityNodeInfo? = null
+        var worth = 0
+        fun look(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 40 || worth == PastTheEdge.HEADING || android.os.SystemClock.uptimeMillis() > until) return
+            val said = if (node.isEditable || node.isPassword) "" else (node.text ?: node.contentDescription)?.toString().orEmpty().trim().lowercase()
+            if (said.isNotEmpty()) {
+                val about = node.extras
+                val role = about?.getCharSequence(PastTheEdge.ROLE)?.toString()
+                val fits = PastTheEdge.worth(said, role, wanted)
+                if (fits > worth && about != null) {
+                    val at = Rect().also { node.getBoundsInScreen(it) }.let { UiBounds(it.left, it.top, it.right, it.bottom) }
+                    if (PastTheEdge.gone(at, PastTheEdge.real(at) { key -> if (about.containsKey(key)) about.getInt(key) else null })) { worth = fits; best = node }
+                }
+                // Its own words are all there is to it.
+                if (PastTheEdge.words(role)) return
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { look(it, depth + 1) }
+        }
+        preferredForegroundRoot()?.let { look(it, 0) }
+        return best?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id) == true
+    }
+
     fun tap(
         x: Float,
         y: Float,
@@ -1080,7 +1124,8 @@ class CycloneAccessibilityService : AccessibilityService() {
         val labels = ClickGateIntercept.labelsAtPoint(snapshot.nodes, x.toInt(), y.toInt(), snapshot.windows)
         val touched = ClickGateIntercept.touchAt(snapshot.nodes, x.toInt(), y.toInt(), snapshot.windows)?.control
         val decision = ClickGateIntercept.decide(action, labels, OverlayChromeRuntime.snapshot().state,
-            onlySearches = touched != null && (com.cyclone.mobile.policy.SearchBar.owns(snapshot.nodes, touched) || com.cyclone.mobile.policy.KeyPad.erases(snapshot.nodes, touched)))
+            onlySearches = touched != null && holdsForWholePage(snapshot) { com.cyclone.mobile.policy.SearchBar.owns(it, touched) ||
+                com.cyclone.mobile.policy.KeyPad.erases(it, touched) })
         if (!decision.performClick) {
             if (decision.enterGate && decision.gateClass != null) OverlayChromeRuntime.enterGate(decision.gateClass)
             throw GateBlockedException(decision.gateClass)
@@ -1118,6 +1163,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         ending: com.cyclone.mobile.gesture.StrokeEnding? = null,
         kind: RuntimeGestureKind = RuntimeGestureKind.SWIPE,
         shape: com.cyclone.mobile.gesture.StrokeShape? = null,
+        lift: Double? = null,
     ): Boolean {
         if (!agentCanAct()) return false
         TraceField.acted(TraceActKind.SCROLL, (x1 + x2) / 2f, (y1 + y2) / 2f, x2 - x1, y2 - y1)
@@ -1133,6 +1179,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             commandId = commandId,
             ending = ending,
             shape = shape,
+            lift = lift,
         )
     }
 
@@ -1350,7 +1397,7 @@ class CycloneAccessibilityService : AccessibilityService() {
     }
 
     private fun collectNode(node: AccessibilityNodeInfo, path: String, parentId: String?, depth: Int, out: MutableList<UiNodeSnapshot>, parentClassName: String = "",
-        known: Pair<UiBounds, String>? = null) {
+        known: Pair<UiBounds, String>? = null, past: Past? = null) {
         if (depth > 40 || out.size >= 2500) return
         fun place(of: AccessibilityNodeInfo, at: String): Pair<UiBounds, String> {
             val rect = Rect().also { of.getBoundsInScreen(it) }
@@ -1359,7 +1406,10 @@ class CycloneAccessibilityService : AccessibilityService() {
         }
         val (bounds, id) = known ?: place(node, path)
         // Driver 9.2: every item is fetched and named once; before, once as somebody's child and once more as itself.
-        val children = (0 until node.childCount).mapNotNull { i -> node.getChild(i)?.let { child -> Triple("$path/$i", child, place(child, "$path/$i")) } }
+        val children = (0 until node.childCount).mapNotNull { i -> node.getChild(i)?.let { child ->
+            val placed = place(child, "$path/$i")
+            if (past != null && past.leaves(child, placed.first)) null else Triple("$path/$i", child, placed)
+        } }
         val childIds = children.map { it.third.second }
         val password = node.isPassword
         val sensitive = isSensitiveEditable(node)
@@ -1382,7 +1432,20 @@ class CycloneAccessibilityService : AccessibilityService() {
             hint = if (node.isEditable && !sensitive) node.hintText?.toString().orEmpty().take(120) else "",
         )
         val selfClass = node.className?.toString().orEmpty()
-        children.forEach { (at, child, placed) -> collectNode(child, at, id, depth + 1, out, selfClass, placed) }
+        children.forEach { (at, child, placed) -> collectNode(child, at, id, depth + 1, out, selfClass, placed, past) }
+    }
+
+    /** What one reading leaves out because it was scrolled away, and how much that was. */
+    private class Past {
+        var left = 0; private set
+        fun leaves(node: AccessibilityNodeInfo, bounds: UiBounds): Boolean {
+            if (bounds.width > 0 && bounds.height > 0 || node.isEditable || node.isFocused || node.isScrollable) return false
+            val about = node.extras ?: return false
+            val real = PastTheEdge.real(bounds) { key -> if (about.containsKey(key)) about.getInt(key) else null }
+            if (!PastTheEdge.gone(bounds, real) || !PastTheEdge.closed(about.getCharSequence(PastTheEdge.ROLE)?.toString(), node.childCount)) return false
+            left++
+            return true
+        }
     }
 
     private fun accessibilityActionNames(node: AccessibilityNodeInfo): List<String> = node.actionList.orEmpty().map { action ->
