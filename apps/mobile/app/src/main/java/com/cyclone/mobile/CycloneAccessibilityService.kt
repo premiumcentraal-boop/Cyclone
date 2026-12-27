@@ -701,10 +701,17 @@ class CycloneAccessibilityService : AccessibilityService() {
         val (seen, node) = resolveLiveTarget(selector) ?: resolveLiveTarget(selector) ?: return false
         if (!node.isEditable || node.isPassword || !node.isFocused) return false
         if (holdsForWholePage(observe(markFresh = false)) { com.cyclone.mobile.policy.SearchBar.looksUp(it, seen) }) return true
-        val method = runCatching { inputMethod }.getOrNull()?.takeIf { it.currentInputStarted } ?: return false
-        val info = method.currentInputEditorInfo ?: return false
-        return info.packageName == node.packageName?.toString() &&
-            (info.imeOptions and android.view.inputmethod.EditorInfo.IME_MASK_ACTION) == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        return com.cyclone.mobile.policy.EnterKey.searches(
+            app = node.packageName?.toString() ?: return false,
+            told = {
+                runCatching { inputMethod }.getOrNull()?.takeIf { it.currentInputStarted }?.currentInputEditorInfo?.let {
+                    com.cyclone.mobile.policy.EnterKey.Told(it.packageName, (it.imeOptions and
+                        android.view.inputmethod.EditorInfo.IME_MASK_ACTION) == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)
+                }
+            },
+            // The cursor must still be in this box when the app answers, not in one that opened in the meantime.
+            steppedBack = { hear -> com.cyclone.mobile.ui.overlay.OverlayGesturePassthrough.withHostFocus { hear() && node.refresh() && node.isFocused } },
+        )
     }
 
     /** This control is the arrow or the cross of the one search or address bar on its page. */

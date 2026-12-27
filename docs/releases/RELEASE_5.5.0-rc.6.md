@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC5 (554), Driver 9.7
+# Cyclone 5.5.0 RC6 (555), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -20,7 +20,8 @@ name.
   for the home screen applied there, and the card of a Settings task showed another app's icon.
 - **Enter in a search box asks nothing, also in newer apps.** Many apps draw "Search apps" inside the box, and it is gone as soon as
   something is typed. Cyclone then took Enter for sending a message and waited for a yes. It now remembers what the empty box asked
-  for, for that box, in that window and place only. A message still asks.
+  for, for that box, in that window and place only. And it hears what the app itself calls the key: Cyclone's own bar had the
+  keyboard, so an app's "search" never reached it. A message still asks.
 - **A refusal says what is wrong.** "No text box has the focus" was told as "the element disappeared".
 
 ## A right answer once
