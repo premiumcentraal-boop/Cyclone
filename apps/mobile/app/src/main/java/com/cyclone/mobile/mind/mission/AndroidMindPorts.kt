@@ -420,6 +420,9 @@ internal class AndroidMindOwner(
         onHuman(instruction)
         OverlayChromeRuntime.missionHandoff(asked = true)
         val started = System.currentTimeMillis()
+        // Asked for because of Android's own question: once that is gone the owner has answered it, and nobody needs to press "I'm done".
+        val question = com.cyclone.mobile.AndroidAsks.shown
+        var goneAt = 0L
         try {
             // Give the owner a moment to take the phone before the controller state can count as "handed back".
             Thread.sleep(1_500)
@@ -434,6 +437,15 @@ internal class AndroidMindOwner(
                 if (DeviceState.controller == DeviceState.Controller.AGENT) {
                     OverlayChromeRuntime.missionWorking(overlaySession)
                     return MindOwnerReply(true, waitedMs = waited)
+                }
+                if (question != null) {
+                    if (com.cyclone.mobile.CycloneAccessibilityService.instance?.stands(question.windowId) != false) goneAt = 0L
+                    else if (goneAt == 0L) goneAt = System.currentTimeMillis()
+                    else if (System.currentTimeMillis() - goneAt >= ANSWERED_MS) {
+                        OverlayChromeRuntime.missionHandBack()
+                        OverlayChromeRuntime.missionWorking(overlaySession)
+                        return MindOwnerReply(true, "answered Android's question", waited)
+                    }
                 }
                 if (cancelled() || waited > timeoutMs) return MindOwnerReply(false, waitedMs = waited)
                 Thread.sleep(POLL_MS)
@@ -485,5 +497,7 @@ internal class AndroidMindOwner(
 
     private companion object {
         const val POLL_MS = 300L
+        /** A question that made way for the next one is not an answer yet. */
+        const val ANSWERED_MS = 900L
     }
 }

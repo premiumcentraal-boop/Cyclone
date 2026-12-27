@@ -399,6 +399,8 @@ class CycloneAccessibilityService : AccessibilityService() {
                 bounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom),
             )
         }).filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.toMutableList()
+        val asked = AndroidAsks.find(windowsSnapshot, root == null && nodes.isEmpty(), metrics.widthPixels, metrics.heightPixels)
+        AndroidAsks.shown = asked
         OverlayChromeObservation.appendChrome(
             nodes,
             windowsSnapshot,
@@ -419,7 +421,9 @@ class CycloneAccessibilityService : AccessibilityService() {
             windows = windowsSnapshot,
             nodes = nodes,
             pastTheEdge = past?.left ?: 0,
+            androidAsks = asked?.title,
         )
+        asked?.let { com.cyclone.mobile.record.StepClock.say("android_asks", it.title) }
         past?.left?.takeIf { it > 0 }?.let { com.cyclone.mobile.record.StepClock.say("past_the_edge", it) }
         if (markFresh) {
             DeviceState.markObserved()
@@ -641,6 +645,9 @@ class CycloneAccessibilityService : AccessibilityService() {
         // OEM fallback only when enumeration is unavailable. Never use Cyclone's untyped overlay root.
         return active?.takeIf { listed.isEmpty() && !it.packageName.isNullOrBlank() && it.packageName?.toString() !in setOf("com.cyclone.mobile", "com.android.systemui") }
     }
+
+    /** Whether this window is still on the screen; only the list of windows is asked. */
+    fun stands(windowId: Int): Boolean = runCatching { windowsOnAllDisplays.get(0).orEmpty().any { it.id == windowId } }.getOrDefault(true)
 
     internal fun foregroundTaskWindowId(): Int? = preferredForegroundRoot()?.windowId
 

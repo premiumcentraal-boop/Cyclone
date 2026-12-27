@@ -383,6 +383,7 @@ internal object GatewayObservationAdapter {
             .put("captureEndMonotonicMs", captureEnd).put("captureDurationMs", captureEnd - captureStart)
             .put("captureWidth", snapshot.screenWidth).put("captureHeight", snapshot.screenHeight)
             .put("pastTheEdge", snapshot.pastTheEdge)
+            .apply { snapshot.androidAsks?.let { put("androidAsks", it) } }
             .put("imageState", "unavailable")
         boundedPageEvidence.put("windowSignature", captured.surface.windowSignature)
             .put("rotation", captured.surface.rotation).put("semanticRevision", captured.surface.revision)

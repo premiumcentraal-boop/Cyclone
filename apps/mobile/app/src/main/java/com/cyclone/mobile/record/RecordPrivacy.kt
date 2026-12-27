@@ -104,7 +104,7 @@ internal object RecordPrivacy {
 
     /** Every string in [value], with anything that looks like a secret or a code taken out. */
     fun scrub(value: Any?): Any = when (value) {
-        is String -> MindRedaction.scrubText(value)
+        is String -> MindRedaction.forRecord(value)
         is JSONObject -> JSONObject().also { out -> value.keys().forEach { out.put(it, scrub(value.opt(it))) } }
         is JSONArray -> JSONArray().also { out -> for (i in 0 until value.length()) out.put(scrub(value.opt(i))) }
         null -> JSONObject.NULL

@@ -244,7 +244,12 @@ class PhoneMindToolbox(
     private val seen = SeenText()
 
     /** Where the figures and names of [answer] stood on this run's screens, read by the phone itself. */
-    fun proofOf(answer: String): List<String> = seen.proof(answer).map(com.cyclone.mobile.mind.mission.MindRedaction::scrub)
+    fun proofOf(answer: String): List<String> = seen.proof(answer, asked()).map(com.cyclone.mobile.mind.mission.MindRedaction::scrub)
+
+    /** Every figure the owner is about to be told was read on a screen in this run. */
+    fun readItself(answer: String): Boolean = seen.settles(answer, asked())
+
+    private fun asked(): String = planVersions.goalHistory.joinToString("\n") { it.text }
 
     private var filesTold = 0
     /** A file that just appeared, for the diary: it belongs right after the move that brought it. */
@@ -568,10 +573,10 @@ class PhoneMindToolbox(
         // A read that came with a picture and failed is no reason to know nothing: the text alone will do.
         if (observed.page == null && pictured && !image) observed = StepClock.time("look") { env.observe(goal) }
         // Screens that accessibility cannot describe (games, canvases, some web views) come with a picture right away.
-        val weak = observed.page?.let { !it.treeUseful || env.allControls().ifEmpty { it.controls }.isEmpty() } == true
+        val weak = observed.page?.takeIf { MindScreen.asked(it) == null }?.let { !it.treeUseful || env.allControls().ifEmpty { it.controls }.isEmpty() } == true
         if (!pictured && weak && !crewAtWork) StepClock.time("look") { env.observeWithImage(goal) }.takeIf { it.page != null }?.let { observed = it }
         observed.page?.let { seen ->
-            pictureTells = !weak && !crewAtWork && unnamed(seen)
+            pictureTells = !weak && !crewAtWork && MindScreen.asked(seen) == null && unnamed(seen)
             if (pictureTells && !pictured) StepClock.time("look") { env.observeWithImage(goal) }.takeIf { it.page != null }?.let { observed = it }
         }
         val page = observed.page ?: return MindToolResult(
@@ -645,7 +650,7 @@ class PhoneMindToolbox(
                     value = fieldValues[ref.elementId], driverKey = driverKey, nativeWitness = isNativeWitness,
                     box = bounds?.let { listOf(it.optInt("left"), it.optInt("top"), it.optInt("right"), it.optInt("bottom")) })
             },
-            texts = MindScreen.textLines(page).take(60),
+            texts = listOfNotNull(MindScreen.asked(page)?.let(com.cyclone.mobile.AndroidAsks::words)) + MindScreen.textLines(page).take(60),
             weak = !page.treeUseful || bound.isEmpty(),
             imageDataUrl = shot,
             sensitive = sensitive,
@@ -993,8 +998,8 @@ class PhoneMindToolbox(
         if (hold) params.put("holdMs", POINT_HOLD_MS)
         val layoutBefore = screen?.legacyPage?.let { it.packageName to it.structuralKey }
         val result = act("phone.tap_point", params, (if (hold) "Held" else "Tapped") + " the point ($x, $y) of the screenshot")
-        // The page came back with a new picture: the next point is one of that.
-        if (result.imageDataUrl != null) return result
+        // The page came back with a new picture, or nothing was pressed because Android is asking something.
+        if (result.imageDataUrl != null || screen?.let(MindScreen::asked) != null) return result
         // Points belong to the screenshot they were read from. Alpha 92: while the page's layout is the same (a keypad,
         // a list that didn't move), the screenshot stays valid for the next tap_point instead of costing a new look.
         val layoutAfter = screen?.legacyPage?.let { it.packageName to it.structuralKey }
@@ -1517,6 +1522,12 @@ class PhoneMindToolbox(
                     ?: return finishAction(tool, null, "Not done: ${ref.ref} \"${ref.label}\" is no longer on the screen.", false, 0, false)
                 params.put("elementId", again.elementId)
             }
+        }
+        // Android's own question takes no press from an app, and its answer is the owner's. Looked at again first: it may be answered by now.
+        if (!com.cyclone.mobile.AndroidAsks.mayGoOn(tool) && screen?.let(MindScreen::asked) != null) {
+            env.observe(goal).page?.let(::bind)
+            screen?.let(MindScreen::asked)?.let { return MindToolResult("Not done, nothing was pressed. " + com.cyclone.mobile.AndroidAsks.words(it),
+                "Not done: Android asks: ${it.take(100)}", ok = false) }
         }
         humanPause(tool, ref)
         if (!allowed()) return notAdmitted()

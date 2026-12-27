@@ -32,7 +32,7 @@ class PhoneMindToolboxTest {
     class FakeScreen(val packageName: String, val controls: List<Control>, val text: List<String> = emptyList(),
         val values: Map<String, String> = emptyMap(), val treeUseful: Boolean = true, val shortlist: Int = 36,
         /** Set to give the screen a learned-map identity (legacy page key). */
-        val pageKey: String? = null, val title: String = "")
+        val pageKey: String? = null, val title: String = "", val asks: String? = null)
 
     class FakeEnv(var screen: FakeScreen) : CycloneAgentEnvironmentApi {
         var observations = 0
@@ -70,7 +70,7 @@ class PhoneMindToolboxTest {
                 packageName = screen.packageName, activity = null, pageKey = "p", structuralKey = "s", contentKey = "c",
                 accessibilityFingerprint = "f$observations", pageSummary = JSONObject(),
                 pageText = JSONObject().put("lines", JSONArray().also { lines -> screen.text.forEach { lines.put(JSONObject().put("text", it)) } }),
-                pageEvidence = JSONObject().put("captureWidth", 1080).put("captureHeight", 2400),
+                pageEvidence = JSONObject().put("captureWidth", 1080).put("captureHeight", 2400).apply { screen.asks?.let { put("androidAsks", it) } },
                 controls = all.take(screen.shortlist),
                 nextHopHints = JSONArray(),
                 legacyPage = screen.pageKey?.let { key ->
@@ -1189,6 +1189,24 @@ class PhoneMindToolboxTest {
         assertEquals(700L, env.acts.last().second.getLong("holdMs"))
         box.run("tap_point", """{"x":100,"y":200}""")
         assertFalse(env.acts.last().second.has("holdMs"))
+    }
+
+    @Test fun androidsOwnQuestionIsToldAndNeverPressed() {
+        val asked = FakeScreen("", emptyList(), treeUseful = false, asks = "Allow Videos to record audio?")
+        val env = FakeEnv(asked)
+        val box = PhoneMindToolbox(env, FakeOwner(), device, "goal")
+        val seen = box.run("screen_read")
+        assertTrue(seen.text, "Allow Videos to record audio?" in seen.text && "owner_takeover" in seen.text)
+        assertEquals("the title says it; no picture is taken for it", 0, env.images)
+        box.run("screen_look")
+        val pressed = box.run("tap_point", """{"x":100,"y":200}""")
+        assertFalse(pressed.text, pressed.ok); assertTrue(env.acts.isEmpty())
+        box.run("back")
+        assertEquals(listOf("phone.back"), env.acts.map { it.first })
+        // The owner answered it in the meantime: the press is one on the app again.
+        box.run("screen_look"); env.screen = login
+        assertTrue(box.run("tap_point", """{"x":100,"y":200}""").ok)
+        assertEquals("phone.tap_point", env.acts.last().first)
     }
 
     @Test fun theLookAnActionEndedWithIsAlsoTheCrewsLook() {

@@ -17,9 +17,11 @@ class FailureTextTest {
     }
 
     @Test fun `a plain failure stays short, and secrets never reach the text`() {
-        assertEquals("IllegalArgumentException: Add your OpenRouter API key first.",
+        assertEquals("the owner reads what to do, not the name of the error", "Add your OpenRouter API key first.",
             FailureText.describe(IllegalArgumentException("Add your OpenRouter API key first.")))
         assertEquals("IllegalStateException", FailureText.describe(IllegalStateException()))
+        assertEquals("IllegalArgumentException: width must be > 0", FailureText.describe(IllegalArgumentException("width must be > 0")))
+        assertEquals("another library's error keeps its name", "RuntimeException: Something broke.", FailureText.describe(RuntimeException("Something broke.")))
         val leaky = RuntimeException("upstream", IllegalStateException("token=sk-abcdefghijklmnop failed"))
         val text = FailureText.describe(leaky)
         assertFalse(text, text.contains("sk-abcdefghijklmnop"))

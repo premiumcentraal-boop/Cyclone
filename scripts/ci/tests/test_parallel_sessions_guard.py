@@ -18,7 +18,7 @@ def read(path: Path) -> str:
 
 def test_a_behind_mission_never_reads_the_owners_screen_to_begin():
     missions = read(MISSION / "MindMissions.kt")
-    assert "val situation = if (run.front) toolbox.situation() else Crew.BEHIND_SITUATION.format(device.now())" in missions
+    assert "val situation = if (run.front && run.fence.permits()) toolbox.situation() else Crew.BEHIND_SITUATION.format(device.now())" in missions
     # Front-only surfaces: the overlay, the phone's controller and the task service are touched only for the front run.
     execute = missions[missions.index("private fun execute("):missions.index("private fun finish(")]
     assert "if(run.front)publishTask(context,taskId,mission0)" in execute
@@ -60,7 +60,8 @@ def test_one_cyclone_mission_per_app():
 def test_tasks_behind_are_stopped_and_answered_through_task_kit():
     commands = read(MOBILE / "task/TaskCommands.kt")
     assert "others = { MindMissions.behindTasks.value }" in commands
-    assert "if (id != null && MindMissions.isBehind(id)) {" in commands
+    behind = commands.index("if (MindMissions.isBehind(id)) {")
+    assert "?: return" in commands[commands.rindex("val id", 0, behind):behind]
     notes = read(MISSION / "BehindNotifications.kt")
     # Every button on a behind task's notification is a Task Kit pending intent.
     actions = re.findall(r"addAction\(0, [^,]+, ([^)]+\))", notes)

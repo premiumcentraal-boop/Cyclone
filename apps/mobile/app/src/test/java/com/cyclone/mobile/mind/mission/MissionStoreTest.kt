@@ -110,6 +110,22 @@ class MindRedactionTest {
         assertEquals("Set a timer for 5 minutes at 14:05", MindRedaction.scrub("Set a timer for 5 minutes at 14:05"))
         assertEquals("{\"seconds\":300}", MindRedaction.scrub("{\"seconds\":300}"))
     }
+
+    @Test fun aRecordKeepsNoAddressesOrPhoneNumbers() {
+        listOf("Mail to anna.b+x@post.example.nl now" to "Mail to [address hidden] now",
+            "Call +31 6 12345678" to "Call [phone number hidden]", "Call 0031 6 1234 567." to "Call [phone number hidden].",
+            "06-12345678" to "[phone number hidden]", "06 12 34 56 78, or later" to "[phone number hidden], or later",
+            "(020) 123 4567" to "[phone number hidden]", "(415) 555-0132" to "[phone number hidden]", "415-555-0132" to "[phone number hidden]")
+            .forEach { (raw, kept) -> assertEquals(raw, kept, MindRedaction.forRecord(raw)) }
+    }
+
+    @Test fun aRecordKeepsEverythingElseItIsReadFor() {
+        listOf("4,805.59 m (15,766.4 ft)", "31,234,567 views", "31.234.567 weergaven", "01-12-2026 10:15", "27 12 2026", "2026-12-27 10:15:30",
+            "[0,1234][1080,2400]", "score 10368 in 287 moves", "\u20ac 1 234 567,89", "icon@2x.png", "Version 147.0.7390.122", "0.123456789",
+            "https://site.test/watch?v=0123", "384 \u00d7 27 = 10368", "192.168.178.24:48946", "ISBN 978-90", "android.view.View@1a2b3c")
+            .forEach { assertEquals(it, MindRedaction.forRecord(it)) }
+        assertEquals("what a task works with keeps the address", "Mail to anna@post.example", MindRedaction.scrubText("Mail to anna@post.example"))
+    }
 }
 
 class OwnerInboxTest {

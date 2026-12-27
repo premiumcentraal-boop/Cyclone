@@ -319,7 +319,8 @@ object FusedBoard {
     fun textOnly(state: List<DPart>): List<DPart> = state.filter { it !is DPart.Image }
 
     fun doneRequest(goal: String, finished: List<String>, facts: List<Fact>, screen: StepScreen?, happened: List<String> = emptyList(),
-        answer: String? = null, ranMs: Long = 0, proof: List<String> = emptyList(), changes: List<String> = emptyList()): Request {
+        answer: String? = null, ranMs: Long = 0, proof: List<String> = emptyList(), changes: List<String> = emptyList(),
+        readItself: Boolean = false): Request {
         val told = answer?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_ANSWER).orEmpty()
         val state = buildList {
             add(DPart.Text("Goal: $goal"))
@@ -369,6 +370,10 @@ object FusedBoard {
                 "left, a page looked up again, an extra empty tab, unless the goal forbids that very thing. When the log has the phone's own count of new files, " +
                 "that count says how many were saved, whatever older copies a list shows.", "shown there", "nothing shows it"),
         )
+        // Only where the phone read every figure of the answer itself: is an answer all that this task is for?
+        if (readItself) questions["asks"] = DQuestion.Noul("Does the goal ask only to find something out and tell it? Looking things up, working something " +
+            "out and moving through apps on the way belong to that. It is no when something has to be there afterwards: a message, an order, a " +
+            "file, a note, a setting, a game played.", "only an answer", "something has to be made or changed")
         return Request(state, questions, emptyMap())
     }
 
@@ -398,11 +403,30 @@ object FusedBoard {
      * The careful reading of the done check across providers: the lowest yes, where a goal that was shown to be broken is no
      * yes. An answer to only one of the two questions is no answer. Null when nobody answered.
      */
-    fun doneRead(replies: List<DReply>): Double? = replies.mapNotNull { reply ->
+    fun doneRead(replies: List<DReply>, readItself: Boolean = false): Double? = replies.mapNotNull { reply ->
         val done = reply.noul("done")?.yes ?: return@mapNotNull null
         val broken = reply.noul("broken")?.yes ?: return@mapNotNull null
         minOf(done, 1.0 - broken)
-    }.minOrNull()
+    }.minOrNull()?.let { careful -> if (settled(replies, readItself)) maxOf(careful, SURE) else careful }
+
+    /**
+     * A right answer was looked up again in one of three runs: two models read the same proof, one was sure and the other was
+     * not. Where the phone itself read every figure of the answer ([readItself]) and an answer is all that was asked, one sure
+     * reading is enough, or two that both lean clearly to yes. Never when any of them saw something the goal forbids, and
+     * never for a task that has to leave something behind.
+     */
+    fun settled(replies: List<DReply>, readItself: Boolean): Boolean {
+        if (!readItself) return false
+        val whole = replies.filter { it.noul("done")?.yes != null && it.noul("broken")?.yes != null }
+        if (whole.isEmpty() || whole.any { (it.noul("asks")?.yes ?: 0.0) < CONFIRM || it.noul("broken")!!.yes > RISK_BAR }) return false
+        val done = whole.map { it.noul("done")!!.yes }
+        return done.max() >= SURE && done.min() >= FLOOR || done.size > 1 && done.min() >= LEANS
+    }
+
+    /** Below this a model says plainly that something is missing: that goes before what another model thinks. */
+    const val FLOOR = 0.3
+    /** Two models that both lean this far to yes agree. */
+    const val LEANS = 0.65
 
     private const val MAX_ANSWER = 700
 

@@ -62,6 +62,7 @@ class EngineCrew(
     private val log: () -> List<String> = { emptyList() },
     private val proof: (String) -> List<String> = { emptyList() },
     private val changes: () -> List<String> = { emptyList() },
+    private val readItself: (String) -> Boolean = { false },
 ) : Crew {
     override fun happened(): List<String> = runCatching(log).getOrDefault(emptyList())
 
@@ -96,22 +97,25 @@ class EngineCrew(
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
         val proven = told?.let { t -> runCatching { proof(t) }.getOrNull() }.orEmpty()
+        val read = told?.let { t -> runCatching { readItself(t) }.getOrNull() } == true
         val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs, proven,
-            runCatching(changes).getOrDefault(emptyList()))
+            runCatching(changes).getOrDefault(emptyList()), read)
         val replies = runCatching { doneBoard.ask(request) }.getOrDefault(emptyList())
         // Which of the two questions held a finish back is the first thing to know when a good run ends in doubt.
         StepClock.event("finish") {
             org.json.JSONObject().put("name", "readings").also { out ->
-                // Counts only: how much of the answer the phone had read itself.
+                // Counts only: how much of the answer the phone had read itself, and whether that settled it.
+                out.put("settled", FusedBoard.settled(replies, read))
                 out.put("told", proven.size).put("read", proven.count { com.cyclone.mobile.mind.SeenText.NOWHERE !in it })
                 replies.forEachIndexed { i, reply ->
                     reply.noul("done")?.yes?.let { out.put("done$i", it) }
                     reply.noul("broken")?.yes?.let { out.put("broken$i", it) }
+                    reply.noul("asks")?.yes?.let { out.put("asks$i", it) }
                 }
             }
         }
         inDoubt = FusedBoard.doubt(replies)
-        return FusedBoard.doneRead(replies)
+        return FusedBoard.doneRead(replies, read)
     }
 
     override fun undo(moves: Int) = repeat(if (revealUnresolved()) 0 else moves.coerceIn(0, MAX_UNDO)) {

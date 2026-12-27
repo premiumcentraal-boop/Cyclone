@@ -114,7 +114,7 @@ internal object RunRecords {
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
         val started = made.begin(id, JSONObject().put("v", 1).put("run", key).put("source", source).put("lab", lab)
             .put("beside", JSONArray(runs.map { it.key }))
-            .put("goal", com.cyclone.mobile.mind.mission.MindRedaction.scrubText(goal).take(2_000))
+            .put("goal", com.cyclone.mobile.mind.mission.MindRedaction.forRecord(goal).take(2_000))
             .put("trace", trace ?: JSONObject.NULL)
             .put("phone", JSONObject().put("model", android.os.Build.MODEL).put("android", android.os.Build.VERSION.RELEASE)
                 .put("sdk", android.os.Build.VERSION.SDK_INT).put("build", android.os.Build.DISPLAY))

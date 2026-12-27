@@ -137,10 +137,13 @@ internal fun OverlayAppleComposerBar(
     val status=if(selectedGlass && voiceListening)audio.caption.ifEmpty { "Listening…" } else null
     val skin=if(selectedGlass)Modifier else {
         val blur=com.cyclone.mobile.ui.overlay.glass.rememberBlurPanel(OverlayStackGeometry.BAR_RADIUS_DP.dp)
+        // Under a card, while Cyclone works or waits for the owner, this bar kept the older blue beside a card of glass.
+        if (com.cyclone.mobile.ui.overlay.water.waterSelected()) Modifier.oneGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, blur, reading = false) else {
         val quietWhorls=if(lite)Modifier.clip(com.kyant.capsule.ContinuousCapsule).askWhorls() else Modifier
         Modifier.then(blur.modifier)
             .tiltGlass(OverlayStackGeometry.BAR_RADIUS_DP.dp, dots = !lite, thin = true, palette = GlassPalette.ASK_COBALT, lift = blur.lift)
             .then(quietWhorls)
+        }
     }
     // While it listens the bar wears the voice panel's face, the one listening look; it stays underneath, unseen.
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {

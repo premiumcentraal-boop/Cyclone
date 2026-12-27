@@ -12,21 +12,21 @@ import org.json.JSONObject
 object ScreenCodec {
     fun encode(screen: StepScreen): JSONObject = JSONObject()
         .put("packageName", screen.packageName)
-        .put("appLabel", MindRedaction.scrubText(screen.appLabel))
+        .put("appLabel", MindRedaction.forRecord(screen.appLabel))
         .put("pageKey", screen.pageKey)
         .put("fingerprint", screen.fingerprint)
         .put("identity", screen.identity)
         .put("weak", screen.weak)
         .put("sensitive", screen.sensitive)
-        .put("texts", JSONArray(screen.texts.map { MindRedaction.scrubText(it) }))
+        .put("texts", JSONArray(screen.texts.map { MindRedaction.forRecord(it) }))
         .put("controls", JSONArray(screen.controls.map { c ->
             JSONObject()
                 .put("ref", c.ref)
-                .put("label", MindRedaction.scrubText(c.label))
+                .put("label", MindRedaction.forRecord(c.label))
                 .put("role", c.role)
                 .put("editable", c.editable)
                 .put("focused", c.focused)
-                .put("value", c.value?.let { MindRedaction.scrubText(it) } ?: JSONObject.NULL)
+                .put("value", c.value?.let { MindRedaction.forRecord(it) } ?: JSONObject.NULL)
         }))
 
     fun decode(json: JSONObject): StepScreen {

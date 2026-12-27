@@ -19,10 +19,15 @@ class Alpha148Guard(unittest.TestCase):
         self.assertIn("val providers = DecisionProvider.entries.filter { it.usable }", done)
         # Driver 9.5: the lowest reading still counts, and a goal shown to be broken lowers it; half an answer is none.
         board = read("mind/one/FusedBoard.kt")
-        read_done = board[board.index("fun doneRead(replies: List<DReply>): Double?"):].split("}.minOrNull()")[0]
+        read_done = board[board.index("fun doneRead(replies: List<DReply>, readItself: Boolean = false): Double?"):].split("}.minOrNull()")[0]
         self.assertIn('reply.noul("done")?.yes ?: return@mapNotNull null', read_done)
         self.assertIn('reply.noul("broken")?.yes ?: return@mapNotNull null', read_done)
         self.assertIn("minOf(done, 1.0 - broken)", read_done)
+        # 5.5: one exception to the lowest, for an answer whose figures the phone read itself, when an answer is all that was asked.
+        settled = board[board.index("fun settled("):].split("const val FLOOR")[0]
+        self.assertIn("if (!readItself) return false", settled)
+        self.assertIn('(it.noul("asks")?.yes ?: 0.0) < CONFIRM || it.noul("broken")!!.yes > RISK_BAR', settled)
+        self.assertIn("done.max() >= SURE && done.min() >= FLOOR || done.size > 1 && done.min() >= LEANS", settled)
 
     def test_no_answer_on_a_strong_proof_needs_a_second_read_that_holds(self):
         conductor = read("mind/one/Conductor.kt")

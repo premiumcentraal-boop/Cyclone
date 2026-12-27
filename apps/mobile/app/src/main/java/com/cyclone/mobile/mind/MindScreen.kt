@@ -111,6 +111,7 @@ object MindScreen {
         byElement: Map<String, AgentElementCandidate>,
         values: Map<String, String> = emptyMap(),
     ): String = buildString {
+        asked(card)?.let { appendLine("Screen: " + com.cyclone.mobile.AndroidAsks.words(it)); return@buildString }
         val app = appLabel?.takeIf { it.isNotBlank() && it != card.packageName }
         append("Screen: ").append(app?.let { "$it (${card.packageName})" } ?: card.packageName.ifBlank { "unknown app" })
         card.legacyPage?.title?.takeIf { it.isNotBlank() && it != app }?.let { append(" — ").append(it.take(80)) }
@@ -166,7 +167,11 @@ object MindScreen {
     }
 
     /** One line for compacted history and progress UI. */
+    /** Android's own question in front, that no app may read; null when there is none. */
+    fun asked(card: AgentPageCard): String? = card.pageEvidence.optString("androidAsks").takeIf { it.isNotBlank() }
+
     fun brief(card: AgentPageCard, appLabel: String?): String {
+        asked(card)?.let { return "Android asks: ${it.take(100)}" }
         val app = appLabel?.takeIf { it.isNotBlank() } ?: card.packageName
         val title = card.legacyPage?.title?.takeIf { it.isNotBlank() && it != app }
         return "on $app" + (title?.let { " — ${it.take(60)}" } ?: "")

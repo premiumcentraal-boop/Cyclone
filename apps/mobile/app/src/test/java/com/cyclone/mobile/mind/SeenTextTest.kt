@@ -59,6 +59,39 @@ class SeenTextTest {
         assertEquals("1234567", SeenText.plain("1,234,567")); assertEquals("4.7", SeenText.plain("4,7")); assertEquals("14:05", SeenText.plain("14:05"))
     }
 
+    private fun reading(done: Double, broken: Double, asks: Double?) = com.cyclone.mobile.decisions.DReply(buildMap {
+        put("done", com.cyclone.mobile.decisions.DAnswer.Noul(done)); put("broken", com.cyclone.mobile.decisions.DAnswer.Noul(broken))
+        asks?.let { put("asks", com.cyclone.mobile.decisions.DAnswer.Noul(it)) }
+    })
+
+    @Test fun aRightAnswerThePhoneReadItselfIsNotDoneOver() {
+        // One model is sure, the other isn't: that sent one in three runs back to look everything up again.
+        val split = listOf(reading(0.94, 0.02, 0.95), reading(0.39, 0.01, 0.9))
+        assertTrue(FusedBoard.doneRead(split, readItself = true)!! >= FusedBoard.SURE)
+        assertEquals("without the phone's own reading the careful one counts", 0.39, FusedBoard.doneRead(split)!!, 1e-9)
+        assertTrue("two that lean the same way", FusedBoard.settled(listOf(reading(0.68, 0.02, 0.9), reading(0.71, 0.0, 0.9)), true))
+        assertFalse("one that only leans", FusedBoard.settled(listOf(reading(0.68, 0.02, 0.9)), true))
+        assertFalse("something has to be there afterwards", FusedBoard.settled(listOf(reading(0.94, 0.02, 0.95), reading(0.39, 0.01, 0.2)), true))
+        assertFalse("nobody said an answer is all", FusedBoard.settled(listOf(reading(0.94, 0.02, null)), true))
+        assertFalse("something forbidden was seen", FusedBoard.settled(listOf(reading(0.94, 0.02, 0.9), reading(0.6, 0.5, 0.9)), true))
+        assertFalse("one says plainly that a part is missing", FusedBoard.settled(listOf(reading(0.95, 0.02, 0.9), reading(0.1, 0.02, 0.9)), true))
+        assertFalse(FusedBoard.settled(emptyList(), true))
+        fun asked(read: Boolean) = FusedBoard.doneRequest("Look up a hill", emptyList(), emptyList(), null, readItself = read).questions.keys
+        assertEquals(setOf("done", "broken", "asks"), asked(true)); assertEquals(setOf("done", "broken"), asked(false))
+    }
+
+    @Test fun onlyAnAnswerWithSomethingNewInItIsSettledByReading() {
+        val seen = three()
+        assertTrue(seen.settles("North Hill is 4.805,59 m, climbed in 1786", "How high is North Hill?"))
+        assertFalse("one figure stood nowhere", seen.settles("North Hill is 4,805.59 m, South Hill 3,968 m", "How high are they?"))
+        assertFalse("only the owner's own words", seen.settles("Sent: see you in 1786", "Send Anna: see you in 1786"))
+        assertFalse("no figure at all", seen.settles("North Hill is the highest", "Which is the highest?"))
+        val sum = SeenText().apply { read("Calculator", emptyList(), listOf("Result", "10368")) }
+        assertTrue("the two numbers of the sum are the owner's", sum.settles("384 x 27 = 10,368", "Work out 384 times 27"))
+        val proof = sum.proof("384 x 27 = 10,368", "Work out 384 times 27")
+        assertTrue(proof.toString(), proof.none { SeenText.NOWHERE in it } && proof.any { it == "384: ${SeenText.ASKED}" })
+    }
+
     @Test fun theFinalCheckGetsThePhonesOwnReading() {
         val with = FusedBoard.doneRequest("Look up two hills", emptyList(), emptyList(), null, listOf("Opened a page"), "North Hill is 4,805.59 m.",
             proof = three().proof("North Hill is 4,805.59 m."))

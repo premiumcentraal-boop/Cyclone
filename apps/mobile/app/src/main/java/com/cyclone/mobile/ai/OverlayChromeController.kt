@@ -230,10 +230,20 @@ class OverlayChromeController(
                 lastLockBlocked = blocked
                 render(latest)
             } else if (!blocked && ++healthTicks % HEALTH_EVERY_TICKS == 0) checkHealth()
+            if (!blocked) makeRoom()
             main.postDelayed(this, 500)
         }
     }
     private var healthTicks = 0
+
+    /** Android's own question under the card: null when there is none, or when it is gone from the screen. */
+    private var question: com.cyclone.mobile.AndroidAsks.Question? = null
+
+    /** Only the window list is asked here, never the window's contents: that can take seconds of an app that hangs. */
+    private fun makeRoom() {
+        val asked = com.cyclone.mobile.AndroidAsks.shown?.takeIf { q -> root != null && service.stands(q.windowId) }
+        if (asked != question) { question = asked; if (root != null) applyLayout(latest) }
+    }
 
     /**
      * Alpha 10: while a run or the background glass is live, the working overlay must be on screen. Android can take
@@ -970,7 +980,11 @@ class OverlayChromeController(
             navigationBottomPx = navigationBottomPx,
             restGapPx = dp(OverlayChromeContract.COMPOSER_BOTTOM_GAP_DP),
             keyboardGapPx = dp(OverlayImeLift.KEYBOARD_GAP_DP),
-        )
+        ).let { rest ->
+            val asked = question
+            if (asked == null || !followKeyboard) rest else OverlayImeLift.clearOf(rest, root?.height ?: 0, wm.maximumWindowMetrics.bounds.height(),
+                asked.bounds.top, asked.bounds.bottom, dp(OverlayImeLift.KEYBOARD_GAP_DP), dp(40))
+        }
 
     private fun trackIme(view: View) {
         val apply = { insets: WindowInsetsCompat ->

@@ -165,7 +165,8 @@ def test_launcher_initializes_required_stores_off_main_and_warms_after_first_dra
 
 def test_recovery_word_list_is_pinned_and_never_saved_by_the_screen():
     import hashlib
-    data = (APP / 'assets/safe/bip39-english.txt').read_bytes()
+    # A checkout on Windows may write other line ends; the words are what is pinned.
+    data = (APP / 'assets/safe/bip39-english.txt').read_bytes().replace(b'\r\n', b'\n')
     assert hashlib.sha256(data).hexdigest() == '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda'
     assert len(data.splitlines()) == 2048
     body = (APP / 'java/com/cyclone/mobile/runtime/safe/SafeActivity.kt').read_text(encoding='utf-8')

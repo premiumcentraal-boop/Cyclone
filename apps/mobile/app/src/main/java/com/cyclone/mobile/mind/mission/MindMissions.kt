@@ -992,7 +992,7 @@ object MindMissions {
                     run.fence.uncertainInput && stopped -> "Stopped. Check the phone: the last movement was not confirmed."
                     run.fence.uncertainInput -> "Check the phone before resuming. Android did not confirm the last movement; it was not repeated."
                     stopped -> "Stopped."
-                    else -> "Cyclone could not run this mission: $failure"
+                    else -> if (failure.endsWith(".") && !failure.contains(": ")) failure else "Cyclone could not run this mission: $failure"
                 },
                 waitingFor = null, paused = false, stopPending = false) }
         } finally {

@@ -27,9 +27,15 @@ object FailureText {
         return current
     }
 
+    /** A whole sentence from Cyclone's own checks ("Add your OpenRouter API key first."): that is for the owner, the type before it isn't. */
+    private fun forOwner(error: Throwable, message: String): Boolean = (error is IllegalArgumentException || error is IllegalStateException) &&
+        error.javaClass.name.startsWith("java.lang.") && SENTENCE.matches(message)
+    private val SENTENCE = Regex("\\p{Lu}[^=:{}\\[\\]<>_]*\\s[^=:{}\\[\\]<>_]*[.!]")
+
     private fun one(error: Throwable): String {
         val name = error.javaClass.simpleName.ifBlank { error.javaClass.name }
         val message = error.message?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+        if (forOwner(error, message)) return message.take(200)
         return if (message.isBlank()) name else "$name: ${message.take(200)}"
     }
 }

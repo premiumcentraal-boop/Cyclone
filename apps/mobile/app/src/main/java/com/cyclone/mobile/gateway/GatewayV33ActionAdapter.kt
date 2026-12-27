@@ -384,7 +384,9 @@ internal object GatewayV33ActionAdapter {
             fingerprint = settleFingerprint(observation),
             actionableControls = actionable,
             loadingEvidence = com.cyclone.mobile.agent.settle.ScreenStateClassifier.loadingEvidence(
-                observation.page.packageName, elements, actionable, launch),
+                observation.page.packageName, elements, actionable,
+                // Android's own question stays empty for as long as it stands there: that is no app still starting.
+                launch && observation.payload.optJSONObject("pageEvidence")?.optString("androidAsks").isNullOrBlank()),
             bars = bars.entries.joinToString(" ") { "${it.key}=${it.value}" },
             detail = observation.payload.optString("accessibilityFingerprint"),
         )

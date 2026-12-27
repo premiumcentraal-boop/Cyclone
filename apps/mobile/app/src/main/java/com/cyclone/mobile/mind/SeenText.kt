@@ -34,14 +34,28 @@ class SeenText {
         }
     }
 
+    /**
+     * Every figure in [answer] was read on a screen by the phone itself, and at least one of them was not already in the owner's
+     * own words ([goal]): what was asked was found out, not only repeated. An answer without such a figure is never settled here.
+     */
+    @Synchronized fun settles(answer: String, goal: String): Boolean {
+        val asked = figuresIn(goal).map { it.second }.toSet()
+        val told = figuresIn(answer).map { it.second }.distinct().filter { it !in asked }
+        return told.isNotEmpty() && told.all { !figures[it].isNullOrEmpty() }
+    }
+
     /** What of [answer] the phone read, one line for each figure and name; empty when there is nothing in it to check. */
-    @Synchronized fun proof(answer: String): List<String> {
+    @Synchronized fun proof(answer: String, goal: String = ""): List<String> {
+        val asked = figuresIn(goal).map { it.second }.toSet()
         val about = words(answer)
         // One figure can belong to two things (both rated 4.8), so the two places that fit the answer best are named.
         fun best(found: List<Line>): List<Line> = found.sortedByDescending { l -> words(l.where + " " + l.before + " " + l.text).count { it in about } }
             .distinctBy { it.where }.take(2)
         val out = LinkedHashMap<String, String>()
-        for ((shown, key) in figuresIn(answer).take(MAX_CHECKED)) out.getOrPut(shown) { say(shown, best(figures[key].orEmpty())) }
+        for ((shown, key) in figuresIn(answer).take(MAX_CHECKED)) out.getOrPut(shown) {
+            // The two numbers of a sum come from the owner; that no screen showed them says nothing against the answer.
+            best(figures[key].orEmpty()).let { if (it.isEmpty() && key in asked) "$shown: $ASKED" else say(shown, it) }
+        }
         for (name in namesIn(answer)) {
             if (out.size >= MAX_CHECKED) break
             val whole = Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(name) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
@@ -63,6 +77,7 @@ class SeenText {
 
     companion object {
         const val NOWHERE = "on no screen the phone read as text (it can be worked out, rounded, or seen in a picture)"
+        const val ASKED = "in the owner's own words for this task"
         private const val MAX_LINES = 8_000
         private const val MAX_LINE = 600
         private const val MAX_CHECKED = 14
