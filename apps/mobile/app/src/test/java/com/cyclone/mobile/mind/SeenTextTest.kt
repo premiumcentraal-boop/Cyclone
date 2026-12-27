@@ -17,10 +17,54 @@ class SeenTextTest {
         val views = seen.standing("Reef life has the most views: 6.6 million views.").single()
         assertTrue(views, SeenText.AMONG + " 5 amounts" in views && "1 higher" in views && "Tiny clip, 51 million views" in views && "3 lower (the next is 2.3M views)" in views)
         assertTrue(seen.standing("The chair is cheapest at €8.95").single().contains("2 higher") && "none is lower" in seen.standing("The chair is cheapest at €8.95").single())
-        assertEquals("a part of a time is not compared", emptyList<String>(), seen.standing("It lasts 28 minutes, from 6 years ago."))
-        assertEquals("never read, so nothing to say", emptyList<String>(), seen.standing("It has 7 million views."))
-        assertEquals("a bare number is of nothing", emptyList<String>(), seen.standing("It is 6.6"))
-        assertEquals("two are no list", emptyList<String>(), SeenText().apply { read("x", emptyList(), listOf("A 10 points", "B 12 points")) }.standing("B has 12 points"))
+        assertEquals("a part of a time is not compared", emptyList<String>(), seen.standing("The longest lasts 28 minutes, from 6 years ago."))
+        assertEquals("never read, so nothing to say", emptyList<String>(), seen.standing("The most: 7 million views."))
+        assertEquals("a bare number is of nothing", emptyList<String>(), seen.standing("The highest is 6.6"))
+        assertEquals("two are no list", emptyList<String>(), SeenText().apply { read("x", emptyList(), listOf("A 10 points", "B 12 points")) }.standing("B has the most, 12 points"))
+    }
+
+    @Test fun `only a first place is counted, and only one measure is written twice`() {
+        val seen = SeenText().apply {
+            read("Browser", listOf("site.test/wiki/Green_Hill"), listOf("Elevation", "322.4\u00a0m (1,058\u00a0ft)NAP", "an 887-metre-high one", "with a height of 322.4 metres (1,058 ft)"))
+            read("Browser", listOf("site.test/wiki/Red_Hill"), listOf("Elevation", "694 m (2,277 ft)", "Prominence", "119 m (390 ft)", "Tower 6 metre, 50 metre (160 ft)"))
+        }
+        val goal = "Look up Green Hill and Red Hill and tell me how high each one is"; val said = "Green Hill is 322.4 m (1,058 ft) high. Red Hill is 694 m (2,277 ft) high."
+        assertEquals("nobody asked which is the highest", emptyList<String>(), seen.standing(said, goal))
+        assertTrue(seen.standing(said, "Which of the two is the highest?").isNotEmpty())
+        assertTrue("a height and its conversion belong together", seen.settles(said, goal))
+        assertFalse("the other way round", seen.settles("Green Hill is 694 m (2,277 ft) high. Red Hill is 322.4 m (1,058 ft) high.", goal))
+        assertFalse("a conversion no page shows with it", seen.settles("Green Hill is 322.4 m (2,277 ft) high. Red Hill is 694 m (1,058 ft) high.", goal))
+        assertFalse("two figures that are not one measure", seen.settles("Red Hill is 694 m high and 119 m above the rest", goal))
+        listOf("the most views", "the cheapest", "de hoogste van de drie", "das höchste", "le plus haut", "la más alta", "the best rated").forEach { assertTrue(it, SeenText.ranks(it)) }
+        listOf("how high each one is", "the latest video", "a request for the guest in the forest", "de laatste drie", "the last three apps", "test", "register a poster").forEach { assertFalse(it, SeenText.ranks(it)) }
+    }
+
+    @Test fun `an answer that stands whole on the line of one item is proven`() {
+        val seen = SeenText().apply { read("Videos", emptyList(), listOf("Sand World: Part Two | Official Trailer - 2 minutes, 25 seconds - Go to channel Warm Bros. - 31 million views - 1 year ago - play video",
+            "Sand World: Part Two | Trailer 3 - 2 minutes, 39 seconds - Go to channel Warm Bros. - 40 million views - 2 years ago", "Deep Reef - 1 hour, 28 minutes - 6.6 million views")) }
+        val goal = "Find the official trailer and tell me the channel, the number of views and how long it is"
+        assertTrue(seen.settles("“Sand World: Part Two | Official Trailer”: Channel: Warm Bros.; Views: 31 million views; Length: 2 minutes, 25 seconds (2:25). I liked nothing.", goal))
+        assertTrue(seen.settles("The Sand World official trailer by Warm Bros. has 31M views and is 2:25 long.", goal))
+        assertTrue(seen.settles("Deep Reef, a reef film, lasts 1 hour, 28 minutes and has 6.6 million views.", goal))
+        assertFalse("the views of the one and the length of the other", seen.settles("Sand World, Official Trailer by Warm Bros.: 31 million views, 2 minutes, 39 seconds.", goal))
+        assertFalse("another amount", seen.settles("Sand World, Official Trailer by Warm Bros.: 32 million views, 2 minutes, 25 seconds.", goal))
+        assertFalse("about something else", seen.settles("Purple Monkeys: 31 million views, 2 minutes, 25 seconds.", goal))
+        assertFalse("a bare number is of nothing", seen.settles("Sand World Official Trailer: 31 and 2:25", goal))
+        assertEquals("2:05 and 28 minutes and 1:28:00", SeenText.clocks("2 min 5 s and 28 minutes and 1 h 28 min")); assertEquals("5 m high", SeenText.clocks("5 m high"))
+    }
+
+    @Test fun `a rating and its reviews belong to the app of their page`() {
+        val seen = SeenText().apply {
+            read("Store", emptyList(), listOf("Red Fast & Private Browser", "Redmakers", "Average rating 4.7 stars in 5 million reviews", "Content rating PEGI 3"))
+            read("Store", emptyList(), listOf("Blue Private Web Browser, VPN", "Bluemakers", "Contains ads", "Average rating 4.8 stars in 4 million reviews"))
+        }
+        val goal = "Find the ratings of Red and Blue"
+        assertTrue(seen.settles("Red Fast & Private Browser: 4.7 stars in 5 million reviews; Blue Private Web Browser, VPN: 4.8 stars in 4 million reviews.", goal))
+        assertTrue("one app", seen.settles("Red Fast & Private Browser has 4.7 stars in 5 million reviews.", goal))
+        assertFalse("the other way round", seen.settles("Red Fast & Private Browser: 4.8 stars in 4 million reviews; Blue Private Web Browser: 4.7 stars in 5 million reviews.", goal))
+        assertFalse("the reviews of the other", seen.settles("Red Fast & Private Browser: 4.7 stars in 4 million reviews; Blue Private Web Browser: 4.8 stars in 5 million reviews.", goal))
+        assertFalse("a number of reviews nobody read", seen.settles("Red Fast & Private Browser has 4.7 stars in 6 million reviews.", goal))
+        assertFalse("a lone digit of nothing", seen.settles("Red Fast & Private Browser has 4.7 stars, place 3", goal))
     }
 
     @Test fun `amounts are read with their size and what they are of`() {

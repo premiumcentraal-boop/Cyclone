@@ -244,7 +244,7 @@ class PhoneMindToolbox(
     private val seen = SeenText()
 
     /** Where the figures and names of [answer] stood on this run's screens, read by the phone itself. */
-    fun proofOf(answer: String): List<String> = (seen.proof(answer, asked()) + seen.standing(answer)).map(com.cyclone.mobile.mind.mission.MindRedaction::scrub)
+    fun proofOf(answer: String): List<String> = (seen.proof(answer, asked()) + seen.standing(answer, asked())).map(com.cyclone.mobile.mind.mission.MindRedaction::scrub)
 
     /** Every figure the owner is about to be told was read on a screen in this run. */
     fun readItself(answer: String): Boolean = seen.settles(answer, asked())

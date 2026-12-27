@@ -31,7 +31,7 @@ class SeenText {
             if (!known.add("$app\n$page\n${line.text}")) continue
             lines += line
             whole += same(line.text)
-            for (figure in figuresIn(line.text)) figures.getOrPut(figure.second) { mutableListOf() }.let { if (it.size < 12 && line !in it) it += line }
+            for (figure in (figuresIn(line.text) + figuresIn(clocks(line.text))).distinct()) figures.getOrPut(figure.second) { mutableListOf() }.let { if (it.size < 12 && line !in it) it += line }
         }
     }
 
@@ -40,35 +40,68 @@ class SeenText {
      * own words ([goal]): what was asked was found out, not only repeated. An answer without such a figure is never settled here,
      * and neither is one with a lone digit in it ("open from 9, 25 euro"): a 9 stands on nearly every page, so nobody checked it.
      * With more than one figure each must also belong to what the answer says it belongs to: that both were read doesn't tell
-     * which is which.
+     * which is which. One measure in two units, "322.4 m (1,058 ft)", is one figure when a page has it written in that same way,
+     * and a length in words is the same as on a clock.
      */
-    @Synchronized fun settles(answer: String, goal: String): Boolean {
+    @Synchronized fun settles(said: String, goal: String): Boolean {
+        val answer = clocks(said)
         listed(answer).takeIf { it.isNotEmpty() }?.let { items -> return items.all(::stoodWhole) }
         val asked = figuresIn(goal).map { it.second }.toSet()
         val told = figuresIn(answer).map { it.second }.distinct().filter { it !in asked }
-        if ((lone(answer) - lone(goal)).isNotEmpty()) return false
+        // A 5 alone says nothing; "5 million reviews" says itself what it is, and is looked for as such.
+        if ((lone(AMOUNT.replace(answer) { m -> if (amountsIn(m.value).any(::named)) " " else m.value }) - lone(goal)).isNotEmpty()) return false
         if (told.isEmpty() || told.any { figures[it].isNullOrEmpty() }) return false
-        return told.size == 1 || paired(answer, told)
+        val again = twice(answer).filter { pair -> figures[pair.first].orEmpty().any { pair in twice(it.text) } }.map { it.second }.toSet()
+        val given = lone(goal)
+        fun alone(text: String) = amountsIn(text).any { named(it) && figuresIn(it.shown).isEmpty() && (lone(it.shown) - given).isNotEmpty() }
+        return (told - again).let { it.size == 1 && !alone(answer) || paired(answer, it, PART, ::alone) || paired(answer, it, SENTENCE, ::alone) || oneItem(answer, it) }
     }
+
+    /**
+     * All of it stands on one line, that of a single item, and every figure says itself what it is: "31 million views" is no
+     * length and "2:25" no number of views, so nothing can have changed places. The line must be about what the answer names.
+     */
+    private fun oneItem(answer: String, told: List<String>): Boolean {
+        val mine = kinds(answer, told) ?: return false
+        val about = words(answer) - ofWhat(mine.keys)
+        return figures[told.first()].orEmpty().any { line -> holds(line, mine) && words(line.text).count { it in about } >= 2 }
+    }
+
+    /** The figures of [text] by what they are of; null when one of [told] is a bare number, or when there are two of one kind. */
+    private fun kinds(text: String, told: List<String>): Map<String, Set<String>>? = kindsIn(text).takeIf { mine ->
+        mine.isNotEmpty() && mine.values.none { it.size > 1 } && figuresIn(text).map { it.second }.filter { it in told && ':' !in it }.all { f ->
+            amountsIn(text).any { named(it) && f in figuresIn(it.shown).map { shown -> shown.second } } } }
+
+    private fun holds(line: Line, mine: Map<String, Set<String>>): Boolean = kindsIn(clocks(line.text)).let { there -> mine.all { (kind, value) -> there[kind] == value } }
 
     /** Names in a numbered or quoted list are checked as they are: each one stood on a screen as a whole line of its own. */
     private fun stoodWhole(item: String): Boolean = same(item).let { it.isNotEmpty() && it in whole }
     private val whole = HashSet<String>()
 
-    /** Each figure stands on the screen beside a word that only its own part of the answer has, and beside no word of another part. */
-    private fun paired(answer: String, told: List<String>): Boolean {
-        val parts = answer.split(PART).map { part -> figuresIn(part).map { it.second }.filter { it in told } to near(part) }.filter { it.first.isNotEmpty() }
-        if (parts.any { it.first.distinct().size > 1 }) return false
+    /**
+     * Each figure stands on the screen beside a word that only its own part of the answer has, and beside no word of another part.
+     * More figures in one part ("4.7 stars in 5 million reviews") must stand on one line, each with what it is of.
+     */
+    private fun paired(answer: String, told: List<String>, between: Regex, alone: (String) -> Boolean): Boolean {
+        class Part(val figures: List<String>, val kinds: Map<String, Set<String>>?, val near: Set<String>)
+        val parts = answer.split(between).mapNotNull { part ->
+            val found = figuresIn(part).map { it.second }.filter { it in told }.distinct()
+            if (found.isEmpty()) return@mapNotNull if (alone(part)) return false else null
+            val kinds = if (found.size > 1 || alone(part)) kinds(part, told) ?: return false else null
+            // What a figure is of ("views") names no thing.
+            Part(found, kinds, near(part) - ofWhat(kinds?.keys.orEmpty()))
+        }
         return parts.withIndex().all { (i, part) ->
-            val others = parts.filterIndexed { j, other -> j != i && other.first != part.first }.flatMap { it.second }.toSet()
-            val own = part.second - others
-            val foreign = others - part.second
-            own.isNotEmpty() && figures[part.first.first()].orEmpty().any { line ->
+            val others = parts.filterIndexed { j, other -> j != i && other.figures != part.figures }.flatMap { it.near }.toSet()
+            val own = part.near - others
+            val foreign = others - part.near
+            own.isNotEmpty() && figures[part.figures.first()].orEmpty().any { line ->
                 // In a table the name of a value is the line before it; a line with a name of its own needs no other.
                 val said = near(line.text)
                 val beside = if (said.any { it in own || it in foreign }) said else near(line.before)
                 val page = near(line.where)
-                beside.none { it in foreign } && (beside.any { it in own } || page.any { it in own } && page.none { it in foreign })
+                (part.kinds == null || holds(line, part.kinds)) &&
+                    beside.none { it in foreign } && (beside.any { it in own } || page.any { it in own } && page.none { it in foreign })
             }
         }
     }
@@ -97,9 +130,10 @@ class SeenText {
     /**
      * Where each amount in [answer] stands among the amounts of the same thing the phone read in the same app: how many there
      * were, which stood above it and what came next. "The most views of fifteen" can't be seen on any one page, and neither can
-     * the one that had more and was left out. It says what was read, not whether the answer is right.
+     * the one that had more and was left out. It says what was read, not whether the answer is right. Only where the owner or the
+     * answer speaks of a first place: beside "how high are these two" the same count made a sure reader doubt a right answer.
      */
-    @Synchronized fun standing(answer: String): List<String> = amountsIn(answer).distinctBy { it.value to it.unit }.take(3).mapNotNull { told ->
+    @Synchronized fun standing(answer: String, goal: String = answer): List<String> = if (!ranks(goal) && !ranks(answer)) emptyList() else amountsIn(answer).distinctBy { it.value to it.unit }.take(3).mapNotNull { told ->
         val home = lines.firstOrNull { l -> amountsIn(l.text).any { it.unit == told.unit && it.value.compareTo(told.value) == 0 } } ?: return@mapNotNull null
         val app = home.where.substringBefore(", ")
         val read = lines.filter { it.where.substringBefore(", ") == app }
@@ -147,6 +181,16 @@ class SeenText {
         /** Where one part of an answer ends and the next begins; not at the point or comma inside a figure. */
         private val PART = Regex("[;\\n]|[.,!?](?=\\s|$)|\\s(?:and|en|und|et|y|while|terwijl)\\s", RegexOption.IGNORE_CASE)
 
+        private val SENTENCE = Regex("[;\\n]|[.!?](?=\\s|$)")
+
+        /** "5 million reviews" and not "5 m": an amount with a word for what it is of. */
+        private fun named(a: Amount): Boolean = a.unit.length > 1
+
+        private fun ofWhat(units: Set<String>): Set<String> = if (units.isEmpty()) emptySet() else units + units.map { it + "s" } + SCALE.keys
+
+        private fun kindsIn(text: String): Map<String, Set<String>> = (amountsIn(text).filter(::named).map { it.unit to it.value.stripTrailingZeros().toPlainString() } +
+            figuresIn(text).filter { ':' in it.second }.map { "a clock" to it.second }).groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+
         /** Words that stand beside anything, so that they tell nothing apart. */
         private val SMALL = ("is in of at to by on an it as or be the has had have was were are for with from per and een de het van op om te en of is " +
             "heeft had was zijn met uit bij der die das den ist hat von mit im am el la los las le les des du est son un una une").split(' ').toSet()
@@ -177,6 +221,27 @@ class SeenText {
             val value = plain(figure).toBigDecimalOrNull() ?: return@mapNotNull null
             Amount(value.movePointRight(SCALE[scale.lowercase().removeSuffix(".")] ?: 0), unit, m.value.trim())
         }.toList()
+
+        private val FIRST_PLACE = Regex("(?<!\\p{L})(?:(?!(?:late|fore|inter|requ|hon|mod|harv|conqu|arr|prot|sugg|cont|dig|inv|man|laat|eer)(?:e?st|ste)(?!\\p{L}))\\p{L}{3,}(?:est|ste|sten|stes)|best|beste|most|least|" +
+            "(?:le|la|les|el|los|las|il|i|gli)\\s(?:plus|moins|más|mas|menos|più|meno)|meilleure?s?|pire|mejor(?:es)?|peor(?:es)?|mayor|menor|top)(?!\\p{L})", RegexOption.IGNORE_CASE)
+
+        /** Whether the words speak of the most, the cheapest, the highest of something. */
+        internal fun ranks(words: String): Boolean = FIRST_PLACE.containsMatchIn(words)
+
+        private val TWICE = Regex("(?<![\\p{L}\\d.,:/])(\\d(?:[\\d.,\\u00a0\\u202f]*\\d)?)[\\s\\u00a0\\u202f]?[\\p{L}°²³]{1,14}[\\s\\u00a0\\u202f]?\\((\\d(?:[\\d.,\\u00a0\\u202f]*\\d)?)[\\s\\u00a0\\u202f]?[\\p{L}°²³]{1,14}\\)")
+
+        private const val AND = "[\\s\\u00a0,]*(?:(?:and|en|und|et|y|e)\\s)?\\s*"
+        private val LENGTH = Regex("(?<![\\p{L}\\d.,:/])(?:(\\d{1,3})\\s?(?:h|hrs?|hours?|uur|uren|stunden?|heures?|horas?)\\b$AND)?(?:(\\d{1,2})\\s?(?:m|mins?|minutes?|minuut|minuten?|minutos?)\\b)(?:$AND(\\d{1,2})\\s?(?:s|secs?|seconds?|seconden?|sekunden?|secondes?|segundos?)\\b)?", RegexOption.IGNORE_CASE)
+
+        /** "2 minutes, 25 seconds" is 2:25, and "1 hour, 28 minutes" is 1:28:00. A length of one part stays as it is. */
+        internal fun clocks(text: String): String = LENGTH.replace(text) { m ->
+            val (h, min, s) = m.destructured
+            if (h.isEmpty() && s.isEmpty()) m.value
+            else if (h.isEmpty()) "$min:${s.padStart(2, '0')}" else "$h:${min.padStart(2, '0')}:${s.padStart(2, '0')}"
+        }
+
+        /** "322.4 m (1,058 ft)": a figure, and the same measure once more in brackets. */
+        private fun twice(text: String): List<Pair<String, String>> = TWICE.findAll(text).map { plain(it.groupValues[1]) to plain(it.groupValues[2]) }.filter { it.first != it.second }.toList()
 
         private fun near(s: String): Set<String> = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { w -> w.count(Char::isLetter) >= 2 && w !in SMALL }.toSet()
 

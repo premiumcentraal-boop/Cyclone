@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC3 (552), Driver 9.7
+# Cyclone 5.5.0 RC4 (553), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -27,8 +27,12 @@ name.
   never for a task that has to leave something behind.
 - **"The most", "the cheapest", "of these fifteen" are counted by the phone.** No single page can show that. The phone now counts
   every amount of the same kind it read, says how many stand above the answer and names the first ones. The check reads that, and
-  so does the model when its answer is doubted: it can now see what it left out.
+  so does the model when its answer is doubted: it can now see what it left out. Only where a first place was asked for or told:
+  beside "how high are these two" the same count made a sure reader doubt a right answer.
 - **A numbered list of names is checked line by line** against what stood on the screen.
+- **The phone recognises more of what it read itself.** "322.4 m (1,058 ft)" is one height, "2 minutes, 25 seconds" is 2:25, and
+  "4.7 stars in 5 million reviews" belongs to the app of its page. Each figure must still stand with the right name and with what
+  it is of; two that changed places are not accepted.
 - **One model's hunch is no warning, for an answer the phone read itself.** When a model half wonders whether something forbidden was
   done but calls it unlikely, and another sees plainly that nothing was, a looked-up answer no longer ends in "please check". For a
   task that makes or changes something the most careful reader keeps the last word.
