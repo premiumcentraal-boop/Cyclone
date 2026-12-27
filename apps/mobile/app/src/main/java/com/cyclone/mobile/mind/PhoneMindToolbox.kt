@@ -1663,7 +1663,9 @@ class PhoneMindToolbox(
             "Close what covers it, or wait for it to become available."
         "SCOPE_MISMATCH" -> "Not done: the screen moved to another page or app before Cyclone could act. Here is the screen now."
         "STALE_FRAME" -> "Not done: that ref belongs to an older screen. Use a ref from the screen below."
-        else -> "Not done: the element moved or disappeared before Cyclone could act. Here is the screen now."
+        else -> if (message.orEmpty().startsWith(NO_FOCUS)) "Not typed: no text box has the focus on the screen as it is now. Type with the box's own ref, or tap " +
+            "the box first. If the picture shows a box the list below doesn't have, tap_point on it."
+        else "Not done: the element moved or disappeared before Cyclone could act. Here is the screen now."
     }
 
     // ---- knowing ------------------------------------------------------------------------------------------------
@@ -2592,6 +2594,8 @@ class PhoneMindToolbox(
         const val SIGNUP_NO = "Not now"
         private val TAP_TOOLS = setOf("phone.click", "phone.tap", "phone.tap_point")
         private val REVALIDATION = Regex("Target revalidation: ([A-Z_]+)")
+        /** How CycloneAgentEnvironment begins when there is nothing to type in. */
+        internal const val NO_FOCUS = "No text box has focus"
         private val COVERED_BY = Regex("\"([^\"]{1,60})\" lies over it", RegexOption.DOT_MATCHES_ALL)
         private const val STOOD_STILL = "The large area looks exactly as before: nothing moved there."
         /** Moves whose effect on a board or a picture shows in its picture. */

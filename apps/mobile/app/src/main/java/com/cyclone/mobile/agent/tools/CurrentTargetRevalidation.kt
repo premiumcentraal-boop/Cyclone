@@ -7,13 +7,14 @@ enum class TargetDrift { MATCHED, MOVED_SAME_IDENTITY, OCCLUDED, DISAPPEARED, AM
 /** [by] names what lies over the target, so a refusal says what is in the way. */
 data class TargetRevalidation(val status: TargetDrift, val elementId: String? = null, val by: String? = null)
 
-/** What a tool needs of its target: a free point to press, only the area (what lies inside it is part of it), or just the node. */
+/** What a tool needs of its target: a free point to press, only the area (what lies inside it is part of it), some room for a thumb in that area, or just the node. */
 enum class TouchNeed {
-    POINT, AREA, NODE;
+    POINT, AREA, ROOM, NODE;
     companion object {
         fun of(tool: String): TouchNeed = when (tool) {
             "phone.type", "phone.replace_text" -> NODE
-            "phone.scroll", "phone.swipe", "phone.pinch", "phone.draw", "phone.draw_path" -> AREA
+            "phone.scroll" -> ROOM
+            "phone.swipe", "phone.pinch", "phone.draw", "phone.draw_path" -> AREA
             else -> POINT
         }
     }
@@ -79,7 +80,7 @@ internal object CurrentTargetRevalidation {
             // Alpha 91: a settings row and the switch, checkbox or radio inside it do the same thing; and a nested node
             // that doesn't even cover the point Cyclone would press can't take the press. Refusing these made every
             // ordinary Settings toggle "ambiguous" and pushed the Mind onto coordinate taps.
-            if (nestedWith(target, other) && (need == TouchNeed.AREA || isCheckable(target) || isCheckable(other) ||
+            if (nestedWith(target, other) && (need == TouchNeed.AREA || need == TouchNeed.ROOM || isCheckable(target) || isCheckable(other) ||
                     !coversPress(other, rect) || sameArea(other, rect))) return@firstOrNull false
             // Driver 9.7: a row and its own title line are one thing too. The row says "Title, address", the line inside it
             // "Title", both can be pressed, and the press goes to the row itself. Half of all refused taps were this.
@@ -93,6 +94,9 @@ internal object CurrentTargetRevalidation {
             // Driver 9.2: only what lies over the place that is pressed can take the press. Neighbours whose edges touch (a
             // download bar under a toolbar, chips three pixels apart) refused a quarter of all presses on real pages.
             // What Android paints underneath can't take it either.
+            // A list is scrolled wherever there is room beside what floats over it (a playing preview, a round button): the thumb
+            // is never put down on that ([NaturalScroll]). Only what leaves next to nothing free stands in the way.
+            if (need == TouchNeed.ROOM && !coversNearlyAll(other, rect)) return@firstOrNull false
             coversPress(other, rect) && !layers.below(other, target)
         }
         // ACTION_SET_TEXT addresses the uniquely rebound editable node, not a point under the finger.
@@ -157,6 +161,14 @@ internal object CurrentTargetRevalidation {
         val h = target.optInt("bottom") - target.optInt("top")
         return b.optInt("left") < target.optInt("right") - w * 3 / 10 && b.optInt("right") > target.optInt("left") + w * 3 / 10 &&
             b.optInt("top") < target.optInt("bottom") - h * 3 / 10 && b.optInt("bottom") > target.optInt("top") + h * 3 / 10
+    }
+
+    private fun coversNearlyAll(element: GatewayElement, target: org.json.JSONObject): Boolean {
+        val b = element.evidence.optJSONObject("bounds") ?: return true
+        val w = (minOf(b.optInt("right"), target.optInt("right")) - maxOf(b.optInt("left"), target.optInt("left"))).coerceAtLeast(0).toLong()
+        val h = (minOf(b.optInt("bottom"), target.optInt("bottom")) - maxOf(b.optInt("top"), target.optInt("top"))).coerceAtLeast(0)
+        val whole = (target.optInt("right") - target.optInt("left")).toLong() * (target.optInt("bottom") - target.optInt("top"))
+        return w * h * 10 >= whole * 7
     }
 
     private fun boundsOf(element: GatewayElement): org.json.JSONObject = element.evidence.optJSONObject("bounds") ?: org.json.JSONObject()

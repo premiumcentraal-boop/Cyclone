@@ -195,10 +195,7 @@ class CycloneAccessibilityService : AccessibilityService() {
 
     /** The home screen apps: never shown as "the app Cyclone works in". */
     private val homePackages: Set<String> by lazy {
-        runCatching {
-            packageManager.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN)
-                .addCategory(android.content.Intent.CATEGORY_HOME), 0).mapNotNull { it.activityInfo?.packageName }.toSet()
-        }.getOrDefault(emptySet())
+        com.cyclone.mobile.mind.HomeSafety.installed(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -385,9 +382,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             consumedWindows += (root ?: first).windowId
         }
         includeSiblingApplicationWindows(nodes, consumedWindows, root?.packageName?.toString().orEmpty(), past)
-        val folded = AccessibilityRoles.foldTalkBackHosts(nodes)
-        nodes.clear()
-        nodes.addAll(folded)
+        AccessibilityRoles.foldInto(nodes)
         val windowsSnapshot = com.cyclone.mobile.agent.SemanticCaptureBoundary.pageInUse(windowsOnAllDisplays.get(0).orEmpty().map { window ->
             val rect = Rect().also { window.getBoundsInScreen(it) }
             UiWindowSnapshot(

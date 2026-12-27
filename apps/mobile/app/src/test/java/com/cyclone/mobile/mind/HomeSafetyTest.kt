@@ -23,4 +23,11 @@ class HomeSafetyTest {
         assertNull(HomeSafety.refusal("com.android.settings", "Banking apps", "turn on dark mode"))
         assertNull(HomeSafety.refusal(null, "bunq", "x"))
     }
+
+    @Test fun `an emergency home page does not make its whole app a home screen`() {
+        org.junit.Assert.assertEquals(setOf(launcher), HomeSafety.homesOf(listOf(launcher to 0, "com.android.settings" to -1000)))
+        org.junit.Assert.assertEquals(setOf(launcher, "com.other.home"), HomeSafety.homesOf(listOf(launcher to 0, "com.other.home" to 0, "x" to -1)))
+        org.junit.Assert.assertEquals("nothing better there", setOf("only.one"), HomeSafety.homesOf(listOf("only.one" to -1000)))
+        org.junit.Assert.assertEquals(emptySet<String>(), HomeSafety.homesOf(emptyList()))
+    }
 }

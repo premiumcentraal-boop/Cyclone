@@ -171,10 +171,7 @@ object CycloneModes {
     /** Plan 72: Android's own list of home screen apps, read once, so "is the home screen in front" never guesses. */
     fun registerHomes(context: Context) {
         if (com.cyclone.mobile.mind.HomeSafety.homes.isNotEmpty()) return
-        runCatching {
-            context.packageManager.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN)
-                .addCategory(android.content.Intent.CATEGORY_HOME), 0).mapNotNull { it.activityInfo?.packageName }.toSet()
-        }.getOrNull()?.let(com.cyclone.mobile.mind.HomeSafety::registerHomes)
+        com.cyclone.mobile.mind.HomeSafety.registerHomes(com.cyclone.mobile.mind.HomeSafety.installed(context))
     }
 
     private fun run(context: Context, request: String, settings: ModeSettings, voice: Boolean, askRequestId: String?, reply: (ModeResult) -> Unit) {

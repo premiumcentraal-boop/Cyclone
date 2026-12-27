@@ -4,7 +4,7 @@ package com.cyclone.mobile.mind
  * Alpha 93: the home screen keeps banking, payment, authenticator and password apps next to the icons missions use, and
  * a tap that lands one icon off opens one of them (the stress test's operator mis-tap opened bunq). On a launcher, a tap
  * on such an app is refused unless the owner named it or spoke of such apps (in the goal, a steer or an answer). The Mind opens the app it
- * needs with open_app instead. Pure.
+ * needs with open_app instead. Pure, but for [installed].
  */
 object HomeSafety {
     private val SENSITIVE = Regex(
@@ -19,6 +19,20 @@ object HomeSafety {
      */
     @Volatile var homes: Set<String> = emptySet()
         private set
+
+    /** The home screen apps of this phone, as Android lists them. */
+    fun installed(context: android.content.Context): Set<String> = runCatching {
+        homesOf(context.packageManager.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_HOME), 0).mapNotNull { found -> found.activityInfo?.packageName?.let { it to found.priority } })
+    }.getOrDefault(emptySet())
+
+    /**
+     * Android's Settings app answers the HOME intent as well: an empty page for the moment before the phone is unlocked, which
+     * it puts last with a priority below zero. All of Settings counted as a home screen for that. With nothing else in the
+     * list even such a one is a home screen.
+     */
+    fun homesOf(answers: List<Pair<String, Int>>): Set<String> =
+        (answers.filter { it.second >= 0 }.ifEmpty { answers }).map { it.first }.toSet()
 
     fun registerHomes(packages: Set<String>) {
         if (packages.isNotEmpty()) homes = packages

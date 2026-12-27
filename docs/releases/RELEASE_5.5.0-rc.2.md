@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC1 (550), Driver 9.7
+# Cyclone 5.5.0 RC2 (551), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -9,6 +9,17 @@ name.
   every scroll within the range that works there. A new list starts from a general feel.
 - **Every scroll says what it did**: how far the page went, whether it reached the end, and which rows are new.
 - **Nothing beyond the edge is read as if it were on the screen.**
+
+- **A list scrolls beside what floats over it.** A playing preview or a round button over a list made Cyclone refuse to scroll. The
+  thumb now goes down where there is room, and never on a slider.
+
+## Found by testing on a real phone
+
+- **A plain page is no longer read as an empty one.** On a page with little more than a search box, Cyclone could lose every
+  element it had just read and go on as if nothing was there. It then guessed for half a minute.
+- **Settings is no longer taken for the home screen.** Android's Settings app answers for a home screen in an emergency. Rules meant
+  for the home screen applied there, and the card of a Settings task showed another app's icon.
+- **A refusal says what is wrong.** "No text box has the focus" was told as "the element disappeared".
 
 ## A right answer once
 

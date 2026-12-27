@@ -207,13 +207,27 @@ class HandsRevalidationTest {
         }
     }
 
+    @Test fun aListIsScrolledBesideWhatFloatsOverIt() {
+        // A playing preview's time bar lies over the list, and is no part of it.
+        fun look(obs: String, over: JSONObject) = screen(obs, element("semantic:$obs:list", "Results", "list", "0/2/1", "l", box(0, 300, 1080, 2200)),
+            button(obs, "0 minutes of 45", "0/0/0", over))
+        val bar = box(0, 700, 1080, 1100)
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a", box(0, 1000, 1080, 1500)), look("b", box(0, 1000, 1080, 1500)), "semantic:a:list", need = TouchNeed.ROOM).status)
+        assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a", bar), look("b", bar), "semantic:a:list", need = TouchNeed.ROOM).status)
+        val sheet = box(0, 400, 1080, 2300)
+        val refused = CurrentTargetRevalidation.resolve(look("a", sheet), look("b", sheet), "semantic:a:list", need = TouchNeed.ROOM)
+        assertEquals("a sheet over nearly all of it", TargetDrift.AMBIGUOUS, refused.status)
+        assertEquals("0 minutes of 45", refused.by)
+    }
+
     @Test fun scrollingAListIsNotStoppedByWhatIsInTheList() {
         fun look(obs: String) = screen(obs, element("semantic:$obs:list", "Results", "list", "0/1", "l", box(0, 300, 1080, 2200)),
             button(obs, "Item", "0/1/4", box(0, 900, 1080, 1700)))
         assertEquals(TargetDrift.MATCHED, CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:list", need = TouchNeed.AREA).status)
         assertEquals("a tap in its middle would land on the item", TargetDrift.AMBIGUOUS,
             CurrentTargetRevalidation.resolve(look("a"), look("b"), "semantic:a:list").status)
-        assertEquals(TouchNeed.AREA, TouchNeed.of("phone.scroll"))
+        assertEquals(TouchNeed.ROOM, TouchNeed.of("phone.scroll"))
+        assertEquals(TouchNeed.AREA, TouchNeed.of("phone.swipe"))
         assertEquals(TouchNeed.POINT, TouchNeed.of("phone.click"))
         assertEquals(TouchNeed.NODE, TouchNeed.of("phone.type"))
     }

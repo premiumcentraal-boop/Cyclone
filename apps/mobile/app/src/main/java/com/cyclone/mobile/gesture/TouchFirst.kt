@@ -133,13 +133,23 @@ object NaturalScroll {
         if (b.height < MIN_HEIGHT_PX || b.width < MIN_WIDTH_PX || b.width > b.height * 1.6f) return null
         val region = GestureBounds(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
         val nested = snapshot.nodes.filter { it.scrollable && it.path.startsWith(node.path + "/") && it.visibleToUser }
+        // What floats over the list, or can be dragged itself, would take the thumb: a preview's time bar, a round button, a slider.
+        val takes = snapshot.nodes.filter { it.visibleToUser && it.windowId == node.windowId && it.path != node.path && !node.path.startsWith(it.path + "/") &&
+            (it.className.endsWith("SeekBar") || it.clickable && !it.path.startsWith(node.path + "/")) && !coversMost(it.bounds, b) }
         // How far it goes and how hard is the feel's choice ([ScrollPlanner]); where it may not start is decided here.
         return ScrollPlanner.plan(feel, purpose, forward, region, viewport, visible(snapshot, b).let { (top, bottom) -> (bottom - top).toFloat() },
             density, handedness, rng) { start ->
             val sx = start.x.toInt()
             val sy = start.y.toInt()
-            nested.none { it.bounds.contains(sx, sy) } && !TouchFirst.windowAbove(snapshot, node.windowId, sx, sy)
+            nested.none { it.bounds.contains(sx, sy) } && takes.none { it.bounds.contains(sx, sy) } && !TouchFirst.windowAbove(snapshot, node.windowId, sx, sy)
         }
+    }
+
+    /** What lies over nearly all of it can't be stepped round, and is mostly a layer that lets the thumb through. */
+    private fun coversMost(over: com.cyclone.mobile.UiBounds, area: com.cyclone.mobile.UiBounds): Boolean {
+        val w = (minOf(over.right, area.right) - maxOf(over.left, area.left)).coerceAtLeast(0).toLong()
+        val h = (minOf(over.bottom, area.bottom) - maxOf(over.top, area.top)).coerceAtLeast(0)
+        return w * h * 10 >= area.width.toLong() * area.height * 7
     }
 
     /** The part of an area that is on the screen, above a keyboard. */

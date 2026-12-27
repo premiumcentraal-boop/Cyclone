@@ -163,6 +163,18 @@ object AccessibilityRoles {
         return score
     }
 
+    /**
+     * [foldTalkBackHosts] in the list itself. With nothing to fold that function hands back the list it was given; whoever
+     * then emptied the list to fill it with the answer was left with nothing. A page with a search box and two buttons was
+     * read as an empty page for as long as it was open.
+     */
+    fun foldInto(nodes: MutableList<UiNodeSnapshot>) {
+        val folded = foldTalkBackHosts(nodes)
+        if (folded === nodes) return
+        nodes.clear()
+        nodes.addAll(folded)
+    }
+
     fun foldTalkBackHosts(nodes: List<UiNodeSnapshot>): List<UiNodeSnapshot> {
         if (nodes.isEmpty()) return nodes
         val byId = nodes.associateBy { it.id }

@@ -32,4 +32,16 @@ class TaskAppTrailTest {
         TaskAppTrail.record(id, "app.n5")
         assertEquals("app.n5", TaskAppTrail.of(id).last())
     }
+
+    @Test fun aCardOnTheScreenHearsOfEveryChange() {
+        val id = "mission-trail-" + System.nanoTime()
+        TaskAppTrail.record(id, "app.guess")
+        val before = TaskAppTrail.changes.value
+        TaskAppTrail.worked(id, "app.real")
+        assertEquals("app.real", TaskAppTrail.of(id).last())
+        org.junit.Assert.assertTrue(TaskAppTrail.changes.value > before)
+        val told = TaskAppTrail.changes.value
+        TaskAppTrail.worked(id, "app.real")
+        assertEquals("the same again is no change", told, TaskAppTrail.changes.value)
+    }
 }

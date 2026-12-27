@@ -5,6 +5,7 @@ import com.cyclone.mobile.UiNodeSnapshot
 import com.cyclone.mobile.UiSnapshot
 import com.cyclone.mobile.UiWindowSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -109,5 +110,22 @@ class TouchFirstTest {
         val sideways = node("w1/0/8", UiBounds(0, 1000, 1080, 1300), scrollable = true)
         assertNull("a short wide strip is a carousel: semantic", NaturalScroll.plan(snapshot(sideways), sideways, true,
             HandsStyle.NATURAL, HumanizePreference.AUTO, screen, Handedness.RIGHT, SeededGestureRng(1L)))
+    }
+
+    @Test fun theThumbIsNotPutDownOnWhatFloatsOverTheList() {
+        val list = node("0/1", UiBounds(0, 300, 1080, 2200), scrollable = true)
+        val screen = GestureBounds(0f, 0f, 1080f, 2400f)
+        val preview = node("0/0", UiBounds(0, 1300, 1080, 2000), clickable = true)
+        val row = node("0/1/3", UiBounds(0, 1100, 1080, 2100), clickable = true)
+        repeat(60) { seed ->
+            val planned = NaturalScroll.plan(snapshot(list, preview, row), list, true, HandsStyle.NATURAL, HumanizePreference.AUTO, screen,
+                Handedness.RIGHT, SeededGestureRng(seed.toLong()))
+            if (planned != null) assertFalse("started on the preview", preview.bounds.contains(planned.swipe.start.x.toInt(), planned.swipe.start.y.toInt()))
+        }
+        val layer = node("0/2", UiBounds(0, 0, 1080, 2400), clickable = true)
+        assertNotNull("a layer over everything can't be stepped round", NaturalScroll.plan(snapshot(list, layer), list, true, HandsStyle.NATURAL,
+            HumanizePreference.AUTO, screen, Handedness.RIGHT, SeededGestureRng(4L)))
+        assertTrue("there is room above it", (0 until 60).any { NaturalScroll.plan(snapshot(list, node("0/0", UiBounds(0, 1300, 1080, 1700), clickable = true)), list, true,
+            HandsStyle.NATURAL, HumanizePreference.AUTO, screen, Handedness.RIGHT, SeededGestureRng(it.toLong())) != null })
     }
 }

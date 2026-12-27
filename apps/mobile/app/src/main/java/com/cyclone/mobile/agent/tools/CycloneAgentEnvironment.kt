@@ -442,7 +442,7 @@ class CycloneAgentEnvironment internal constructor(
             normalizedParams.put("focused", true).put("currentObservationId", before.id)
             if (focusedField == null) return@synchronized failureEnvelope(tool, effectiveGoal,
                 AgentFailure(AgentFailureClass.TARGET_NOT_FOUND, AgentFailureLayer.OBSERVATION, false,
-                    "No text box has focus. Tap the box first, then type with focused=true.", "NO_FOCUSED_FIELD"),
+                    "${com.cyclone.mobile.mind.PhoneMindToolbox.NO_FOCUS}. Tap the box first, then type with focused=true.", "NO_FOCUSED_FIELD"),
                 before, visibleGeneration)
             if (OwnerMissionTyping.allows(focusedField.evidence, value)) normalizedParams.put("user_authorized", true)
         }

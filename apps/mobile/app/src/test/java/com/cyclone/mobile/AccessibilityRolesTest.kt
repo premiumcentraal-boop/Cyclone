@@ -313,4 +313,16 @@ class AccessibilityRolesTest {
         visibleToUser = true,
         actions = actions ?: if (clickable) listOf("ACTION_CLICK") else emptyList(),
     )
+
+    @Test fun aPageWithNothingToFoldKeepsAllItsElements() {
+        // A search page: the way back, the box and the microphone. Nothing to fold, and it was read as an empty page.
+        val back = node("back", "0/0", "root", emptyList(), "", "button", clickable = true)
+        val box = node("box", "0/1", "root", emptyList(), "Search", "textbox", clickable = true)
+        val page = mutableListOf(node("root", "0", null, listOf("back", "box"), "", "generic"), back, box)
+        AccessibilityRoles.foldInto(page)
+        assertEquals(listOf("root", "back", "box"), page.map { it.id })
+        val row = mutableListOf(node("host", "0", null, listOf("leaf"), "", "generic", clickable = true), node("leaf", "0/0", "host", emptyList(), "Wi-Fi", "text"))
+        AccessibilityRoles.foldInto(row)
+        assertEquals("with something to fold it is folded", listOf("Wi-Fi", "Wi-Fi"), row.map { it.text })
+    }
 }

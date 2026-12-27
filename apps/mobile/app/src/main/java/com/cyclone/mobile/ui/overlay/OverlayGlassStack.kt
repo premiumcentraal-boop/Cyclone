@@ -503,7 +503,8 @@ internal fun WorkCard(task: WorkspaceTaskUi, diversion: PlanDiversion?, appsOpen
     val showDetailApps=!waterSelected() || state!=CycloneTaskVisualState.WORKING
     val apps=if(showDetailApps){val onScreen by WorkingApp.foreground.collectAsState()
         val now=if(task.displayId==null||task.displayId==0)onScreen?:task.packageName else task.packageName
-        remember(task.taskId,now){TaskAppTrail.record(task.taskId,now)}}else emptyList()
+        val moved by TaskAppTrail.changes.collectAsState()
+        remember(task.taskId,now,moved){TaskAppTrail.record(task.taskId,now)}}else emptyList()
     val labels=remember(apps){apps.map{appLabel(context,it)}.filter{it!="Other"}}
     var trailOpen by remember(task.taskId,showDetailApps){mutableStateOf(appsOpen&&showDetailApps)}
     val byOwner = task.phase == com.cyclone.mobile.runtime.background.TaskPhase.PAUSED && !task.loginAutofill

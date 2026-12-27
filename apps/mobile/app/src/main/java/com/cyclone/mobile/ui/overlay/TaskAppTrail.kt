@@ -10,6 +10,9 @@ object TaskAppTrail {
     private val trails = LinkedHashMap<String, List<String>>()
     /** Tasks that say themselves where they work; nothing else adds to their trail. */
     private val told = mutableSetOf<String>()
+    private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Goes up with every change of a trail, for a card that is already on the screen. */
+    val changes: kotlinx.coroutines.flow.StateFlow<Int> = _changes
 
     internal fun recent(old:List<String>,pkg:String,limit:Int)=(old.filter{it!=pkg}+pkg).takeLast(limit)
 
@@ -33,6 +36,7 @@ object TaskAppTrail {
         if (packageName.isNullOrBlank() || packageName == "com.cyclone.mobile") return current
         val next = recent(current,packageName,LIMIT)
         trails[taskId] = next
+        if (next != current) _changes.value++
         while (trails.size > 8) trails.remove(trails.keys.first())
         return next
     }
