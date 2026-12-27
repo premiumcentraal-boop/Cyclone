@@ -44,6 +44,22 @@ class SeenTextTest {
             "Of the YouTube results Reef Life has the most views: 51 million. Nothing was liked."))
     }
 
+    /** The Pixel run of 27 December 2026: the first game that is no advertisement has the same name as the advertisement at the top. */
+    @Test fun `a name that stands on a page twice is told with what is above each`() {
+        val seen = SeenText().apply {
+            read("Store", emptyList(), listOf("About these results", "Sponsored", "More options", "Number.com - Number Puzzle Easymind Puzzle no ads Star rating: 4,7", "Number & Variants by Wiz Puzzle",
+                "Number.com - Number Puzzle Easymind Puzzle Star rating: 4,7", "Number.com - Number Puzzle Easymind Puzzle Star rating: 4,7 Expand content for Number.com - Number Puzzle",
+                "Expand content for Number.com - Number Puzzle", "Pencil Puzzle Oak Games"))
+        }
+        val told = seen.proof("The first game that is not an advertisement is Number.com - Number Puzzle (Easymind).").last()
+        assertTrue(told, "in 2 places on one page" in told && "below \"Sponsored / More options\"" in told && told.indexOf("Sponsored") < told.indexOf("Number & Variants by Wiz"))
+        assertTrue("stood there once", seen.proof("It is Number & Variants by Wiz.").none { "places on one page" in it })
+        assertTrue("one common word is no item", seen.proof("The game is a puzzle.").none { "places on one page" in it })
+        assertTrue("on two pages, once each", SeenText().apply {
+            read("Store", emptyList(), listOf("First page", "Number.com - Number Puzzle Easymind")); read("Store", emptyList(), listOf("Second page", "Number.com - Number Puzzle Install"))
+        }.proof("It is Number.com - Number Puzzle.").none { "places on one page" in it })
+    }
+
     @Test fun `only a first place is counted, and only one measure is written twice`() {
         val seen = SeenText().apply {
             read("Browser", listOf("site.test/wiki/Green_Hill"), listOf("Elevation", "322.4\u00a0m (1,058\u00a0ft)NAP", "an 887-metre-high one", "with a height of 322.4 metres (1,058 ft)"))

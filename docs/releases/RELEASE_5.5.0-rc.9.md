@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC8 (557), Driver 9.7
+# Cyclone 5.5.0 RC9 (558), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -27,6 +27,8 @@ name.
   and called its answer done.
 - **"Which of these three" is about these three.** Beside a right answer about three browsers the final check was also told that other
   apps on those pages had more stars, and doubted it. When you name the things to choose from, only their own figures count.
+- **The same name twice on a page.** The first game that is no advertisement can have the same name as the advertisement above it. The
+  final check now hears of each place where that name stood and what was right above it, not of one place only.
 - **A refusal says what is wrong.** "No text box has the focus" was told as "the element disappeared".
 
 ## A right answer once

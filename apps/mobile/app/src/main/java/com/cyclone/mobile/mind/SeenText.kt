@@ -9,7 +9,7 @@ package com.cyclone.mobile.mind
  * over a page with a password on it.
  */
 class SeenText {
-    private data class Line(val where: String, val text: String, val before: String)
+    private data class Line(val where: String, val text: String, val before: String, val above: String = "")
 
     private val lines = mutableListOf<Line>()
     private val known = HashSet<String>()
@@ -23,10 +23,12 @@ class SeenText {
         val page = address?.takeIf { it.first == app }?.second
         // Without an address the first words on the page tell best which one it is.
         val where = app + (page ?: texts.firstOrNull { t -> t.count(Char::isLetter) >= 3 }?.take(60)?.let { "page with \"$it\"" })?.let { ", $it" }.orEmpty()
+        var higher = ""
         var before = ""
         for (text in texts) {
             if (lines.size >= MAX_LINES) return
-            val line = Line(where, text.take(MAX_LINE), before.take(60))
+            val line = Line(where, text.take(MAX_LINE), before.take(60), listOf(higher, before).filter { it.isNotBlank() }.joinToString(" / ") { it.take(40).trim() })
+            higher = before
             before = text
             if (!known.add("$app\n$page\n${line.text}")) continue
             lines += line
@@ -124,7 +126,25 @@ class SeenText {
             // Only a name that was found is worth a line: the answer may well call something by another word than the page did.
             best(lines.filter { whole.containsMatchIn(it.text) || whole.containsMatchIn(it.where.replace('_', ' ')) }).take(1).takeIf { it.isNotEmpty() }?.let { out.getOrPut(name) { say(name, it) } }
         }
-        return out.values.toList()
+        return out.values.toList() + twins(answer)
+    }
+
+    /**
+     * An item of the answer that stood on one page in more than one place, each with what stood right above it. "The first that is
+     * no advertisement" can carry the same name as the advertisement over it: told of one place only, the final check doubted a
+     * right answer. An item is told apart by the words it begins with; a row and its own loose piece are one place.
+     */
+    private fun twins(answer: String): List<String> {
+        val said = " " + same(answer) + " "
+        fun title(text: String): String {
+            val words = same(text.take(120)).split(" ")
+            return (minOf(words.size, 12) downTo 2).map { words.take(it).joinToString(" ") }.firstOrNull { it.length >= 8 && " $it " in said }.orEmpty()
+        }
+        return lines.groupBy { it.where }.flatMap { (where, there) -> there.groupBy { title(it.text) }.filterKeys { it.isNotEmpty() }.map { (title, found) ->
+            Triple(where, title, found.filter { a -> found.none { b -> b !== a && a.text != b.text && a.text in b.text } }) } }
+            .filter { it.third.size in 2..4 }.sortedByDescending { it.second.length }.distinctBy { it.second }.take(2)
+            .map { (where, title, found) -> "\"$title\": in ${found.size} places on one page ($where), in this order: " +
+                found.joinToString("; ") { if (it.above.isBlank()) "at the top" else "below \"${it.above}\"" } }
     }
 
     /**
