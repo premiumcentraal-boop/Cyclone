@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC10 (559), Driver 9.7
+# Cyclone 5.5.0 RC11 (560), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -29,9 +29,8 @@ name.
   apps on those pages had more stars, and doubted it. When you name the things to choose from, only their own figures count.
 - **The same name twice on a page.** The first game that is no advertisement can have the same name as the advertisement above it. The
   final check now hears of each place where that name stood and what was right above it, not of one place only.
-- **"Install nothing" is settled by Android.** A store page shows "Installed" and "Open" for an app that has been there for years. The
-  final check took that for something the owner had forbidden. It now gets Android's own count of apps installed or updated since the
-  task began.
+- **"Installed" on a store page is no sign of an install.** A store shows that word beside an app that has been there for years. The
+  final check took it for something the owner had forbidden. Only a step of Cyclone's own that installs or updates counts now.
 - **A refusal says what is wrong.** "No text box has the focus" was told as "the element disappeared".
 
 ## A right answer once

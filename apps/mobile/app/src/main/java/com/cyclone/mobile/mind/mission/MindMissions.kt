@@ -848,11 +848,8 @@ object MindMissions {
             // Plan 59: an Account Setup run keeps its password (memory only) for the moment the account is created.
             if (run.setup != null) com.cyclone.mobile.secrets.SealedDelivery.keepPasswordFor(run.id)
             newFiles = com.cyclone.mobile.mind.NewFiles.start(context)
-            // A task that goes on after a restart began when it was given.
-            val began = run.mission.createdAtMs.takeIf { it > 0 } ?: System.currentTimeMillis()
             val toolbox = PhoneMindToolbox(environment, owner, device, run.mission.goal, run::cancelled, memory = memory, missionId = run.id,
                 newFiles = { newFiles?.files() },
-                newApps = { com.cyclone.mobile.mind.NewApps.read(context)?.let { com.cyclone.mobile.mind.NewApps.line(it, began) } },
                 fixtureOnly = fixturePackage != null,
                 marker = if (variant?.marks == false) null else AndroidMindImageMarker, trail = trail,
                 learned = if (useMap) learnedHints(context) else null,

@@ -1255,21 +1255,6 @@ class PhoneMindToolboxTest {
         assertFalse("not known is not said", box.happened().any { it.contains("new files") })
     }
 
-    @Test fun theFinalCheckHearsWhichAppsWereInstalledOrUpdatedAndNothingWhenThatIsNotKnown() {
-        val old = NewApps.App("Browser", installedAt = 100, updatedAt = 900)
-        assertTrue("an app that was there already", NewApps.line(listOf(old), since = 1_000).endsWith("since the task began: 0"))
-        val both = NewApps.line(listOf(NewApps.App("Game", 1_500, 1_500), old.copy(updatedAt = 1_200)), since = 1_000)
-        assertTrue(both, "began: 2 (updated: Browser; installed: Game; a store also updates apps by itself)" in both)
-        val many = NewApps.line((1..9).map { NewApps.App("An application with a very long name $it", 2_000L + it, 2_000L + it) }, since = 1_000)
-        assertTrue(many, many.length <= 260 && "and 6 before" in many)
-        var apps: String? = NewApps.line(listOf(old), since = 1_000)
-        val box = PhoneMindToolbox(FakeEnv(board), FakeOwner(), device, "goal", newApps = { apps })
-        assertEquals(listOf(apps), box.happened())
-        apps = null
-        assertTrue(box.happened().isEmpty())
-        assertTrue(PhoneMindToolbox(FakeEnv(board), FakeOwner(), device, "goal", newApps = { error("no answer") }).happened().isEmpty())
-    }
-
     @Test fun aSwipeSaysWhetherTheBoardMovedAndLandsOnIt() {
         val env = FakeEnv(board)
         var light = 100
