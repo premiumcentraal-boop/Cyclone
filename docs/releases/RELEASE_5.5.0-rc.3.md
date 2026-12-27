@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC2 (551), Driver 9.7
+# Cyclone 5.5.0 RC3 (552), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -9,7 +9,6 @@ name.
   every scroll within the range that works there. A new list starts from a general feel.
 - **Every scroll says what it did**: how far the page went, whether it reached the end, and which rows are new.
 - **Nothing beyond the edge is read as if it were on the screen.**
-
 - **A list scrolls beside what floats over it.** A playing preview or a round button over a list made Cyclone refuse to scroll. The
   thumb now goes down where there is room, and never on a slider.
 
@@ -26,6 +25,13 @@ name.
 - **Cyclone no longer looks a right answer up again because one of two models doubted.** Where the phone itself read every figure
   of the answer, and an answer is all that was asked, one sure reading is enough. Never when something forbidden was seen, and
   never for a task that has to leave something behind.
+- **"The most", "the cheapest", "of these fifteen" are counted by the phone.** No single page can show that. The phone now counts
+  every amount of the same kind it read, says how many stand above the answer and names the first ones. The check reads that, and
+  so does the model when its answer is doubted: it can now see what it left out.
+- **A numbered list of names is checked line by line** against what stood on the screen.
+- **One model's hunch is no warning, for an answer the phone read itself.** When a model half wonders whether something forbidden was
+  done but calls it unlikely, and another sees plainly that nothing was, a looked-up answer no longer ends in "please check". For a
+  task that makes or changes something the most careful reader keeps the last word.
 
 ## Android's own questions
 

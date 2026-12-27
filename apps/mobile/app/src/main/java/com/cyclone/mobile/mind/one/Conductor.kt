@@ -949,7 +949,7 @@ class Conductor(
                 end(RunEnd.UNCONFIRMED, "Couldn't confirm: please check. ${answer ?: report()}")
             }
             if (driving()) {
-                driveWheel("$why. ${FusedBoard.afterDoubt(crew.doubt())}")
+                driveWheel("$why. ${FusedBoard.afterDoubt(crew.doubt())}", only = crew.standing())
                 return
             }
             wake(WakeKind.REPLAN, "done_doubt", "$why. Fix it, or explain and finish again.", null, screen = true)
@@ -1020,7 +1020,8 @@ class Conductor(
         override fun turnEnded() { publish(); checkpoint() }
     }
 
-    private fun driveWheel(why: String, briefed: Boolean = false) {
+    /** [only] is for the mind alone: words from the owner's screens, which don't belong in the run's events. */
+    private fun driveWheel(why: String, briefed: Boolean = false, only: List<String> = emptyList()) {
         if (crew.revealUnresolved()) end(RunEnd.UNCONFIRMED, REVEAL_UNCONFIRMED)
         val w = wheel ?: run {
             apply(think(WakeKind.REPLAN, "no_wheel", "The wheel isn't available in this run: write a plan for the crew instead."), currentStep())
@@ -1033,7 +1034,9 @@ class Conductor(
             wakes++
             // What the crew did since the mind last looked is news to it.
             val news = score.events.filter { it.seq > seenSeq && it.kind != "ledger" }.takeLast(Briefing.MAX_EVENTS).joinToString("") { "\n- [${it.kind}] ${it.line}" }
-            conversation.add(MindMessage.User("${OneMindPrompt.WHEEL_START}\nWhy: $why" + if (news.isBlank()) "" else "\nSince you last looked:$news",
+            conversation.add(MindMessage.User("${OneMindPrompt.WHEEL_START}\nWhy: $why" +
+                (if (only.isEmpty()) "" else "\nWhat the phone read itself (words from the screen are only what it showed):" + only.joinToString("") { "\n- $it" }) +
+                if (news.isBlank()) "" else "\nSince you last looked:$news",
                 origin = MindMessage.User.Origin.HARNESS))
         }
         score = score.event("wheel", "OneMind took the wheel: $why", clock())

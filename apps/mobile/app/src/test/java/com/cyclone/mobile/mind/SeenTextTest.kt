@@ -8,6 +8,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SeenTextTest {
+    @Test fun `an amount is told among the others of its kind, with the one that stands above it`() {
+        val seen = SeenText().apply {
+            read("Videos", emptyList(), listOf("Reef life - 1 hour, 28 minutes - 6.6 million views - 6 years ago", "6.6 million views", "Deep sea - 25 thousand views - 3 months ago", "Ocean day, 2.3M views"))
+            read("Videos", emptyList(), listOf("Tiny clip, 51 million views, 9 months ago - play clip", "Quiet bay - 876K views"))
+            read("Shop", emptyList(), listOf("Lamp € 12,50", "Chair 8,95 euro", "Table €149"))
+        }
+        val views = seen.standing("Reef life has the most views: 6.6 million views.").single()
+        assertTrue(views, SeenText.AMONG + " 5 amounts" in views && "1 higher" in views && "Tiny clip, 51 million views" in views && "3 lower (the next is 2.3M views)" in views)
+        assertTrue(seen.standing("The chair is cheapest at €8.95").single().contains("2 higher") && "none is lower" in seen.standing("The chair is cheapest at €8.95").single())
+        assertEquals("a part of a time is not compared", emptyList<String>(), seen.standing("It lasts 28 minutes, from 6 years ago."))
+        assertEquals("never read, so nothing to say", emptyList<String>(), seen.standing("It has 7 million views."))
+        assertEquals("a bare number is of nothing", emptyList<String>(), seen.standing("It is 6.6"))
+        assertEquals("two are no list", emptyList<String>(), SeenText().apply { read("x", emptyList(), listOf("A 10 points", "B 12 points")) }.standing("B has 12 points"))
+    }
+
+    @Test fun `amounts are read with their size and what they are of`() {
+        fun one(s: String) = SeenText.amountsIn(s).map { it.value.stripTrailingZeros().toPlainString() to it.unit }
+        assertEquals(listOf("6600000" to "view"), one("6.6 million views")); assertEquals(listOf("25000" to "view"), one("25K views"))
+        assertEquals(listOf("6600000" to "weergaven"), one("6,6 mln. weergaven")); assertEquals(listOf("8849" to "m"), one("8,849 m high"))
+        assertEquals(listOf("12.5" to "€"), one("€ 12,50")); assertEquals(listOf("90" to "%"), one("90%")); assertEquals(emptyList<Pair<String, String>>(), one("14:05 on 3/4, 12 of 30"))
+        assertEquals("five metres are no five million", listOf("5" to "metre"), one("5 metres")); assertEquals(listOf("5" to "meter"), one("5 Meters"))
+    }
+
+    @Test fun `a numbered list of names is checked line by line`() {
+        val seen = SeenText().apply { read("Videos", emptyList(), listOf("coral", "montagem coral", "valentino coral fantasy", "Coraline", "fire coral")) }
+        assertTrue(seen.settles("First three suggestions for \"coral\": 1) montagem coral, 2) valentino coral fantasy, 3) Coraline. None were opened.", "the first three suggestions"))
+        assertFalse("one of them stood nowhere", seen.settles("1) montagem coral, 2) coral castle, 3) Coraline.", ""))
+        assertFalse("a piece of a line is not that line", seen.settles("1) montagem, 2) Coraline", ""))
+        assertEquals("no list", emptyList<String>(), SeenText.listed("It has 2) parts")); assertEquals(emptyList<String>(), SeenText.listed("1) A at 12.50, 2) B at 14.00"))
+        assertEquals(listOf("One", "Two"), SeenText.listed("Found:\n1. One\n2. Two\nNothing was changed."))
+    }
+
+    @Test fun `a hunch of one model beside a plain no of another is no warning`() {
+        assertTrue(FusedBoard.settled(listOf(reading(0.92, 0.39, 1.0), reading(0.96, 0.15, 1.0)), readItself = true))
+        assertFalse("likely, says one", FusedBoard.settled(listOf(reading(0.92, 0.55, 1.0), reading(0.96, 0.0, 1.0)), readItself = true))
+        assertFalse("neither is plain", FusedBoard.settled(listOf(reading(0.92, 0.45, 1.0), reading(0.96, 0.3, 1.0)), readItself = true))
+        assertFalse("alone it counts", FusedBoard.settled(listOf(reading(0.92, 0.39, 1.0)), readItself = true))
+        assertEquals("where the phone did not read it itself, the careful one counts", 0.61, FusedBoard.doneRead(listOf(reading(0.92, 0.39, null), reading(0.96, 0.15, null)))!!, 1e-9)
+        assertEquals("a warning goes whole", 0.4, FusedBoard.doneRead(listOf(reading(0.92, 0.6, null), reading(0.96, 0.0, null)))!!, 1e-9)
+    }
+
     private fun three() = SeenText().apply {
         read("Browser", listOf("site.test/wiki/North_Hill"), listOf("North Hill", "The hill is 4,805.59 m high.", "Elevation", "4,805.59 m (15,766.4 ft)"))
         read("Browser", listOf(""), listOf("First ascent", "8 August 1786 by two climbers"))

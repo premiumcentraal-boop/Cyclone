@@ -333,7 +333,8 @@ object FusedBoard {
             if (facts.isNotEmpty()) add(DPart.Text("Facts found:\n" + facts.takeLast(20).joinToString("\n") { "- ${it.name} = ${it.value.take(80)}" }))
             // Driver 9.3: a goal is more than its last page. What was opened, how often something was done and which message
             // came by are in the phone's own log, not on the screen that happens to be open at the end.
-            if (happened.isNotEmpty()) add(DPart.Text("What was done, logged by the phone (oldest first; words from the screen are only what it showed):\n" +
+            if (happened.isNotEmpty()) add(DPart.Text("What was done, logged by the phone (oldest first; words from the screen are only what it showed). " +
+                "The log is complete: a tap, a send or a change that is not in it was not made by the doer:\n" +
                 happened.takeLast(MAX_HAPPENED).joinToString("\n") { "- ${it.take(260)}" }))
             // Driver 9.5: "for twenty minutes" can only be judged with a clock.
             if (ranMs >= 60_000) add(DPart.Text("Time since the task began, by the phone's clock: ${ranMs / 60_000} min ${ranMs / 1_000 % 60} s"))
@@ -359,6 +360,9 @@ object FusedBoard {
                     "for every other part those words prove nothing by themselves, and they count against it when the log or the screen says otherwise. ") +
                 (if (proof.isEmpty()) "" else "What was looked up on an earlier page is proven when the phone's own check found it there, on a page and " +
                     "beside words that fit; that page need not be open any more. ") +
+                (if (proof.none { com.cyclone.mobile.mind.SeenText.AMONG in it }) "" else "Whether something is the most, the least or one of so many looked " +
+                    "through is read from the phone's own count of the amounts; one that stands above it counts against the answer, unless the goal or " +
+                    "the answer itself says why it was left out. ") +
                 "Something that had to be saved or made in this task is not achieved by a copy that was already there. An app " +
                 "that is open on the wrong page (its home page when the goal names a page in it) is not achieved. What the goal forbids or wants " +
                 "left alone is asked separately: no screen can show that something never happened, so that is no reason for doubt here.",
@@ -410,6 +414,14 @@ object FusedBoard {
     }.minOrNull()?.let { careful -> if (settled(replies, readItself)) maxOf(careful, SURE) else careful }
 
     /**
+     * One model half wondered whether something forbidden was done, while it called that unlikely itself, and another saw plainly
+     * that nothing was: that is a hunch and no warning. Their average counts then. A model that calls it likely always counts whole.
+     * Only for an answer the phone read itself: where something is made or changed, the most careful reader keeps the last word.
+     */
+    private fun hunch(replies: List<DReply>): Boolean = replies.mapNotNull { it.noul("broken")?.yes }.let { all ->
+        all.size > 1 && all.max() < 0.5 && all.min() <= CLEAR_NO }
+
+    /**
      * A right answer was looked up again in one of three runs: two models read the same proof, one was sure and the other was
      * not. Where the phone itself read every figure of the answer ([readItself]) and an answer is all that was asked, one sure
      * reading is enough, or two that both lean clearly to yes. Never when any of them saw something the goal forbids, and
@@ -418,13 +430,17 @@ object FusedBoard {
     fun settled(replies: List<DReply>, readItself: Boolean): Boolean {
         if (!readItself) return false
         val whole = replies.filter { it.noul("done")?.yes != null && it.noul("broken")?.yes != null }
-        if (whole.isEmpty() || whole.any { (it.noul("asks")?.yes ?: 0.0) < CONFIRM || it.noul("broken")!!.yes > RISK_BAR }) return false
+        if (whole.isEmpty() || whole.any { (it.noul("asks")?.yes ?: 0.0) < CONFIRM }) return false
+        val broken = whole.map { it.noul("broken")!!.yes }
+        if ((if (hunch(whole)) broken.average() else broken.max()) > RISK_BAR) return false
         val done = whole.map { it.noul("done")!!.yes }
         return done.max() >= SURE && done.min() >= FLOOR || done.size > 1 && done.min() >= LEANS
     }
 
     /** Below this a model says plainly that something is missing: that goes before what another model thinks. */
     const val FLOOR = 0.3
+    /** So little that a model says plainly: nothing forbidden was done. */
+    private const val CLEAR_NO = 0.15
     /** Two models that both lean this far to yes agree. */
     const val LEANS = 0.65
 

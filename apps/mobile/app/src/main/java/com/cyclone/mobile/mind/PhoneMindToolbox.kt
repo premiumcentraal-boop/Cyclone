@@ -244,7 +244,7 @@ class PhoneMindToolbox(
     private val seen = SeenText()
 
     /** Where the figures and names of [answer] stood on this run's screens, read by the phone itself. */
-    fun proofOf(answer: String): List<String> = seen.proof(answer, asked()).map(com.cyclone.mobile.mind.mission.MindRedaction::scrub)
+    fun proofOf(answer: String): List<String> = (seen.proof(answer, asked()) + seen.standing(answer)).map(com.cyclone.mobile.mind.mission.MindRedaction::scrub)
 
     /** Every figure the owner is about to be told was read on a screen in this run. */
     fun readItself(answer: String): Boolean = seen.settles(answer, asked())
@@ -2556,7 +2556,7 @@ class PhoneMindToolbox(
         /** What a run did, as far as it matters for whether it is done. */
         private val KEPT_MOVES = setOf("tap", "tap_sequence", "tap_point", "long_press", "double_tap", "drag", "draw", "zoom", "swipe", "scroll",
             "type_text", "press_enter", "back", "home", "open_app", "open_link", "open_settings", "open_notification", "go_to", "wait",
-            "set_timer", "set_alarm", "calendar_add", "reply_notification", "port_send", "vault_fill", "owner_fill")
+            "set_timer", "set_alarm", "calendar_add", "reply_notification", "port_send", "vault_fill", "owner_fill", "signup_page", "signup_final", "setup_page")
         private const val DEVICE_POLL_MS = 1_000L
         private const val MAX_MARKS = 60
         private const val MAX_VALUE_FIELDS = 8

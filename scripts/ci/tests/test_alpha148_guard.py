@@ -26,7 +26,13 @@ class Alpha148Guard(unittest.TestCase):
         # 5.5: one exception to the lowest, for an answer whose figures the phone read itself, when an answer is all that was asked.
         settled = board[board.index("fun settled("):].split("const val FLOOR")[0]
         self.assertIn("if (!readItself) return false", settled)
-        self.assertIn('(it.noul("asks")?.yes ?: 0.0) < CONFIRM || it.noul("broken")!!.yes > RISK_BAR', settled)
+        self.assertIn('(it.noul("asks")?.yes ?: 0.0) < CONFIRM }) return false', settled)
+        # A warning still stops it. Only a hunch (unlikely in its own eyes, and another sees plainly nothing) is averaged.
+        self.assertIn("if ((if (hunch(whole)) broken.average() else broken.max()) > RISK_BAR) return false", settled)
+        hunch = board[board.index("private fun hunch("):board.index("fun settled(")]
+        self.assertIn("all.size > 1 && all.max() < 0.5 && all.min() <= CLEAR_NO", hunch)
+        self.assertIn("private const val CLEAR_NO = 0.15", board)
+        self.assertNotIn("hunch", read_done)
         self.assertIn("done.max() >= SURE && done.min() >= FLOOR || done.size > 1 && done.min() >= LEANS", settled)
 
     def test_no_answer_on_a_strong_proof_needs_a_second_read_that_holds(self):

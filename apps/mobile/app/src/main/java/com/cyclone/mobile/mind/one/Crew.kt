@@ -28,6 +28,8 @@ interface Crew {
     fun done(score: Score, screen: StepScreen?): Double?
     /** What the last [done] was unsure about, in words. */
     fun doubt(): String? = null
+    /** How the amounts in the last judged answer stand among the others the phone read; for the mind only, never for a record. */
+    fun standing(): List<String> = emptyList()
     /** What the owner is about to be told, for the next [done]: a goal can ask to be told something. */
     fun telling(answer: String?) = Unit
     /** Driver 9.5: how long the task has been going, for a goal with a time in it. */
@@ -90,6 +92,8 @@ class EngineCrew(
     @Volatile private var told: String? = null
     @Volatile private var inDoubt: String? = null
     override fun doubt(): String? = inDoubt
+    @Volatile private var ranked: List<String> = emptyList()
+    override fun standing(): List<String> = ranked
     override fun telling(answer: String?) { told = answer }
 
     override fun done(score: Score, screen: StepScreen?): Double? {
@@ -97,6 +101,7 @@ class EngineCrew(
         // The proving call sees the page: a fresh look with the screenshot (never on a sensitive screen).
         val seen = runCatching { eyes.look(true) }.getOrNull()?.takeIf { !it.sensitive } ?: screen?.takeIf { !it.sensitive }
         val proven = told?.let { t -> runCatching { proof(t) }.getOrNull() }.orEmpty()
+        ranked = proven.filter { com.cyclone.mobile.mind.SeenText.AMONG in it }
         val read = told?.let { t -> runCatching { readItself(t) }.getOrNull() } == true
         val request = FusedBoard.doneRequest(score.goal.text, finished, score.facts, seen, happened(), told, ranMs, proven,
             runCatching(changes).getOrDefault(emptyList()), read)
@@ -106,7 +111,7 @@ class EngineCrew(
             org.json.JSONObject().put("name", "readings").also { out ->
                 // Counts only: how much of the answer the phone had read itself, and whether that settled it.
                 out.put("settled", FusedBoard.settled(replies, read))
-                out.put("told", proven.size).put("read", proven.count { com.cyclone.mobile.mind.SeenText.NOWHERE !in it })
+                out.put("told", proven.size).put("read", proven.count { com.cyclone.mobile.mind.SeenText.NOWHERE !in it }).put("ranked", ranked.size)
                 replies.forEachIndexed { i, reply ->
                     reply.noul("done")?.yes?.let { out.put("done$i", it) }
                     reply.noul("broken")?.yes?.let { out.put("broken$i", it) }
