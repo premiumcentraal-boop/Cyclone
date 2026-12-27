@@ -85,6 +85,9 @@ class SeenTextTest {
         assertTrue(seen.settles("North Hill is 4.805,59 m, climbed in 1786", "How high is North Hill?"))
         assertFalse("one figure stood nowhere", seen.settles("North Hill is 4,805.59 m, South Hill 3,968 m", "How high are they?"))
         assertFalse("only the owner's own words", seen.settles("Sent: see you in 1786", "Send Anna: see you in 1786"))
+        assertFalse("nobody checked the 9", seen.settles("Climbed in 1786, open from 9", "When was it climbed and when does it open?"))
+        assertTrue("the owner's own digit", seen.settles("In 1786, by 2 people", "When did the 2 people climb it?"))
+        assertTrue("numbers of a list are no figures", seen.settles("1. North Hill, 1786\n2. nothing else", "Which hills were climbed?"))
         assertFalse("no figure at all", seen.settles("North Hill is the highest", "Which is the highest?"))
         val sum = SeenText().apply { read("Calculator", emptyList(), listOf("Result", "10368")) }
         assertTrue("the two numbers of the sum are the owner's", sum.settles("384 x 27 = 10,368", "Work out 384 times 27"))

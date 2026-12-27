@@ -415,6 +415,11 @@ internal class AndroidMindOwner(
         pm.getApplicationLabel(pm.getApplicationInfo(app, 0)).toString()
     }.getOrDefault(app.substringAfterLast('.').replaceFirstChar { it.uppercase() })
 
+    private fun locked(): Boolean = runCatching {
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true ||
+            context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+    }.getOrDefault(false)
+
     override fun takeover(instruction: String, timeoutMs: Long): MindOwnerReply {
         val request = inbox.post(missionId, OwnerRequestKind.CONTROL, instruction)
         onHuman(instruction)
@@ -439,12 +444,13 @@ internal class AndroidMindOwner(
                     return MindOwnerReply(true, waitedMs = waited)
                 }
                 if (question != null) {
-                    if (com.cyclone.mobile.CycloneAccessibilityService.instance?.stands(question.windowId) != false) goneAt = 0L
+                    // A locked phone shows none of its windows either: nobody answered then.
+                    if (locked() || com.cyclone.mobile.CycloneAccessibilityService.instance?.stands(question.windowId) != false) goneAt = 0L
                     else if (goneAt == 0L) goneAt = System.currentTimeMillis()
                     else if (System.currentTimeMillis() - goneAt >= ANSWERED_MS) {
                         OverlayChromeRuntime.missionHandBack()
                         OverlayChromeRuntime.missionWorking(overlaySession)
-                        return MindOwnerReply(true, "answered Android's question", waited)
+                        return MindOwnerReply(true, "Android's question is gone from the screen; look what is there now", waited)
                     }
                 }
                 if (cancelled() || waited > timeoutMs) return MindOwnerReply(false, waitedMs = waited)

@@ -36,11 +36,13 @@ class SeenText {
 
     /**
      * Every figure in [answer] was read on a screen by the phone itself, and at least one of them was not already in the owner's
-     * own words ([goal]): what was asked was found out, not only repeated. An answer without such a figure is never settled here.
+     * own words ([goal]): what was asked was found out, not only repeated. An answer without such a figure is never settled here,
+     * and neither is one with a lone digit in it ("open from 9, 25 euro"): a 9 stands on nearly every page, so nobody checked it.
      */
     @Synchronized fun settles(answer: String, goal: String): Boolean {
         val asked = figuresIn(goal).map { it.second }.toSet()
         val told = figuresIn(answer).map { it.second }.distinct().filter { it !in asked }
+        if ((lone(answer) - lone(goal)).isNotEmpty()) return false
         return told.isNotEmpty() && told.all { !figures[it].isNullOrEmpty() }
     }
 
@@ -83,6 +85,7 @@ class SeenText {
         private const val MAX_CHECKED = 14
         private val ADDRESS = Regex("(?i)(?:https?://)?(?:[\\w-]+\\.)+[a-z]{2,}(?:/\\S*)?")
         private val FIGURE = Regex("\\d(?:[\\d.,:/\\u00a0\\u202f]*\\d)?")
+        private val LIST_NUMBER = Regex("(?m)^\\s*\\d[.)]\\s")
         private val NAME = Regex("(?<![\\p{L}\\p{N}])\\p{Lu}[\\p{L}'-]{2,}(?:\\s\\p{Lu}[\\p{L}'-]+)*")
 
         private fun words(s: String): Set<String> = s.lowercase().split(Regex("[^\\p{L}]+")).filter { it.length >= 4 }.toSet()
@@ -90,6 +93,9 @@ class SeenText {
         /** Each figure of two digits or more: as it is written, and in one form for "4,805.59", "4.805,59" and "4805.59". */
         internal fun figuresIn(text: String): List<Pair<String, String>> = FIGURE.findAll(text).map { it.value }
             .filter { f -> f.count(Char::isDigit) >= 2 }.map { it to plain(it) }.distinct().toList()
+
+        /** Digits that stand alone, apart from the numbers in front of the items of a list. */
+        private fun lone(text: String): Set<String> = FIGURE.findAll(text.replace(LIST_NUMBER, "")).map { it.value }.filter { it.length == 1 }.toSet()
 
         internal fun plain(figure: String): String {
             val f = figure.replace("\u00a0", "").replace("\u202f", "")
