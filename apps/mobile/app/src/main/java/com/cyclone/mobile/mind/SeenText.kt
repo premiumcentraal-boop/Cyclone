@@ -38,12 +38,33 @@ class SeenText {
      * Every figure in [answer] was read on a screen by the phone itself, and at least one of them was not already in the owner's
      * own words ([goal]): what was asked was found out, not only repeated. An answer without such a figure is never settled here,
      * and neither is one with a lone digit in it ("open from 9, 25 euro"): a 9 stands on nearly every page, so nobody checked it.
+     * With more than one figure each must also belong to what the answer says it belongs to: that both were read doesn't tell
+     * which is which.
      */
     @Synchronized fun settles(answer: String, goal: String): Boolean {
         val asked = figuresIn(goal).map { it.second }.toSet()
         val told = figuresIn(answer).map { it.second }.distinct().filter { it !in asked }
         if ((lone(answer) - lone(goal)).isNotEmpty()) return false
-        return told.isNotEmpty() && told.all { !figures[it].isNullOrEmpty() }
+        if (told.isEmpty() || told.any { figures[it].isNullOrEmpty() }) return false
+        return told.size == 1 || paired(answer, told)
+    }
+
+    /** Each figure stands on the screen beside a word that only its own part of the answer has, and beside no word of another part. */
+    private fun paired(answer: String, told: List<String>): Boolean {
+        val parts = answer.split(PART).map { part -> figuresIn(part).map { it.second }.filter { it in told } to near(part) }.filter { it.first.isNotEmpty() }
+        if (parts.any { it.first.distinct().size > 1 }) return false
+        return parts.withIndex().all { (i, part) ->
+            val others = parts.filterIndexed { j, other -> j != i && other.first != part.first }.flatMap { it.second }.toSet()
+            val own = part.second - others
+            val foreign = others - part.second
+            own.isNotEmpty() && figures[part.first.first()].orEmpty().any { line ->
+                // In a table the name of a value is the line before it; a line with a name of its own needs no other.
+                val said = near(line.text)
+                val beside = if (said.any { it in own || it in foreign }) said else near(line.before)
+                val page = near(line.where)
+                beside.none { it in foreign } && (beside.any { it in own } || page.any { it in own } && page.none { it in foreign })
+            }
+        }
     }
 
     /** What of [answer] the phone read, one line for each figure and name; empty when there is nothing in it to check. */
@@ -87,6 +108,15 @@ class SeenText {
         private val FIGURE = Regex("\\d(?:[\\d.,:/\\u00a0\\u202f]*\\d)?")
         private val LIST_NUMBER = Regex("(?m)^\\s*\\d[.)]\\s")
         private val NAME = Regex("(?<![\\p{L}\\p{N}])\\p{Lu}[\\p{L}'-]{2,}(?:\\s\\p{Lu}[\\p{L}'-]+)*")
+
+        /** Where one part of an answer ends and the next begins; not at the point or comma inside a figure. */
+        private val PART = Regex("[;\\n]|[.,!?](?=\\s|$)|\\s(?:and|en|und|et|y|while|terwijl)\\s", RegexOption.IGNORE_CASE)
+
+        /** Words that stand beside anything, so that they tell nothing apart. */
+        private val SMALL = ("is in of at to by on an it as or be the has had have was were are for with from per and een de het van op om te en of is " +
+            "heeft had was zijn met uit bij der die das den ist hat von mit im am el la los las le les des du est son un una une").split(' ').toSet()
+
+        private fun near(s: String): Set<String> = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { w -> w.count(Char::isLetter) >= 2 && w !in SMALL }.toSet()
 
         private fun words(s: String): Set<String> = s.lowercase().split(Regex("[^\\p{L}]+")).filter { it.length >= 4 }.toSet()
 

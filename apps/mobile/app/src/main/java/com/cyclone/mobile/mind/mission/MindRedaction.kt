@@ -26,13 +26,16 @@ object MindRedaction {
         return if (codeContext.containsMatchIn(scrubbed)) shortNumber.replace(scrubbed, "[hidden]") else scrubbed
     }
 
-    private val mail = Regex("[A-Za-z0-9._%+-]+@(?!\\d+x\\.)[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}")
+    private val mail = Regex("[A-Za-z0-9._%+-]+@(?!\\d+x\\.(?:[A-Za-z0-9-]+\\.)?(?:png|jpe?g|webp|gif|svg|avif|heic|bmp|ico)\\b)[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}")
     /** With a country in front, from a zero, or in the American groups: a price, a score or a size has none of these shapes. */
     private val phones = listOf(
         Regex("(?<![\\w.,:+-])(?:\\+|00)[1-9]\\d{0,2}(?:[ ().-]{0,3}\\d){6,12}(?![\\w:])"),
         Regex("(?<![\\w.,:+(-])\\(?0[1-9]\\d{0,3}\\)?(?:[ -]{0,2}\\d){6,9}(?![\\w:]|[.,-]\\d)"),
         Regex("(?<![\\w.,:+(-])\\(?[2-9]\\d{2}\\)?[ .-]\\d{3}[ .-]\\d{4}(?![\\w:]|[.,-]\\d)"),
     )
+    /** Digits in one piece are a phone number only when the words before them say so. */
+    private val called = Regex("(?i)\\b(call|phone|telephone|tel|mobile|cell|whatsapp|sms|text|dial|ring|bel|telefoon|mobiel|nummer|number)\\b([^0-9\\n]{0,16}?)(?<![\\d.,])\\d{9,12}(?![\\w:]|[.,-]\\d)")
+    private val version = Regex("(?i)(?:\\b(?:version|versie|build|release|firmware|driver|v)\\s*[:#]?\\s*)$")
     private val date = Regex("\\b\\d{1,2}[-. ]\\d{1,2}[-. ](?:19|20)\\d{2}\\b")
 
     /**
@@ -44,8 +47,10 @@ object MindRedaction {
         var out = scrubText(text)
         if ('@' in out) out = mail.replace(out, "[address hidden]")
         if (out.count(Char::isDigit) >= 8) for (shape in phones) out = shape.replace(out) { m ->
-            if (date.containsMatchIn(m.value) || m.value.count(Char::isDigit) < 9) m.value else "[phone number hidden]"
+            val labelled = ' ' !in m.value && version.containsMatchIn(out.substring(0, m.range.first).takeLast(24))
+            if (labelled || date.containsMatchIn(m.value) || m.value.count(Char::isDigit) < 9) m.value else "[phone number hidden]"
         }
+        if (out.count(Char::isDigit) >= 9) out = called.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + "[phone number hidden]" }
         return out
     }
 }

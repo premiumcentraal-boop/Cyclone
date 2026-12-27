@@ -20,6 +20,27 @@ class AndroidAsksTest {
         assertNull("a panel of the system is no question", AndroidAsks.find(listOf(window(6, 3, "Shade", 738, 1726)), true, 1080, 2400))
     }
 
+    @Test fun aWindowThatIsUnreadableForAMomentIsNoQuestion() {
+        val found = AndroidAsks.find(listOf(question), true, 1080, 2400)
+        AndroidAsks.look(null, "app.notes", 0)
+        assertNull("the first look", AndroidAsks.look(found, null, 1_000))
+        assertNull(AndroidAsks.shown)
+        assertNull("it could be read after all", AndroidAsks.look(null, "app.notes", 1_200))
+        assertNull("the count starts again", AndroidAsks.look(found, null, 1_700))
+        assertEquals("app.notes", AndroidAsks.look(found, null, 2_300)?.behind)
+        assertNotNull(AndroidAsks.shown)
+        AndroidAsks.look(null, null, 3_000)
+    }
+
+    @Test fun theOwnerIsDoneOnlyWhenTheAppItWasAboutIsBack() {
+        val asked = AndroidAsks.Question(14, question.title, question.bounds, behind = "app.launcher")
+        assertTrue("the app the question names", AndroidAsks.answered(asked, "app.camera", "Camera"))
+        assertTrue("where it came from", AndroidAsks.answered(asked, "app.launcher", "Start"))
+        assertFalse("a picker took its place", AndroidAsks.answered(asked, "system.picker", "Media picker"))
+        assertFalse("a second question can't be read", AndroidAsks.answered(asked, null, null))
+        assertFalse("part of a word is no name", AndroidAsks.answered(asked, "app.cam", "Cam"))
+    }
+
     @Test fun onlyWaysOutWorkWhileItStandsThere() {
         listOf("phone.back", "phone.home", "phone.open_app").forEach { assertTrue(it, AndroidAsks.mayGoOn(it)) }
         listOf("phone.tap_point", "phone.click", "phone.type", "phone.scroll", "phone.swipe").forEach { assertFalse(it, AndroidAsks.mayGoOn(it)) }

@@ -44,7 +44,9 @@ class PastTheEdgeTest {
 
     @Test fun aHeadingAnswersBeforeALineThatMentionsIt() {
         val wanted = "early life"
-        assertEquals(PastTheEdge.HEADING, PastTheEdge.worth("early life", "heading", wanted))
+        assertEquals(PastTheEdge.EXACT, PastTheEdge.worth("early life", "heading", wanted))
+        assertEquals(PastTheEdge.HEADING, PastTheEdge.worth("early life [edit]", "heading", wanted))
+        assertTrue("chapter 10 is not chapter 1", PastTheEdge.worth("chapter 10", "heading", "chapter 1") < PastTheEdge.worth("chapter 1", "link", "chapter 1"))
         assertTrue(PastTheEdge.worth("early life", "link", wanted) > PastTheEdge.worth("see early life for more", "paragraph", wanted))
         assertEquals(0, PastTheEdge.worth("later life", "heading", wanted))
         assertEquals("the words in another order", 1, PastTheEdge.worth("life in the early years", "paragraph", wanted))

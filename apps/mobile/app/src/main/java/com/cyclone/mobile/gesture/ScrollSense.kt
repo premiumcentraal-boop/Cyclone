@@ -57,13 +57,11 @@ object ScrollSense {
     /** Null when this was no scroll by the thumb, or the page has no words to go by. */
     fun felt(commandId: String, before: JSONArray?, after: JSONArray?): Felt? {
         val was = take(commandId) ?: return null
-        val outcome = ScrollSeen.outcome(before, after, was.top, was.bottom) ?: return null
+        val outcome = ScrollSeen.outcome(before, after, was.top, was.bottom, was.forward) ?: return null
         val ended = ended(after, was.path, was.forward)
-        val before = ScrollFeelBook.of(null, was.key)
         // Stopped by the end of the list: that is not how it answers a finger.
         val cut = ended && outcome is ScrollOutcome.Moved && outcome.px < was.planned.expectedPx
-        val known = if (cut) before else before.learn(was.planned.stroke, outcome, was.visiblePx, was.density)
-        ScrollFeelBook.keep(was.key, known)
+        val known = ScrollFeelBook.change(was.key) { if (cut) it else it.learn(was.planned.stroke, outcome, was.visiblePx, was.density) }
         return Felt(outcome, (outcome as? ScrollOutcome.Moved)?.let { it.px / was.visiblePx }, was.planned.expectedPx / was.visiblePx, known, was.purpose,
             ended, was.forward)
     }

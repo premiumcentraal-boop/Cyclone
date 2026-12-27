@@ -36,6 +36,9 @@ object ScrollFeelBook {
         }
     }
 
+    /** Read, corrected and kept in one go, so that two scrolls that end together both count. */
+    @Synchronized fun change(key: String, what: (ScrollFeel) -> ScrollFeel): ScrollFeel = what(of(null, key)).also { keep(key, it) }
+
     private fun load(context: Context?) {
         if (store != null || context == null) return
         val kept = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

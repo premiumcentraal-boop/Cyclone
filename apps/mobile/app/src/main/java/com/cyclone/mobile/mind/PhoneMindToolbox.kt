@@ -1025,13 +1025,13 @@ class PhoneMindToolbox(
         // a few screens at most, before telling the model it isn't there.
         repeat(FIND_SCROLLS) { page ->
             val moved = act("phone.scroll", JSONObject().put("direction", "forward").put("purpose", "search"), "Scrolled down to look for \"$query\"")
+            // Looked at before the end is believed: a list whose rows all read alike can move without it showing.
+            val again = if (moved.ok) findOnce(query) else null
+            if (again != null && again.ok != false && !again.text.startsWith("Nothing matching"))
+                return again.copy(text = "Found after scrolling down ${page + 1} time${if (page == 0) "" else "s"}.\n" + again.text)
             if (!moved.ok || !moved.changedScreen || com.cyclone.mobile.gesture.ScrollSense.STILL in moved.text) {
                 return MindToolResult("Nothing matching \"$query\" on this screen, even after scrolling to the end " +
                     "(${page + 1} scroll${if (page == 0) "" else "s"}). Try other words, or screen_look.", "find \"$query\": nothing after scrolling")
-            }
-            val again = findOnce(query)
-            if (!again.text.startsWith("Nothing matching")) {
-                return again.copy(text = "Found after scrolling down ${page + 1} time${if (page == 0) "" else "s"}.\n" + again.text)
             }
         }
         return MindToolResult("Nothing matching \"$query\" after scrolling down $FIND_SCROLLS times. Try other words, or screen_look.",
@@ -1525,7 +1525,9 @@ class PhoneMindToolbox(
         }
         // Android's own question takes no press from an app, and its answer is the owner's. Looked at again first: it may be answered by now.
         if (!com.cyclone.mobile.AndroidAsks.mayGoOn(tool) && screen?.let(MindScreen::asked) != null) {
-            env.observe(goal).page?.let(::bind)
+            val now = env.observe(goal).page ?: return MindToolResult("Not done, nothing was pressed: the screen could not be read just now. Look at it again first.",
+                "Not done: the screen could not be read", ok = false)
+            bind(now)
             screen?.let(MindScreen::asked)?.let { return MindToolResult("Not done, nothing was pressed. " + com.cyclone.mobile.AndroidAsks.words(it),
                 "Not done: Android asks: ${it.take(100)}", ok = false) }
         }

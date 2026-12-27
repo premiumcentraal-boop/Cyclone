@@ -169,6 +169,25 @@ class ScrollFeelTest {
         assertNull(ScrollSeen.outcome(before, after, 200, 2300))
     }
 
+    @Test fun rowsThatReadAlikeAreNotTakenForStandingStill() {
+        fun list(vararg at: Int) = page(row("Title", 210), row("Filter", 300), row("Sort", 400), *at.map { row("Available", it) }.toTypedArray())
+        assertNull("the alike rows stand elsewhere", ScrollSeen.outcome(list(600, 900, 1200), list(500, 800, 1100), 200, 2300))
+        assertEquals(ScrollOutcome.Still, ScrollSeen.outcome(list(600, 900, 1200), list(600, 900, 1200), 200, 2300))
+    }
+
+    @Test fun aBannerThatPushesTheRowsDownIsNoScroll() {
+        fun list(by: Int) = page(row("Row one", 300 + by), row("Row two", 500 + by), row("Row three", 700 + by), row("Row four", 900 + by), row("Row five", 1100 + by))
+        assertNull(ScrollSeen.outcome(list(0), list(40), 200, 2300, forward = true))
+        assertEquals(ScrollOutcome.Moved(40f), ScrollSeen.outcome(list(0), list(40), 200, 2300, forward = false))
+        assertEquals(ScrollOutcome.Moved(90f), ScrollSeen.outcome(list(0), list(-90), 200, 2300, forward = true))
+    }
+
+    @Test fun twoScrollsThatEndTogetherBothCount() {
+        val all = (1..4).map { Thread { repeat(50) { ScrollFeelBook.change("a|list") { f -> f.copy(known = f.known + 1) } } } }
+        all.forEach(Thread::start); all.forEach(Thread::join)
+        assertEquals(200, ScrollFeelBook.of(null, "a|list").known)
+    }
+
     @Test fun aPictureHasNoWordsToGoBy() = assertNull(ScrollSeen.outcome(page(), page(), 200, 2300))
 
     @Test fun theWholeLoopCorrectsTheFeelAndSaysHowFar() {

@@ -116,6 +116,7 @@ class CycloneAccessibilityService : AccessibilityService() {
         private const val PASTE_SETTLE_MS = 150L
         /** How long a web page is searched for words past the edge. */
         private const val SEEK_MS = 8_000L
+        private const val BETTER_MS = 1_500L
         private const val SHOT_SPACING_MS = 340L
         /** Alpha 93: the wait before a typed field is read back a second time. */
         private const val TYPE_SETTLE_MS = 150L
@@ -399,8 +400,8 @@ class CycloneAccessibilityService : AccessibilityService() {
                 bounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom),
             )
         }).filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.toMutableList()
-        val asked = AndroidAsks.find(windowsSnapshot, root == null && nodes.isEmpty(), metrics.widthPixels, metrics.heightPixels)
-        AndroidAsks.shown = asked
+        val asked = AndroidAsks.look(AndroidAsks.find(windowsSnapshot, root == null && nodes.isEmpty(), metrics.widthPixels, metrics.heightPixels),
+            root?.packageName?.toString(), android.os.SystemClock.uptimeMillis())
         OverlayChromeObservation.appendChrome(
             nodes,
             windowsSnapshot,
@@ -648,6 +649,12 @@ class CycloneAccessibilityService : AccessibilityService() {
 
     /** Whether this window is still on the screen; only the list of windows is asked. */
     fun stands(windowId: Int): Boolean = runCatching { windowsOnAllDisplays.get(0).orEmpty().any { it.id == windowId } }.getOrDefault(true)
+
+    /** The app in front; null while the window in use can't be read, as with a question of Android's own. */
+    fun frontApp(): String? = runCatching {
+        val used = windowsOnAllDisplays.get(0).orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused) }
+        if (used.any { it.root == null }) null else preferredForegroundRoot()?.packageName?.toString()
+    }.getOrNull()
 
     internal fun foregroundTaskWindowId(): Int? = preferredForegroundRoot()?.windowId
 
@@ -1067,11 +1074,12 @@ class CycloneAccessibilityService : AccessibilityService() {
     fun bringIntoSight(words: String): Boolean {
         if (!agentCanAct()) return false
         val wanted = words.trim().lowercase().replace(Regex("\\s+"), " ").ifBlank { return false }
-        val until = android.os.SystemClock.uptimeMillis() + SEEK_MS
+        var until = android.os.SystemClock.uptimeMillis() + SEEK_MS
         var best: AccessibilityNodeInfo? = null
         var worth = 0
+        fun over() = worth == PastTheEdge.EXACT || android.os.SystemClock.uptimeMillis() > until
         fun look(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 40 || worth == PastTheEdge.HEADING || android.os.SystemClock.uptimeMillis() > until) return
+            if (depth > 40 || over()) return
             val said = if (node.isEditable || node.isPassword) "" else (node.text ?: node.contentDescription)?.toString().orEmpty().trim().lowercase()
             if (said.isNotEmpty()) {
                 val about = node.extras
@@ -1079,12 +1087,19 @@ class CycloneAccessibilityService : AccessibilityService() {
                 val fits = PastTheEdge.worth(said, role, wanted)
                 if (fits > worth && about != null) {
                     val at = Rect().also { node.getBoundsInScreen(it) }.let { UiBounds(it.left, it.top, it.right, it.bottom) }
-                    if (PastTheEdge.gone(at, PastTheEdge.real(at) { key -> if (about.containsKey(key)) about.getInt(key) else null })) { worth = fits; best = node }
+                    if (PastTheEdge.gone(at, PastTheEdge.real(at) { key -> if (about.containsKey(key)) about.getInt(key) else null })) {
+                        worth = fits; best = node
+                        // A heading that nearly says it is good; one that says just that may follow, but isn't waited for long.
+                        if (fits == PastTheEdge.HEADING) until = minOf(until, android.os.SystemClock.uptimeMillis() + BETTER_MS)
+                    }
                 }
                 // Its own words are all there is to it.
                 if (PastTheEdge.words(role)) return
             }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { look(it, depth + 1) }
+            for (i in 0 until node.childCount) {
+                if (over()) return
+                node.getChild(i)?.let { look(it, depth + 1) }
+            }
         }
         preferredForegroundRoot()?.let { look(it, 0) }
         return best?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id) == true

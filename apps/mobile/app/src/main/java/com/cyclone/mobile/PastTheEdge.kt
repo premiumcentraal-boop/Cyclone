@@ -33,13 +33,17 @@ object PastTheEdge {
         real.width > 2 && real.height > 2
 
     const val HEADING = 4
+    /** The heading that says just that: nothing better can follow. */
+    const val EXACT = 5
 
     /** How well an item answers to the words looked for: a heading, then the words themselves, then a line that holds them. */
     fun worth(said: String, role: String?, wanted: String): Int = when {
         said.isEmpty() -> 0
         // Not in this order, but every word of it is there.
         wanted !in said -> if (said.length <= 200 && wanted.length > 2 && wanted.split(' ').let { all -> all.size > 1 && all.all { it in said } }) 1 else 0
-        role == "heading" -> if (said.length <= wanted.length + 12) HEADING else 3
+        // "Chapter 10" holds "chapter 1", but is another one.
+        !Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(wanted) + "(?![\\p{L}\\p{N}])").containsMatchIn(said) -> 1
+        role == "heading" -> if (said == wanted) EXACT else if (said.length <= wanted.length + 12) HEADING else 3
         said == wanted -> 3
         said.length <= 200 -> 2
         else -> 1

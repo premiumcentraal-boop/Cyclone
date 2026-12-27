@@ -82,12 +82,22 @@ class SeenTextTest {
 
     @Test fun onlyAnAnswerWithSomethingNewInItIsSettledByReading() {
         val seen = three()
-        assertTrue(seen.settles("North Hill is 4.805,59 m, climbed in 1786", "How high is North Hill?"))
+        assertTrue(seen.settles("North Hill is 4.805,59 m, first ascent in 1786", "How high is North Hill?"))
+        assertFalse("the page has another word for it, so a careful reader decides", seen.settles("North Hill is 4,805.59 m, climbed in 1786", "How high is North Hill?"))
         assertFalse("one figure stood nowhere", seen.settles("North Hill is 4,805.59 m, South Hill 3,968 m", "How high are they?"))
         assertFalse("only the owner's own words", seen.settles("Sent: see you in 1786", "Send Anna: see you in 1786"))
         assertFalse("nobody checked the 9", seen.settles("Climbed in 1786, open from 9", "When was it climbed and when does it open?"))
         assertTrue("the owner's own digit", seen.settles("In 1786, by 2 people", "When did the 2 people climb it?"))
         assertTrue("numbers of a list are no figures", seen.settles("1. North Hill, 1786\n2. nothing else", "Which hills were climbed?"))
+        val depots = SeenText().apply { read("stock", emptyList(), listOf("Depot stock", "North: 32", "South: 79", "West", "51")) }
+        assertTrue("each beside its own name", depots.settles("North: 32, South: 79", "What do both depots have?"))
+        assertFalse("both were read, but the other way round", depots.settles("North: 79, South: 32", "What do both depots have?"))
+        assertTrue("in a table the name comes first", depots.settles("West has 51 and South has 79", "And West and South?"))
+        assertFalse("a small word is no name", SeenText().apply { read("stock", emptyList(), listOf("32 in", "79 of")) }.settles("North has 32 in, South has 79 of", "What do they have?"))
+        assertFalse("two figures without a word that tells them apart", depots.settles("32, 79", "What do both depots have?"))
+        val towns = SeenText().apply { read("web", listOf("site.test/wiki/Aalborg"), listOf("Population", "120194")); read("web", listOf("site.test/wiki/Bergen"), listOf("Population", "289330")) }
+        assertTrue("the page tells whose it is", towns.settles("Aalborg has 120,194 people and Bergen has 289,330 people", "How many people?"))
+        assertFalse(towns.settles("Aalborg has 289,330 people and Bergen has 120,194 people", "How many people?"))
         assertFalse("no figure at all", seen.settles("North Hill is the highest", "Which is the highest?"))
         val sum = SeenText().apply { read("Calculator", emptyList(), listOf("Result", "10368")) }
         assertTrue("the two numbers of the sum are the owner's", sum.settles("384 x 27 = 10,368", "Work out 384 times 27"))

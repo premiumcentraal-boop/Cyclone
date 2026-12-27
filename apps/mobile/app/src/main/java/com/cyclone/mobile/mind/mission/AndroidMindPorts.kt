@@ -444,8 +444,11 @@ internal class AndroidMindOwner(
                     return MindOwnerReply(true, waitedMs = waited)
                 }
                 if (question != null) {
-                    // A locked phone shows none of its windows either: nobody answered then.
-                    if (locked() || com.cyclone.mobile.CycloneAccessibilityService.instance?.stands(question.windowId) != false) goneAt = 0L
+                    // A locked phone shows none of its windows either: nobody answered then. And while a second question or a picker
+                    // stands there, the owner is still at it.
+                    val service = com.cyclone.mobile.CycloneAccessibilityService.instance
+                    val front = if (service == null || locked() || service.stands(question.windowId)) null else service.frontApp()
+                    if (!com.cyclone.mobile.AndroidAsks.answered(question, front, front?.let(::appLabel))) goneAt = 0L
                     else if (goneAt == 0L) goneAt = System.currentTimeMillis()
                     else if (System.currentTimeMillis() - goneAt >= ANSWERED_MS) {
                         OverlayChromeRuntime.missionHandBack()

@@ -18,9 +18,11 @@ object ScrollSeen {
 
     private const val WHOLE_SENTENCE = 25
 
-    fun outcome(before: JSONArray?, after: JSONArray?, top: Int, bottom: Int): ScrollOutcome? {
-        val was = rows(before ?: return null, top, bottom)
-        val now = rows(after ?: return null, top, bottom)
+    /** [forward]: which way the page was sent; what went the other way was pushed by something else (a banner), not scrolled. */
+    fun outcome(before: JSONArray?, after: JSONArray?, top: Int, bottom: Int, forward: Boolean? = null): ScrollOutcome? {
+        val twinsWas = HashMap<String, MutableList<Int>>(); val twinsNow = HashMap<String, MutableList<Int>>()
+        val was = rows(before ?: return null, top, bottom, twinsWas)
+        val now = rows(after ?: return null, top, bottom, twinsNow)
         // A picture, a map or a game: no words to go by.
         if (was.size < 3 || now.isEmpty()) return null
         val again = was.keys.filter { it in now }
@@ -36,7 +38,8 @@ object ScrollSeen {
                 val come = now.filterKeys { it !in was }.values
                 // The buttons beside a video stay where they are while the video, its maker and its text are others. A clock or
                 // a counter that went on is no other page.
-                if (gone.isEmpty() && come.isEmpty()) ScrollOutcome.Still
+                // Rows that read alike can't be followed, but when they stand elsewhere the page did move.
+                if (gone.isEmpty() && come.isEmpty()) ScrollOutcome.Still.takeIf { twinsWas.mapValues { it.value.sorted() } == twinsNow.mapValues { it.value.sorted() } }
                 else if ((come.map(::letters) - gone.map(::letters).toSet()).filter { it.length > 2 }.distinct().size >= 2) ScrollOutcome.Turned
                 else null
             }
@@ -52,10 +55,11 @@ object ScrollSeen {
         val sure = agree.any { it.said >= WHOLE_SENTENCE } || agree.map { it.at }.distinct().size >= if (was.size <= 4) 2 else 3
         // Something else changed (a banner went, a list grew): no clear answer is better than a wrong one.
         if (!sure || agree.size * 3 < moved.size * 2) return if (again.size * 4 < was.size) ScrollOutcome.Beyond else null
+        if (forward != null && (middle > 0) != forward) return null
         return ScrollOutcome.Moved(abs(middle).toFloat())
     }
 
-    private fun rows(nodes: JSONArray, top: Int, bottom: Int): Map<String, Row> {
+    private fun rows(nodes: JSONArray, top: Int, bottom: Int, twins: MutableMap<String, MutableList<Int>>): Map<String, Row> {
         val found = HashMap<String, Row?>()
         for (i in 0 until nodes.length()) {
             val node = nodes.optJSONObject(i) ?: continue
@@ -68,7 +72,9 @@ object ScrollSeen {
             val key = said + "|" + node.optString("class") + "|" + b.optInt("left") + "|" + (b.optInt("right") - b.optInt("left"))
             val row = Row(t.takeIf { it > top + 2 }, d.takeIf { it < bottom - 2 }, said)
             found[key] = if (key in found) null else row
+            twins.getOrPut(key) { mutableListOf() } += t
         }
+        twins.entries.removeAll { it.value.size < 2 }
         return found.mapNotNull { (key, row) -> row?.takeIf { it.top != null || it.bottom != null }?.let { key to it } }.toMap()
     }
 
