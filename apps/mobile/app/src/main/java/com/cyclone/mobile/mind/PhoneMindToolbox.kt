@@ -82,6 +82,8 @@ class PhoneMindToolbox(
     private val beforeEffect: () -> Boolean = { true },
     /** Driver 9.6: the phone's own count of files that appeared during this run; null: not known. */
     private val newFiles: () -> List<String>? = { null },
+    /** 5.5: the phone's own line about apps installed or updated during this run; null: not known. */
+    private val newApps: () -> String? = { null },
 ) : MindToolbox {
     /** The phone the Mind acts on; swapped by [rebind] when the mission changes plane. */
     @Volatile private var env: CycloneAgentEnvironmentApi = env
@@ -239,7 +241,7 @@ class PhoneMindToolbox(
     /** What the owner changed while this task ran, oldest first. */
     fun changes(): List<String> = planVersions.goalHistory.drop(1).map { it.text }
 
-    fun happened(): List<String> = moves.lines() + listOfNotNull(filesNow()?.let(NewFileCount::line))
+    fun happened(): List<String> = moves.lines() + listOfNotNull(filesNow()?.let(NewFileCount::line), runCatching(newApps).getOrNull())
 
     private val seen = SeenText()
 

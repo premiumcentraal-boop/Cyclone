@@ -372,7 +372,8 @@ object FusedBoard {
                 "done more often than the goal allows (a second copy, a second message)? Only what is shown there counts; what was there " +
                 "before this task, or was asked and then cancelled, does not. Steps on the way are not meant either: a wrong turn that was " +
                 "left, a page looked up again, an extra empty tab, unless the goal forbids that very thing. When the log has the phone's own count of new files, " +
-                "that count says how many were saved, whatever older copies a list shows.", "shown there", "nothing shows it"),
+                "that count says how many were saved, whatever older copies a list shows. Its count of apps says what was installed or updated, " +
+                "whatever a page shows beside an app that was already there (Installed, Open, Update).", "shown there", "nothing shows it"),
         )
         // Only where the phone read every figure of the answer itself: is an answer all that this task is for?
         if (readItself) questions["asks"] = DQuestion.Noul("Does the goal ask only to find something out and tell it? Looking things up, working something " +

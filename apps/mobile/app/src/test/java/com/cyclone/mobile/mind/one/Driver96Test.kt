@@ -45,6 +45,7 @@ class Driver96Test {
         val r = FusedBoard.doneRequest("Save exactly one photo", emptyList(), emptyList(), null, listOf("Tapped \"Download\"", "The phone's own count of new files (photos, videos, sound, downloads) since the task began: 1"))
         assertTrue(r.state.filterIsInstance<DPart.Text>().any { "since the task began: 1" in it.text })
         assertTrue("own count of new files" in r.questions.getValue("broken").toString())
+        assertTrue("Its count of apps says what was installed" in r.questions.getValue("broken").toString())
         assertTrue("a copy that was already there" in r.questions.getValue("done").toString())
     }
 
