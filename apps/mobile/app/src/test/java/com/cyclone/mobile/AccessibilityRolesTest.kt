@@ -38,6 +38,40 @@ class AccessibilityRolesTest {
             com.cyclone.mobile.policy.GateClassifier.classify("phone.click", listOf(folded.first { it.id == "send" }.text)))
     }
 
+    /** The Pixel run of 27 December 2026: a list of apps with "Personal" and three times "Work" above it, the second one open. */
+    private fun tabs(open: Int, vararg names: String): List<UiNodeSnapshot> = buildList {
+        add(node("bar", "0/0", null, names.indices.map { "t$it" }, "", "generic"))
+        names.forEachIndexed { i, name ->
+            add(node("t$i", "0/0/$i", "bar", listOf("w$i"), "", "generic", clickable = i != open, selected = i == open))
+            add(node("w$i", "0/0/$i/0", "t$i", emptyList(), name, "text", className = "android.widget.TextView"))
+        }
+    }
+    private fun pageOf(nodes: List<UiNodeSnapshot>) = com.cyclone.mobile.applearner.PageSignatureEngine.fromSnapshot(JSONObject()
+        .put("package", "com.android.settings").put("class", "android.widget.FrameLayout")
+        .put("nodes", org.json.JSONArray().also { all -> nodes.forEach { all.put(it.toJson()) } }))
+
+    @Test fun theOpenTabNamesThePageAndNeverOneThatIsNotOpen() {
+        val work = AccessibilityRoles.foldTalkBackHosts(tabs(1, "Personal", "Work", "Work", "Work"))
+        val open = work.first { it.id == "t1" }
+        assertEquals("tab", open.role); assertEquals("Work", open.text)
+        assertFalse("it still can't be pressed", open.clickable)
+        assertEquals("Work", pageOf(work).title)
+        assertTrue("the model gets to see it among the controls", pageOf(work).controls.any { it.role == "tab" && it.label == "Work" })
+        assertEquals("Personal", pageOf(AccessibilityRoles.foldTalkBackHosts(tabs(0, "Personal", "Work", "Work", "Work"))).title)
+        assertFalse("another tab is another page", pageOf(work).structuralKey ==
+            pageOf(AccessibilityRoles.foldTalkBackHosts(tabs(0, "Personal", "Work", "Work", "Work"))).structuralKey)
+    }
+
+    @Test fun aChosenThingThatIsNoTabGetsNoName() {
+        fun role(nodes: List<UiNodeSnapshot>) = AccessibilityRoles.foldTalkBackHosts(nodes).first { it.id == "t1" }.role
+        assertEquals("tab", role(tabs(1, "Personal", "Work")))
+        assertEquals("nothing beside it can be pressed", "generic", role(tabs(1, "Personal", "Work").map { it.copy(clickable = false, actions = emptyList()) }))
+        assertEquals("two chosen: a selection", "generic", role(tabs(1, "A", "B", "C").map { if (it.id == "t2") it.copy(selected = true) else it }))
+        assertEquals("under each other: a list with one row chosen", "generic", role(tabs(1, "A", "B").map {
+            if (it.id == "t1") it.copy(bounds = UiBounds(0, 500, 100, 600)) else it }))
+        assertEquals("an open one that can be pressed keeps its own way", "button", role(tabs(1, "A", "B").map { if (it.id == "t1") it.copy(clickable = true, actions = listOf("ACTION_CLICK")) else it }))
+    }
+
     @Test
     fun inferRoleEmitsTabForTabLayoutAndSelectedClockTab() {
         assertEquals(

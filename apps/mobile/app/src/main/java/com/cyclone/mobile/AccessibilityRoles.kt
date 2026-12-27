@@ -175,9 +175,32 @@ object AccessibilityRoles {
         nodes.addAll(folded)
     }
 
+    /**
+     * The open one of a row of tabs, with its words. It is the one that can't be pressed, so nothing gave it a name and it was left
+     * out: the first tab that could be pressed then named the page, which is always a tab that is NOT open. Beside it stand others
+     * of the same height that can be pressed; with two chosen ones it is a selection and no row of tabs.
+     */
+    private fun openTabs(nodes: List<UiNodeSnapshot>, byId: Map<String, UiNodeSnapshot>): Map<String, String> {
+        fun pressed(n: UiNodeSnapshot) = n.clickable || "ACTION_CLICK" in n.actions
+        fun words(n: UiNodeSnapshot): String = n.text.trim().ifBlank { n.contentDescription.trim() }.ifBlank {
+            joinHostLabels(nodes.filter { it.windowId == n.windowId && it.visibleToUser && it.path.startsWith(n.path + "/") }
+                .map { it.text.trim().ifBlank { it.contentDescription.trim() } })
+        }
+        val open = linkedMapOf<String, String>()
+        for (node in nodes) {
+            if (!node.selected || !node.visibleToUser || node.editable || pressed(node) || node.role !in setOf("generic", "text", "")) continue
+            val beside = node.parentId?.let(byId::get)?.childIds.orEmpty().mapNotNull(byId::get).filter { it.id != node.id && it.visibleToUser }
+            if (beside.any { it.selected }) continue
+            if (beside.none { pressed(it) && it.bounds.top == node.bounds.top && it.bounds.bottom == node.bounds.bottom && words(it).isNotBlank() }) continue
+            words(node).takeIf { it.isNotBlank() }?.let { open[node.id] = it.take(80) }
+        }
+        return open
+    }
+
     fun foldTalkBackHosts(nodes: List<UiNodeSnapshot>): List<UiNodeSnapshot> {
         if (nodes.isEmpty()) return nodes
         val byId = nodes.associateBy { it.id }
+        val open = openTabs(nodes, byId)
         val labels = linkedMapOf<String, MutableList<String>>()
         val roles = linkedMapOf<String, String>()
         val demote = linkedSetOf<String>()
@@ -220,12 +243,13 @@ object AccessibilityRoles {
                 parentId = parent.parentId
             }
         }
-        if (labels.isEmpty() && roles.isEmpty() && demote.isEmpty()) return nodes
+        if (labels.isEmpty() && roles.isEmpty() && demote.isEmpty() && open.isEmpty()) return nodes
         return nodes.map { node ->
             val promoted = labels[node.id]
             val role = roles[node.id]
             val demoted = node.id in demote && promoted == null
             when {
+                node.id in open -> node.copy(text = open.getValue(node.id), role = "tab")
                 demoted -> node.copy(
                     clickable = false,
                     actions = node.actions.filter { it != "ACTION_CLICK" },
