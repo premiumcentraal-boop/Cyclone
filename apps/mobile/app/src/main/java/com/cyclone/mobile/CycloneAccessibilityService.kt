@@ -350,6 +350,9 @@ class CycloneAccessibilityService : AccessibilityService() {
         guidedOverlay = null
     }
 
+    /** What a box asks for when the app only draws it inside, kept while something is typed in it. */
+    private val boxHints = com.cyclone.mobile.policy.BoxHints()
+
     /** [whole] also reads what was scrolled past the edge of a web page ([PastTheEdge]): for a check that must know every field. */
     fun observe(markFresh: Boolean = true, whole: Boolean = false): UiSnapshot {
         if (markFresh) waitForUiQuiet()
@@ -382,6 +385,7 @@ class CycloneAccessibilityService : AccessibilityService() {
             consumedWindows += (root ?: first).windowId
         }
         includeSiblingApplicationWindows(nodes, consumedWindows, root?.packageName?.toString().orEmpty(), past)
+        boxHints.fill(nodes)
         AccessibilityRoles.foldInto(nodes)
         val windowsSnapshot = com.cyclone.mobile.agent.SemanticCaptureBoundary.pageInUse(windowsOnAllDisplays.get(0).orEmpty().map { window ->
             val rect = Rect().also { window.getBoundsInScreen(it) }
