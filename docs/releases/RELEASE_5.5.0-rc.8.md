@@ -1,4 +1,4 @@
-# Cyclone 5.5.0 RC7 (556), Driver 9.7
+# Cyclone 5.5.0 RC8 (557), Driver 9.7
 
 A prerelease for Android 13 and newer. Everything since the public 5.4.0 RC16. Nothing here knows an app, a site or a game by
 name.
@@ -25,6 +25,8 @@ name.
 - **The open tab names the page.** The open one of a row of tabs can't be pressed, so in newer apps it was left out and the page was
   named after the first tab that can: always one that is not open. With "Work" open Cyclone read "Personal", looked at the wrong list
   and called its answer done.
+- **"Which of these three" is about these three.** Beside a right answer about three browsers the final check was also told that other
+  apps on those pages had more stars, and doubted it. When you name the things to choose from, only their own figures count.
 - **A refusal says what is wrong.** "No text box has the focus" was told as "the element disappeared".
 
 ## A right answer once

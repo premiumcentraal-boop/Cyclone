@@ -132,8 +132,10 @@ class SeenText {
      * were, which stood above it and what came next. "The most views of fifteen" can't be seen on any one page, and neither can
      * the one that had more and was left out. It says what was read, not whether the answer is right. Only where the owner or the
      * answer speaks of a first place: beside "how high are these two" the same count made a sure reader doubt a right answer.
+     * And not where the owner named the contenders: of "Firefox, Brave and Opera" each figure is proven by itself, while every
+     * other app on those pages with a higher one said nothing against the answer and still had it doubted.
      */
-    @Synchronized fun standing(answer: String, goal: String = answer): List<String> = if (!ranks(goal) && !ranks(answer)) emptyList() else amountsIn(answer).distinctBy { it.value to it.unit }.take(3).mapNotNull { told ->
+    @Synchronized fun standing(answer: String, goal: String = answer): List<String> = if (!ranks(goal) && !ranks(answer) || contenders(goal, answer)) emptyList() else amountsIn(answer).distinctBy { it.value to it.unit }.take(3).mapNotNull { told ->
         val home = lines.firstOrNull { l -> amountsIn(l.text).any { it.unit == told.unit && it.value.compareTo(told.value) == 0 } } ?: return@mapNotNull null
         val app = home.where.substringBefore(", ")
         val read = lines.filter { it.where.substringBefore(", ") == app }
@@ -227,6 +229,32 @@ class SeenText {
 
         /** Whether the words speak of the most, the cheapest, the highest of something. */
         internal fun ranks(words: String): Boolean = FIRST_PLACE.containsMatchIn(words)
+
+        private val WORD = Regex("[\\p{L}\\p{N}]+(?:['’.-][\\p{L}\\p{N}]+)*")
+        private val BESIDE = Regex("(?:[\\s,/&+]|(?<!\\p{L})(?:and|or|vs|versus|the|en|of|de|het|und|oder|der|die|das|et|ou|le|la|les|y|o|el|los|las)(?!\\p{L})\\.?)+", RegexOption.IGNORE_CASE)
+
+        /**
+         * Whether [goal] itself lists the things to choose from: two names or more, one right after the other ("Firefox, Brave and Opera",
+         * "the Pixel 8 or the Pixel 9"), that the answer speaks of too. A name is what has a capital in either.
+         */
+        internal fun contenders(goal: String, answer: String): Boolean {
+            fun tokens(s: String) = WORD.findAll(s).map { it.value.lowercase() }.toSet()
+            val names = (namesIn(goal) + NAME.findAll(answer).map { it.value })
+                .flatMap(::tokens).toSet() - SMALL
+            val told = tokens(answer)
+            // The words of the owner that name something, with a number behind it when there is one.
+            val found = mutableListOf<IntRange>()
+            for (word in WORD.findAll(goal)) {
+                val w = word.value.lowercase()
+                val joined = found.lastOrNull()?.takeIf { goal.substring(it.last + 1, word.range.first).isBlank() }
+                val name = w in names && w in told
+                if (joined != null && (name || w.all(Char::isDigit))) found[found.lastIndex] = joined.first..word.range.last
+                else if (name) found += word.range
+            }
+            return found.zipWithNext().any { (a, b) ->
+                BESIDE.matches(goal.substring(a.last + 1, b.first)) && goal.substring(a).lowercase() != goal.substring(b).lowercase()
+            }
+        }
 
         private val TWICE = Regex("(?<![\\p{L}\\d.,:/])(\\d(?:[\\d.,\\u00a0\\u202f]*\\d)?)[\\s\\u00a0\\u202f]?[\\p{L}°²³]{1,14}[\\s\\u00a0\\u202f]?\\((\\d(?:[\\d.,\\u00a0\\u202f]*\\d)?)[\\s\\u00a0\\u202f]?[\\p{L}°²³]{1,14}\\)")
 

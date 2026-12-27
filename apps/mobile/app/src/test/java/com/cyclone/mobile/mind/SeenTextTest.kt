@@ -23,6 +23,27 @@ class SeenTextTest {
         assertEquals("two are no list", emptyList<String>(), SeenText().apply { read("x", emptyList(), listOf("A 10 points", "B 12 points")) }.standing("B has the most, 12 points"))
     }
 
+    /** The Pixel run of 27 December 2026: a right answer about three browsers was doubted for the other apps on their pages. */
+    @Test fun `who names the contenders is told nothing about all the others`() {
+        val seen = SeenText().apply {
+            read("Store", emptyList(), listOf("Foxy fast browser", "4.7 stars", "Other apps", "Chat now, 4.9 stars"))
+            read("Store", emptyList(), listOf("Brave web browser", "4.8 stars", "Other apps", "Sudoku, 5.0 stars"))
+            read("Store", emptyList(), listOf("Opera browser", "4.8 stars", "Video maker, 3.2 stars"))
+        }
+        val said = "Foxy: 4.7 stars. Brave: 4.8 stars. Opera: 4.8 stars. Brave and Opera are tied highest."
+        assertEquals(emptyList<String>(), seen.standing(said, "Find in the Store the ratings of Foxy, Brave and Opera, and tell me which of the three is rated highest."))
+        assertTrue("each figure is still told where it stood", seen.proof(said).count { "4.8 stars" in it } >= 1)
+        assertTrue("of all in the store the count is what matters", "2 higher" in seen.standing("Brave is rated highest, 4.8 stars.", "Which browser in the store is rated highest?").single())
+        fun named(goal: String, answer: String) = SeenText.contenders(goal, answer)
+        assertTrue("without capitals", named("which is rated best, foxy or brave", "Brave is best: 4.8 stars, Foxy: 4.7 stars"))
+        assertTrue("with a number", named("What is cheaper, the Pixel 8 or the Pixel 9?", "The Pixel 8 is the cheapest, the Pixel 9 costs more"))
+        assertTrue(named("Welke is het hoogst, de Eiffeltoren of de Domtoren?", "De Eiffeltoren is het hoogst, de Domtoren is 112 meter"))
+        assertFalse("one name of two words", named("Which video of Reef Life has the most views?", "The one of Reef Life with the most views is Deep Sea, 6 million views"))
+        assertFalse("a kind that is left out is no contender", named("Which video of Ocean, not a Short, has the most views?", "Of Ocean that is Deep Sea; the Short was left out"))
+        assertFalse(named("Search YouTube for coral reef documentary, scroll down through the results and tell me which has the most views. Like nothing and subscribe to nothing.",
+            "Of the YouTube results Reef Life has the most views: 51 million. Nothing was liked."))
+    }
+
     @Test fun `only a first place is counted, and only one measure is written twice`() {
         val seen = SeenText().apply {
             read("Browser", listOf("site.test/wiki/Green_Hill"), listOf("Elevation", "322.4\u00a0m (1,058\u00a0ft)NAP", "an 887-metre-high one", "with a height of 322.4 metres (1,058 ft)"))
