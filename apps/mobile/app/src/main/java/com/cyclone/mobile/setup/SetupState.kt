@@ -51,13 +51,9 @@ object SetupState {
     fun open(context: Context, card: SetupCard): Boolean {
         val on = isOn(context, card)
         if (card == SetupCard.ASSISTANT_SHORTCUT) {
-            val roles = context.getSystemService(RoleManager::class.java)
-            val activity = context as? Activity
-            if (!on && activity != null && roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) {
-                if (runCatching {
-                        activity.startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), REQUEST_CODE)
-                    }.isSuccess) return true
-            }
+            // Android lets no app ask for this role: the request closes at once and shows nothing. Its own page is the way.
+            val page = assistantPage().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(page) }.isSuccess) return true
             return start(context, Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
         // Driver mode is Cyclone's own setting: the owner's tap on this card turns it on (Settings → Driver mode turns
@@ -96,6 +92,9 @@ object SetupState {
         SetupCard.VOICE -> arrayOf(Manifest.permission.RECORD_AUDIO)
         else -> null
     }
+
+    /** Android's page "Digital assistant app". */
+    fun assistantPage() = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
 
     private fun start(context: Context, intent: Intent): Boolean = runCatching {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

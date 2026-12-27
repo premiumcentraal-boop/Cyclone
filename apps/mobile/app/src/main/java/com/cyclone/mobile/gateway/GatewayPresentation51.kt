@@ -38,7 +38,7 @@ internal object GatewayPresentation51 {
             else -> GatewayViewPhase.READY
         }
         return when (phase) {
-            GatewayViewPhase.OFF -> GatewayPage51(phase, "Gateway is off", "Turn it on when you want to connect this phone to Workbench.", "Off")
+            GatewayViewPhase.OFF -> GatewayPage51(phase, "PC link is off", "Turn it on when you want to connect this phone to Workbench.", "Off")
             GatewayViewPhase.READY -> GatewayPage51(phase, "Ready to pair", "Connect USB, then select this phone in Workbench → Devices → Manage phones.", "Not paired")
             GatewayViewPhase.REVIEW -> GatewayPage51(phase, "Pair this PC?", "Compare the six digits on this phone and your PC. Allow only if they match.", "Needs you", true)
             GatewayViewPhase.QR_REVIEW -> GatewayPage51(phase, "Allow QR pairing?", "Only allow if you just requested fallback pairing on your own PC. This is not a six-digit match.", "Legacy QR", true)

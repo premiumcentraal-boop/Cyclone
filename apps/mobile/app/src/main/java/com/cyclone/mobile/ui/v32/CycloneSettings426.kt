@@ -146,6 +146,13 @@ internal fun CycloneSettingsPage426(
                     Settings426Row("Phone autonomy", "Phone autonomy", CycloneIcons.PhoneAndroid, settingsAutonomyLabel(accessProfile)),
                     Settings426Row("User notes", "User notes", CycloneIcons.Person, if (com.cyclone.mobile.brain.UserMdRuntime.enabled) "On" else "Off"),
                 ),
+                // The two ways to reach Cyclone from outside the app stand together, near the top.
+                "Reach Cyclone" to listOf(
+                    Settings426Row("Assistant button", "Assistant button", CycloneIcons.TouchApp,
+                        com.cyclone.mobile.ui.overlay.AssistChoice.label(context), com.cyclone.mobile.setup.SetupCard.ASSISTANT_SHORTCUT.takeIf { it in setupCards }),
+                    Settings426Row("PC Gateway", "PC link", CycloneIcons.Computer,
+                        com.cyclone.mobile.link.PhoneLinkRuntime.label(context)),
+                ),
                 "Voice" to listOf(
                     Settings426Row("Live voice", "Live voice", CycloneIcons.GraphicEq,
                         if (com.cyclone.mobile.voice.DriverMode.enabled(context)) "On" else "Off", com.cyclone.mobile.setup.SetupCard.DRIVER),
@@ -172,7 +179,6 @@ internal fun CycloneSettingsPage426(
                     Settings426Row("Storage", "Storage", CycloneIcons.Storage, "On device"),
                 ),
                 "Connections" to listOf(
-                    Settings426Row("PC Gateway", "PC Gateway", CycloneIcons.Smartphone, "Optional"),
                     Settings426Row("Connectors", "Connectors", CycloneIcons.Layers,
                         com.cyclone.mobile.connector.ConnectorRuntime.approvals(context).size.let { if (it == 0) "None" else "$it on" }),
                 ),
@@ -222,10 +228,10 @@ internal fun CycloneSettingsPage426(
                 Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
                     com.cyclone.mobile.ui.overlay.LookSetting(context)
                     Settings426Footer("When the phone gets hot, Cyclone uses fewer effects until it has cooled down. Over other apps, Premium bends a small picture of that app: kept only in memory, never saved. Apps that block screenshots get frosted glass.")
-                    IdleLauncher426(context)
                 }
             }
 
+            "Assistant button" -> item { AssistantButton426(context) }
             "Live voice" -> item { DriverModeSettings(context, refresh, openVoice = { onSection("Voice") }) }
             "Voice" -> item { Settings426Surface { VoiceSettings(context) } }
             "Quick setup" -> item { CycloneQuickSetup(context, refresh) { onSection("Permissions") } }
@@ -473,6 +479,7 @@ internal fun settingsGroupTile(group: String): Color = when (group) {
     "Intelligence" -> Color(0xFF7B61FF)
     "Voice" -> Color(0xFF30B85A)
     "Look" -> Color(0xFF3E7BFA)
+    "Reach Cyclone" -> Color(0xFF64D2FF)
     "Phone" -> Color(0xFFFF9F0A)
     "Your data" -> Color(0xFF5E5CE6)
     "Connections" -> Color(0xFF64D2FF)
@@ -967,6 +974,7 @@ internal fun Settings426Surface(focus: Boolean = false, content: @Composable () 
 private fun Settings426DetailSubtitle(section: String): String? = when (section) {
     "Live voice" -> "Voice controls on your phone and in the car."
     "Voice" -> "Choose how Cyclone listens and sounds."
+    "Assistant button" -> "Hold the power button, or the home button on phones that have one."
     VISUAL_QUALITY -> "Three looks, from fastest to finest."
     "Working indicator" -> "Choose what shows while Cyclone works."
     "Phone autonomy" -> "Choose when Cyclone should ask."
@@ -1060,34 +1068,72 @@ private fun Notes426Field(label: String, hint: String, text: String, onChange: (
     )
 }
 
-@Composable private fun IdleLauncher426(context:Context){
+/** What comes up when you hold the power or home button, and the choice of Cyclone as the phone's assistant. */
+@Composable private fun AssistantButton426(context:Context){
     val store=com.cyclone.mobile.ui.overlay.AssistChoice
+    val setup=com.cyclone.mobile.setup.SetupState
+    // Android's own pages change these; look again when you come back.
     val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var edit by remember{mutableStateOf(0)}
     val button=remember(context,edit){store.showsButton(context)}
     val voice=remember(context,edit){store.startsVoice(context)}
-    val assistant=remember(context,lifecycle){runCatching{context.getSystemService(android.app.role.RoleManager::class.java)
-        ?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)==true}.getOrDefault(false)}
-    Settings426Heading("Hold the power button")
-    Settings426Surface {
-        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            CycloneSettingsReadableChoices(
-                options=listOf("Open the Ask bar","Start talking at once"),selectedIndex=if(voice)1 else 0,
-                onSelect={index->store.startVoice(context,index==1);edit++})
-            Text(if(assistant)"Cyclone comes up over the app you are in. The Ask bar never turns on your microphone by itself."
-                else "Cyclone is not your phone's assistant yet. Choose it under Setup, Assistant shortcut; until then you ask from the Cyclone app.",
-                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    val assistant=remember(context,lifecycle){store.isAssistant(context)}
+    val microphone=remember(context,lifecycle){setup.isOn(context,com.cyclone.mobile.setup.SetupCard.VOICE)}
+    Column(verticalArrangement=Arrangement.spacedBy(14.dp)){
+        if(!assistant)Settings426Surface(focus=true){
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text("Cyclone is not your phone's assistant yet",style=MaterialTheme.typography.titleSmall)
+                Text("Holding the button opens another assistant now. On Android's next page, tap Default digital assistant app and pick Cyclone.",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                CycloneLiquidTextAction(label="Choose Cyclone",modifier=Modifier.fillMaxWidth(),
+                    onClick={setup.open(context,com.cyclone.mobile.setup.SetupCard.ASSISTANT_SHORTCUT)})
+            }
+        }
+        Settings426Heading("What opens")
+        V5SettingsGroup {
+            Column(Modifier.fillMaxWidth().selectableGroup()){
+                AssistantOption426(CycloneIcons.Keyboard,"Ask bar","Comes up over the app you are in. You type, or tap the microphone.",!voice){
+                    store.startVoice(context,false);edit++ }
+                CycloneHairline(Modifier.padding(start=64.dp,end=16.dp))
+                AssistantOption426(CycloneIcons.Mic,"Start talking","Cyclone listens at once, over the app you are in.",voice){
+                    store.startVoice(context,true);edit++ }
+            }
+        }
+        if(voice&&!microphone)Settings426Surface{
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text("Cyclone may not use the microphone yet, so the Ask bar opens instead.",style=MaterialTheme.typography.bodySmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+                CycloneLiquidTextAction(label="Allow the microphone",modifier=Modifier.fillMaxWidth(),
+                    onClick={setup.open(context,com.cyclone.mobile.setup.SetupCard.VOICE)})
+            }
+        }
+        if(assistant)V5SettingsGroup{
+            Settings426ActionRow(CycloneIcons.Settings,"Your phone's assistant","Change it in Android's settings.",value="Cyclone"){
+                setup.open(context,com.cyclone.mobile.setup.SetupCard.ASSISTANT_SHORTCUT) }
+        }
+        Settings426Footer("Does holding the power button open the power menu? Set it to Digital assistant in Android's Settings, System, Gestures.")
+        Settings426Surface {
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f).padding(end=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Text("Floating button",style=MaterialTheme.typography.titleSmall)
+                    Text("A small button over your apps. Work, questions and answers show themselves either way.",
+                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                CycloneLiquidToggle(button,{show->store.showButton(context,show);edit++},
+                    modifier=Modifier.semantics{contentDescription="Show the floating button"})
+            }
         }
     }
-    Settings426Surface {
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Column(Modifier.weight(1f).padding(end=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text("Floating button",style=MaterialTheme.typography.titleSmall)
-                Text("A small button over your apps. Work, questions and answers show themselves either way.",
-                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            CycloneLiquidToggle(button,{show->store.showButton(context,show);edit++},
-                modifier=Modifier.semantics{contentDescription="Show the floating button"})
+}
+
+@Composable private fun AssistantOption426(icon:ImageVector,title:String,detail:String,selected:Boolean,onSelect:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=60.dp).selectable(selected,role=Role.RadioButton,onClick=onSelect)
+        .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        CycloneMatrixIconTile(size=36.dp){Box(contentAlignment=Alignment.Center){Icon(icon,null,Modifier.size(20.dp),tint=AskGlass.Ink)}}
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            Text(title,style=MaterialTheme.typography.titleSmall)
+            Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if(selected)Icon(CycloneIcons.Check,null,Modifier.size(20.dp))
     }
 }

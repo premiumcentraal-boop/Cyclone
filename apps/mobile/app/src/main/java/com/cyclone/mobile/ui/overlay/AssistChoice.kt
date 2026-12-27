@@ -21,6 +21,14 @@ internal object AssistChoice {
     fun startsVoice(c: Context) = prefs(c).getBoolean(VOICE, false)
     fun startVoice(c: Context, voice: Boolean) = prefs(c).edit().putBoolean(VOICE, voice).apply()
 
+    fun isAssistant(c: Context) = runCatching {
+        c.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
+    }.getOrDefault(false)
+
+    /** What Settings says holding the button does now. */
+    fun label(c: Context) = label(isAssistant(c), startsVoice(c))
+    fun label(assistant: Boolean, voice: Boolean) = if (!assistant) "Not set up" else if (voice) "Start talking" else "Ask bar"
+
     /** The bar, unless you chose to start talking at once and Android itself sent the gesture. */
     fun opensBar(voice: Boolean, trusted: Boolean, microphone: Boolean) = !voice || !trusted || !microphone
 

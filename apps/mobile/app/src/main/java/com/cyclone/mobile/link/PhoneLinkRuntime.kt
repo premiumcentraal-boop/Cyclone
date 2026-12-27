@@ -70,6 +70,20 @@ internal object PhoneLinkRuntime {
         context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
     }.getOrDefault(false)
 
+    /** What Settings says about the link now. */
+    fun label(context: Context): String = label(
+        on = GatewaySessionStore.enabled(context),
+        paired = runCatching { AndroidGatewayTrustRepository(context).all().any { it.revokedAtMs == null } }.getOrDefault(false),
+        wifi = wifiWanted(context), linked = connected())
+
+    fun label(on: Boolean, paired: Boolean, wifi: Boolean, linked: Boolean): String = when {
+        !on -> "Off"
+        !paired -> "No PC yet"
+        !wifi -> "Cable only"
+        linked -> "Linked over Wi-Fi"
+        else -> "Wi-Fi on"
+    }
+
     fun connected(): Boolean = server?.connectedPcs()?.isNotEmpty() == true
 
     @Synchronized

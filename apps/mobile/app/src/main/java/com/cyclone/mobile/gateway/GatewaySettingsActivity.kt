@@ -152,7 +152,7 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
         event = null; refresh()
     }
     val action: Pair<String, () -> Unit>? = when (page.phase) {
-        GatewayViewPhase.OFF -> "Turn on gateway" to { changeGateway(true) }
+        GatewayViewPhase.OFF -> "Turn on PC link" to { changeGateway(true) }
         // Ending only the session would not last: a paired PC comes back within seconds. Off is off, by cable and Wi-Fi.
         GatewayViewPhase.CONNECTED -> "Disconnect" to { changeGateway(false) }
         GatewayViewPhase.REPAIR -> "Open Accessibility" to { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -193,14 +193,11 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
                 }) { Text(if (sharing) "Stop screen sharing" else "Share screen with PC (Wi-Fi)") }
             }
         }
-        if(review == null) TextButton(onClick = {
-            activity.startActivity(Intent(activity,TelepathicDistanceActivity::class.java))
-        }) { Text("Pair over internet · summaries only") }
         // Always open: a switch the PC waits for must not be hidden behind a closed section.
         if (review == null) GatewayCard51("Without the cable") {
             val wifiLink = remember(tick) { com.cyclone.mobile.link.PhoneLinkRuntime.wifiWanted(activity) }
             GatewayToggle51("Stay linked over Wi-Fi", wifiLink) { com.cyclone.mobile.link.PhoneLinkRuntime.setWifi(activity, it); refresh() }
-            Text("Your paired PC can reach Cyclone without the cable, on the same Wi-Fi, also with the screen off. A locked phone stays locked.",
+            Text("Your paired PC can reach Cyclone without the cable, on the same Wi-Fi, also with the screen off. Away from that Wi-Fi the link waits and comes back by itself. A locked phone stays locked.",
                 style = MaterialTheme.typography.bodySmall)
             val limited = remember(tick) { activity.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(activity.packageName) == false }
             if (wifiLink && limited) TextButton(onClick = {
@@ -213,6 +210,10 @@ private fun GatewayControlCenter(activity: ComponentActivity, invalidQr: Boolean
             val keptRecords = remember(tick) { com.cyclone.mobile.record.RunRecords.kept(activity) }
             if (keptRecords > 0) TextButton(onClick = { forgetRecords = true }) { Text("Delete run records from this phone") }
         }
+        // Below the link itself: this road only carries how a run went, and looked like the way to use the PC from far away.
+        if(review == null) TextButton(onClick = {
+            activity.startActivity(Intent(activity,TelepathicDistanceActivity::class.java))
+        }) { Text("Send run summaries over the internet") }
         GatewayFold51("Connection settings", "", options, { options = !options }) {
             GatewayToggle51("PC Gateway", facts.enabled, ::changeGateway)
             val clipboard = remember(tick) { GatewayDesktopPreferences.clipboardEnabled(activity) }

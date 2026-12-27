@@ -237,9 +237,11 @@
         </activity>
 
         <!-- The Android Assistant role routes the system-owned assistant gesture here: an empty, see-through window that
-             brings up Cyclone's bar over the app in front. Cyclone never intercepts KEYCODE_POWER directly. -->
+             brings up Cyclone's bar over the app in front. Cyclone never intercepts KEYCODE_POWER directly.
+             The permission is Android's own and only the system has it, so no other app can make Cyclone listen. -->
         <activity
             android:name=".AssistActivity"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"

@@ -810,7 +810,7 @@ private fun AiSettingsContent(context: Context) {
                 }
                 if (roleAvailable && !assistantHeld) {
                     Button(
-                        onClick = { requestAssistant.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)) },
+                        onClick = { runCatching { requestAssistant.launch(com.cyclone.mobile.setup.SetupState.assistantPage()) } },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Make Cyclone my assistant") }
                 }

@@ -48,8 +48,8 @@ private val Ice51 = Color(0xFFD8E6FF)
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AskRoundChip("Back", onClose, size = 48.dp) { Icon(CycloneIcons.ArrowBack, null, tint = Ink51) }
-            Column { Text("Connections", color = Sub51, style = MaterialTheme.typography.labelMedium)
-                Text("PC Gateway", Modifier.semantics { heading() }, color = Ink51,
+            Column { Text("PC Gateway", color = Sub51, style = MaterialTheme.typography.labelMedium)
+                Text("PC link", Modifier.semantics { heading() }, color = Ink51,
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold) }
         }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),

@@ -26,22 +26,21 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The assistant gesture (hold the power button, or swipe from a bottom corner): Cyclone's bar comes up over the app you are
  * in. This window is empty and see-through and closes itself at once, so that app stays where it was.
  *
- * Android owns the gesture and the choice of assistant. Cyclone never listens to the power button. Anybody can start this
- * window, so it opens the microphone only when Android itself did.
+ * Android owns the gesture and the choice of assistant. Cyclone never listens to the power button. This window can open the
+ * microphone, so the manifest lets only Android itself start it, or Cyclone ([forward]).
  */
 class AssistActivity : ComponentActivity() {
     private var voicePending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val trusted = consumeForwarded() || askedBySystem(this, false)
-        if (savedInstanceState != null || !open(trusted)) finish()
+        if (savedInstanceState != null || !open(trusted(intent))) finish()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (!open(consumeForwarded() || askedBySystem(this, true))) finish()
+        if (!open(trusted(intent))) finish()
     }
 
     /** True when this window has to stay a moment: Android opens a microphone only for something on the screen. */
@@ -98,17 +97,18 @@ class AssistActivity : ComponentActivity() {
 
     companion object {
         private const val MICROPHONE_MS = 1_800L
-        /** Set only inside this process, by [forward]; it holds for the one start that follows. */
-        @Volatile private var forwarded = false
+        private const val ASKED_BY_SYSTEM = "asked_by_system"
+
+        /** Android keeps other apps away from this window, so what the intent says is true: it came straight from Android, or
+         *  through the app itself, which anybody can start and which says whether it was Android. */
+        private fun trusted(intent: Intent) = intent.getBooleanExtra(ASKED_BY_SYSTEM, true)
 
         /** A phone that chose Cyclone before 5.4 still starts the app itself for this gesture. */
         fun forward(from: Activity, newIntent: Boolean) {
-            forwarded = askedBySystem(from, newIntent)
             from.startActivity(Intent(from, AssistActivity::class.java).setAction(Intent.ACTION_ASSIST)
+                .putExtra(ASKED_BY_SYSTEM, askedBySystem(from, newIntent))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         }
-
-        private fun consumeForwarded() = forwarded.also { forwarded = false }
 
         private fun askedBySystem(activity: Activity, newIntent: Boolean): Boolean {
             if (Build.VERSION.SDK_INT < 35) return false

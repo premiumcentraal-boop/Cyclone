@@ -140,11 +140,12 @@ object SettingsIndex {
         entry("App Maps", "Knowledge", "maps", "mapping", "atlas", "screens"),
         entry("Vault", "Knowledge", "passwords", "logins", "secrets", "slots"),
         entry("Storage", "Knowledge", "data", "space", "local"),
-        entry("PC Gateway", "Connections", "pc", "windows", "computer", "glass", "pair"),
+        entry("PC Gateway", "Reach Cyclone", "pc", "windows", "computer", "glass", "pair", "gateway", "telepathic", "wifi", "wi-fi", "wireless", "cable", "link", "workbench"),
+        entry("Assistant button", "Reach Cyclone", "power button", "home button", "hold", "assistant", "ask bar", "floating button", "gesture", "shortcut"),
         entry("Privacy & safety", "Privacy", "privacy", "safety", "secure", "data"),
         entry("About", "About", "version", "update", "release", "cyclone"),
     )
 
     private fun entry(section: String, group: String, vararg keywords: String) =
-        SearchItem(SearchCategory.SETTINGS, section, if (section == "Profile engine") "Profiles" else section, group, keywords.toList())
+        SearchItem(SearchCategory.SETTINGS, section, when (section) { "Profile engine" -> "Profiles"; "PC Gateway" -> "PC link"; else -> section }, group, keywords.toList())
 }
